@@ -20,7 +20,7 @@ import contextlib
 import threading
 import uuid
 from collections.abc import Callable, Sequence
-from concurrent.futures import Future, ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
@@ -55,6 +55,7 @@ from yamlboard import (
     mailing_form,
     mailings,
     maps,
+    on_request,
     propose_dialog,
     report_editor,
     report_state,
@@ -71,6 +72,7 @@ from yamlboard.board import (
     REPORT_PAGE,
     as_of,
     asked_mailings,
+    cancel,
     changed,
     dashboards_dir,
     db_error,
@@ -78,6 +80,7 @@ from yamlboard.board import (
     for_cells,
     held_rights,
     hidden_reports,
+    newer,
     not_here,
     person,
     posts_to,
@@ -312,9 +315,22 @@ def cell_report(c: Cell) -> Report | None:
     return report if report is not None and report.active and not c.error else None
 
 
-def clock(cell: Cell) -> Callable[[], datetime | None] | None:
+def clock(cell: Cell) -> Callable[[], datetime | None] | datetime | None:
     """What stands for now in the periods of a cell's report, the same for its titles, its queries and its chart (``times.holding``)."""
-    return None if (report := cell_report(cell)) is None else lambda: stands_at(ws.url(report), report.cache)
+    if (report := cell_report(cell)) is None:
+        return None
+    return request(cell, report).state.at if report.on_request else lambda: stands_at(ws.url(report), report.cache)
+
+
+requests: dict[int | str, on_request.Chart] = {}
+
+
+def request(cell: Cell, report: Report) -> on_request.Chart:
+    """Of a chart whose report runs on request, the same all along this run of the page."""
+    if cell.key not in requests:
+        name = f"dashboard:{dashboard.label}:c{cell.key}"
+        requests[cell.key] = on_request.Chart(name, on_request.begin(name, report, ws.url(report), stands_at), cancel)
+    return requests[cell.key]
 
 
 def title_of(c: Cell) -> str:
@@ -1070,7 +1086,8 @@ class Pending:
     line: DeltaGenerator | None = None  # the caption under its title, which reads ``said``
     said: str = ""
     dashboard_id: str | None = None  # of one the storage keeps
-    now: Callable[[], datetime | None] | None = None  # what stands for now in its periods (``clock``)
+    now: Callable[[], datetime | None] | datetime | None = None  # what stands for now in its periods (``clock``)
+    ask: on_request.Ask | None = None  # of a report that runs on request
 
 
 def frame(cell: Cell) -> Pending | None:
@@ -1122,14 +1139,13 @@ def frame(cell: Cell) -> Pending | None:
                     help=tr("Open this view on the Reports page")):
         open_in_board(report, plan.keys)
     if report.on_request:
-        unrun.add(cell.key)
-        st.container(height=cell.height, border=False).caption(tr(":material/pause_circle: Not run: this report runs when you ask for it, on the Reports page."))
-        return None
+        request(cell, report).choose((report.own.model_dump_json(), params, plan.filters))
     slot = st.empty()
-    slot.container(height=cell.height, border=False).caption(tr(":material/hourglass_top: Running query…"))
+    slot.container(height=cell.height, border=False).caption("" if report.on_request else tr(":material/hourglass_top: Running query…"))
     cell_px = PAGE_PX * min(cell.width, state[P + "columns"]) // state[P + "columns"] - CARD_PADDING_PX
     return Pending(slot, report, plan, params, q.place(report, ws.url(report), params), cell.height, dashboard.label,
-                   cell_px, cell.key, table, line, said, stored.entry.id if stored else None, clock(cell))
+                   cell_px, cell.key, table, line, said, stored.entry.id if stored else None, clock(cell),
+                   request(cell, report).ask(only=True) if report.on_request else None)
 
 
 def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event,
@@ -1140,33 +1156,33 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event,
     add_script_run_ctx(threading.current_thread(), ctx)
     with asker(), abandoned_when(gone), times.holding(p.now), logs.context(report=p.report.id, view="Dashboard", dashboard=p.dashboard,
                                                                  dashboard_id=p.dashboard_id):
-        cmap = resolved_columns(p.place, p.report.own.model_dump_json(), p.params)
+        cmap = resolved_columns(p.place, p.report.own.model_dump_json(), p.params, p.ask)
         rows, columns = p.plan.groups()
         dialect = dialect_at(p.place)
         if p.plan.mode == "Map":
             return map_result(p, dialect, cmap)
         if p.plan.mode == "Graph":
             stmt = q.graph_edges(p.report, dialect, p.params, p.plan.filters, next(iter(p.plan.measures), None), columns_map=cmap)
-            return fetch(p.place, stmt.sql, stmt.binds, p.report.cache), {}
+            return fetch(p.place, stmt.sql, stmt.binds, p.report.cache, p.ask), {}
         if p.plan.mode == "Gantt":
             stmt = q.gantt_rows(p.report, dialect, p.params, p.plan.filters, columns_map=cmap)
-            return fetch(p.place, stmt.sql, stmt.binds, p.report.cache), {}
+            return fetch(p.place, stmt.sql, stmt.binds, p.report.cache, p.ask), {}
         stmt = q.aggregate(p.report, dialect, p.params, p.plan.filters, rows, columns,
                            p.plan.shown[:1] if p.plan.kept else p.plan.shown, limit=q.MAX_GROUPS + 1, columns_map=cmap)
-        df = fetch(p.place, stmt.sql, stmt.binds, p.report.cache)
+        df = fetch(p.place, stmt.sql, stmt.binds, p.report.cache, p.ask)
         if p.plan.kind.cards:
             return df, {"was": kpi.compare(
                 p.report, dialect, ws.url(p.report), p.params, p.plan.filters, p.plan.shown, cmap,
-                lambda at, s: fetch(at, s.sql, s.binds, p.report.cache), DB_ERRORS)}
+                lambda at, s: fetch(at, s.sql, s.binds, p.report.cache, p.ask), DB_ERRORS)}
         spans = {}
         if p.plan.hide_partial:
             for g in [g for g in rows + columns if g.grain and g.grain in q.PERIODS]:
                 span = q.extents(p.report, dialect, p.params, g, p.plan.filters, columns_map=cmap)
-                spans[g] = fetch(p.place, span.sql, span.binds, p.report.cache)
+                spans[g] = fetch(p.place, span.sql, span.binds, p.report.cache, p.ask)
         if p.plan.kept:  # the other measures, by row group alone
             over = q.aggregate(p.report, dialect, p.params, p.plan.filters, rows, (), p.plan.shown[1:],
                                limit=q.MAX_GROUPS + 1, columns_map=cmap)
-            spans["totals"] = fetch(p.place, over.sql, over.binds, p.report.cache)
+            spans["totals"] = fetch(p.place, over.sql, over.binds, p.report.cache, p.ask)
         return df, spans
 
 
@@ -1179,11 +1195,11 @@ def map_result(p: Pending, dialect: Dialect, cmap: dict[str, str]) -> tuple[pd.D
     if not q.map_takes(p.report, m):
         return pd.DataFrame(), {"map": None, "measure": m}
     probe = q.map_levels(p.report, dialect, p.params, p.plan.filters, columns_map=cmap)
-    levels = fetch(p.place, probe.sql, probe.binds, p.report.cache).iloc[0].to_dict()
+    levels = fetch(p.place, probe.sql, probe.binds, p.report.cache, p.ask).iloc[0].to_dict()
     points, size = q.map_points_fit(p.report, levels), q.map_grid(levels)
     stmt = (q.map_points(p.report, dialect, p.params, p.plan.filters, m, columns_map=cmap) if points
             else q.map_cells(p.report, dialect, p.params, size, p.plan.filters, m, columns_map=cmap))
-    cells = fetch(p.place, stmt.sql, stmt.binds, p.report.cache)
+    cells = fetch(p.place, stmt.sql, stmt.binds, p.report.cache, p.ask)
     signature = f"{stmt.sql}|{sorted(stmt.binds.items(), key=lambda kv: kv[0])!r}"
     return cells, {"map": size, "measure": m, "signature": signature, "points": points}
 
@@ -1399,7 +1415,7 @@ def colour_picker(seen: dict[str, dict[str, str]], titles: dict[str, str]) -> No
                   help=tr("Back to the charts' own colours: each value takes the first chart's that sets one."))
 
 
-def as_page(read: dict[int | str, tuple[Pending, tuple[pd.DataFrame, dict]]]) -> None:
+def as_page(read: dict[int | str, tuple[Pending, tuple[pd.DataFrame, dict]]], slot: DeltaGenerator, once_more: bool = False) -> None:
     """*HTML page*: the dashboard as it is shown, from what its charts just read, so with the rights of who sees it. Built
     on a click, in a thread without a session."""
     out = html_dashboard.not_offered(ws.reports)
@@ -1408,10 +1424,10 @@ def as_page(read: dict[int | str, tuple[Pending, tuple[pd.DataFrame, dict]]]) ->
     title = {c.key: title_of(c) for c in shown}
     keys = [c.key for c in shown]
     name, about = dashboard.name, dashboard.description
-    at = {key: p.now and p.now() for key, (p, _) in read.items()}  # the file says the periods that its figures are of
+    at = {key: p.now() if callable(p.now) else p.now for key, (p, _) in read.items()}  # the file says the periods that its figures are of
 
     def one(key: int | str) -> html_file.Card:
-        if key in unrun:
+        if key in requests and key not in read:
             return html_dashboard.told(title[key], tr("Not run: this report runs when it is asked for."))
         if key not in read:
             return html_dashboard.told(title[key], tr("This chart could not be shown."))
@@ -1434,15 +1450,15 @@ def as_page(read: dict[int | str, tuple[Pending, tuple[pd.DataFrame, dict]]]) ->
 
     rows = [{"report": p.report.id, "rows": len(df), "run_id": df.attrs.get("run_id")} for p, (df, _) in (read[k] for k in keys if k in read)
             if p.report.id not in out and p.plan.mode == "Chart"]
-    page_slot.download_button(ui.icon("html", tr("HTML page")),
-                              ui.on_click(P, "html", recorded_dashboard(name, stored and stored.entry.id, rows, later(build))),
-                              f"{name}.html", "text/html", on_click="ignore", type="tertiary", key="dashboard:html",
-                              help=tr("Download this dashboard as it is shown, as one HTML page: it opens without the board, and "
-                                      "prints. Whoever has the file sees these figures."))
+    slot.download_button(ui.icon("html", tr("HTML page")),
+                         ui.on_click(P, "html", recorded_dashboard(name, stored and stored.entry.id, rows, later(build))),
+                         f"{name}.html", "text/html", on_click="ignore", type="tertiary", key="dashboard:html:2" if once_more else "dashboard:html",
+                         help=tr("Download this dashboard as it is shown, as one HTML page: it opens without the board, and "
+                                 "prints. Whoever has the file sees these figures."))
 
 
 pending: list[Pending] = []
-unrun: set[int | str] = set()  # the cells of reports that run on request
+all_at_once = st.empty()  # *Run the 3 charts on request*
 hues = palette()
 shown = layout()
 columns = state[P + "columns"]
@@ -1456,23 +1472,60 @@ for cells in dashboards.grid_rows(shown, columns):
 
 # A rerun stops this script at its next Streamlit call: the queries not started yet are dropped, not waited for,
 # those queued behind a DuckDB file's lock too (`gone`). One already running is stopped by `board.waited`.
+# The reports that run on request have workers of their own: first to look for what was run already, then to run what their reader asked for.
 pool = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="yamlboard-cell")
+apart = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="yamlboard-request")
 gone = threading.Event()
+waits: dict[int | str, contextlib.ExitStack] = {}  # by cell: its seconds that pass, and *Cancel*
+legends: dict[int, dict[str, dict[str, str]]] = {}  # by cell: the values each field colours, in the colours drawn
+results: dict[int | str, tuple[Pending, tuple[pd.DataFrame, dict]]] = {}  # of the charts that were read, for the page to download
+html_slot = page_slot.empty() if page_slot is not None else None
 try:
     ctx = get_script_run_ctx()
     asker = for_cells()
-    futures = {pool.submit(result, p, ctx, gone, asker): p for p in pending}
-    legends: dict[int, dict[str, dict[str, str]]] = {}  # by cell: the values each field colours, in the colours drawn
-    results: dict[int | str, tuple[Pending, tuple[pd.DataFrame, dict]]] = {}  # of the charts that were read, for the page to download
-    for future in as_completed(futures):
-        p = futures[future]
-        if future.exception() is None:
-            results[p.key] = (p, future.result())
-        with p.slot.container(), shown_errors():
-            legends[p.key] = draw(p, future) or {}
+    futures = {(apart if p.ask else pool).submit(result, p, ctx, gone, asker): p for p in pending}
+    drawn, unrun, read = False, [], 0  # whether all is there but what runs on request; the names of those that wait for *Run*
+    while futures or not drawn:
+        if not drawn and all(p.key in waits for p in futures.values()):
+            drawn = True
+            if len(unrun) > 1:
+                all_at_once.button(tr("Run the {n} charts on request", n=amount(len(unrun))), icon=":material/play_arrow:", key="dashboard:run_all",
+                                   on_click=on_request.press, args=tuple(unrun))
+            if html_slot is not None:
+                as_page(results, html_slot)
+                read = len(results)
+            continue
+        for future in wait(futures, return_when=FIRST_COMPLETED).done:
+            p = futures.pop(future)
+            if p.key in waits:
+                waits.pop(p.key).close()
+            elif p.ask and isinstance(why := future.exception(), on_request.NotRun) and not why.had and requests[p.key].state.asked:
+                with p.slot.container(height=p.height, border=False):
+                    waits[p.key] = contextlib.ExitStack()
+                    waits[p.key].enter_context(requests[p.key].waiting(dialect_at(p.place).stops))
+                p = replace(p, ask=requests[p.key].ask(only=False))
+                futures[apart.submit(result, p, ctx, gone, asker)] = p
+                continue
+            if isinstance(future.exception(), on_request.NotRun):
+                unrun.append(requests[p.key].name)
+                with p.slot.container(height=p.height, border=False):
+                    requests[p.key].prompt()
+                continue
+            if future.exception() is None:
+                results[p.key] = (p, future.result())
+            with p.slot.container(), shown_errors():
+                legends[p.key] = draw(p, future) or {}
+            if p.ask and future.exception() is None and newer(future.result()[0]):
+                with p.table:
+                    requests[p.key].again()
+    if html_slot is not None and len(results) > read:
+        as_page(results, html_slot, once_more=True)
 finally:
     gone.set()
-    pool.shutdown(wait=False, cancel_futures=True)
+    for stack in waits.values():
+        stack.close()
+    for each in (pool, apart):
+        each.shutdown(wait=False, cancel_futures=True)
 if draft:  # filled last: it offers the values the charts show
     titles = {f.name: f.title for c in shown if (r := cell_report(c)) is not None for f in r.fields}
     seen: dict[str, dict[str, str]] = {}  # a value two charts colour otherwise: the first one's, in the grid's order
@@ -1481,5 +1534,3 @@ if draft:  # filled last: it offers the values the charts show
             seen.setdefault(field, {}).update(drawn)
     with colours, shown_errors():
         colour_picker(seen, titles)
-if page_slot is not None:
-    as_page(results)

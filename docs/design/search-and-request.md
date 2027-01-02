@@ -1,6 +1,6 @@
 # Choices searched as the reader types, and a report that runs on request
 
-Status: accepted, 2027-01-02, for yamlboard 1.18. Built: patches 1, 1b, 1c, 2, 4 and 5 of the [order of work](#order-of-work). "Tried" means run that day in one Linux container (4 cores, server, database and
+Status: accepted, 2027-01-02, for yamlboard 1.18. Built: patches 1, 1b, 1c, 2, 3, 4 and 5 of the [order of work](#order-of-work). "Tried" means run that day in one Linux container (4 cores, server, database and
 browser on the same machine, one reader: a real network adds its own time): Streamlit 1.61, 1.64 and 1.69 in Chromium, PostgreSQL 16, DuckDB 1.5.6, SQLite 3.55.
 
 Without the new keys, nothing changes: not the SQL, not the page. A `choices` that an older report already had, and that was ignored, still is, and `validate` says *not used*:
@@ -166,6 +166,8 @@ run: on_request      # default: on_open
 5. A result already there for exactly these choices is shown at once, with *as of* its time. `st.cache_data` cannot be asked whether it holds a result without making it, so the
    board keeps what was run on request with the [results kept under a version](fresh-data.md), whose store can be: by statement and values, the reader's among them, for the time
    `cache` says. Of a report with a `version`, the version is part of the name.
+   **Once it is gone**, with its time or for want of room, the button is back: only *Run* sends again a query that the request already had. A statement it had not, another
+   grouping, runs by itself.
    **New data** takes nothing off the page and runs nothing: what was shown stays, *as of* its time, with *newer data is there* and a *Run* button. The store therefore does
    not drop an old version's results of such a report at once: they go with their time, or when the room is needed.
    A list with its own `sql` can be searched before *Run*: it is a query of its own, of 20 rows, stopped after 5 s.
@@ -214,7 +216,7 @@ not followed by the next one, but it ends by itself. Behind PgBouncer, a cancel 
 
 | Where | What happens |
 |---|---|
-| A dashboard | The cell keeps its size, its title and its own *Run*. Above, *Run the 3 charts on request* when there are several. The other charts do not wait for it, and the page counts as drawn without it. They run apart from the four workers of the others. A filter that changes brings the button back, and the dashboard's auto-refresh never runs them, even once run. Its variables leave out today's list of values for such a report, unless its `choices` have a `sql` |
+| A dashboard | The cell keeps its size, its title and its own *Run*. Above, *Run the 3 charts on request* when there are several. The other charts do not wait for it, and the page counts as drawn without it. They run apart from the four workers of the others. A filter that changes brings the button back. Nothing but *Run* runs the same chart again, not a click elsewhere, nor an auto-refresh if dashboards have one. Its variables leave out today's list of values for such a report, unless its `choices` have a `sql` |
 | `yamlboard export`, `check`, `test`; an alert of a file | Run as today: the command, or its schedule, is the request |
 | An alert that a reader sets | Refused, with the reason: it would run a slow query as often as the schedule says, and its author has not chosen that |
 | A report that is also prepared ahead (`prepare`) | `validate` warns: it is asked for and run anyway |

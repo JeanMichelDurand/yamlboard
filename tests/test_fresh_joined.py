@@ -16,7 +16,7 @@ from tests.test_fresh_data import VERSION, Data, looks  # noqa: F401  a fixture
 from yamlboard import board, cli, prepare, running, sources
 from yamlboard import query as q
 from yamlboard.engine import Cancelled, LimitedUrl, VersionQuery, Workspace, all_watched, engine_for, watched_by
-from yamlboard.on_request import NotRun
+from yamlboard.on_request import Ask, NotRun
 from yamlboard.results import Results
 from yamlboard.schema import NO_VERSION, Report
 from yamlboard.sources import SERVES
@@ -431,7 +431,7 @@ def asked(data, looks):  # noqa: F811
     """``asked(found)`` reads it as a page where *Run* was pressed; ``only``: as one where it was not."""
     def read(found, only=False, sql=SQL, **params):
         ws = Workspace.open(data.root)
-        made = board.fetch(data.place(**params), sql.format(JOIN), {}, ws.reports["sales"].cache, found=found, only=only)
+        made = board.fetch(data.place(**params), sql.format(JOIN), {}, ws.reports["sales"].cache, Ask("sales", "a", found, {}, only))
         return made
     return read
 
@@ -478,3 +478,31 @@ def test_on_request_one_without_a_version_goes_by_time(data, looks, loads, clock
     clock.later(601)  # the board's --cache-ttl, whatever ``cache: 1d`` says
     with pytest.raises(NotRun):
         asked(mine, only=True)
+
+
+def test_on_request_a_load_longer_than_the_cache_is_not_over_on_arrival(data, looks, loads, clock, asked, monkeypatch):  # noqa: F811
+    data.both(cache="5m")
+    known(data, looks, loads)
+    sources.forget()
+    real = sources._load_source
+    monkeypatch.setattr(sources, "_load_source", lambda s, notes: clock.later(200) or real(s, notes))
+    mine = {}
+    asked(mine)
+    assert len(loads) == 2 and asked(mine, only=True).n[0] == 30
+    clock.later(301)
+    with pytest.raises(NotRun):
+        asked(mine, only=True)
+
+
+def test_on_request_rows_loaded_before_are_as_old_as_they_are(data, looks, loads, clock, asked):  # noqa: F811
+    data.both(cache="5m")
+    known(data, looks, loads)
+    sources.forget()
+    asked({})
+    clock.later(200)
+    mine = {}
+    asked(mine, sql="select max(units) as u from ({}) r")
+    assert sorted(loads) == ["s", "t"], "made from the rows that are there"
+    clock.later(101)
+    with pytest.raises(NotRun):
+        asked(mine, only=True, sql="select max(units) as u from ({}) r")

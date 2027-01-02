@@ -1,7 +1,9 @@
 """A report with ``run: on_request``: nothing is sent to its database before *Run*, and again after a change of what it was asked for."""
 
+import asyncio
 import json
 import logging
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -17,10 +19,11 @@ from tests.test_left import soon, visit
 from tests.test_sessions import Server
 from tests.test_timeout import SLOW
 from tests.test_who_waits_for_a_version import slow, waiting  # noqa: F401  a fixture
-from yamlboard import board, cli, logs, reader_alerts, running, settings, times
+from yamlboard import board, cli, embedding, logs, on_request, reader_alerts, running, settings, times
 from yamlboard import query as q
 from yamlboard.cli import main
-from yamlboard.engine import Workspace
+from yamlboard.dialects import for_name
+from yamlboard.engine import SourceError, Workspace
 from yamlboard.schema import RunWhen, parse_report
 
 SESSION = board.st.session_state
@@ -270,6 +273,108 @@ def test_a_result_ends_with_its_time(folder, opened, ran, monkeypatch):
     assert prompted(opened())
 
 
+@pytest.mark.parametrize("lost", ["time", "room"])
+def test_only_run_sends_a_query_twice(folder, opened, ran, monkeypatch, lost):
+    clock = [0.0]
+    monkeypatch.setattr(board.KEPT, "_clock", lambda: clock[0])
+    at = press(opened())
+    sent = len(ran)
+    if lost == "time":
+        clock[0] = board.cache_ttl() + 1
+    else:
+        board.KEPT._drop(next(reversed(board.KEPT._kept)))
+    for _ in range(2):
+        fine(at.run())
+        assert len(ran) == sent and prompted(at) and not charts(at)
+    press(at)
+    assert len(ran) > sent and charts(at)
+
+
+def test_the_figures_last_as_long_as_they_are_kept(opened, ran, monkeypatch):
+    """Not as long as the columns, read before them, nor from the time when they were asked: the query can last longer than that."""
+    clock, real = [0.0], board.run
+    monkeypatch.setattr(board.KEPT, "_clock", lambda: clock[0])
+
+    def slow_one(engine, stmt):
+        clock[0] += 2 * board.cache_ttl()
+        return real(engine, stmt)
+
+    monkeypatch.setattr(board, "run", slow_one)
+    at = press(opened())
+    sent = len(ran)
+    clock[0] += board.cache_ttl() - 1
+    assert charts(fine(at.run())) and len(ran) == sent
+
+
+def test_without_a_cache_a_reader_keeps_what_they_ran(opened, ran, monkeypatch):
+    monkeypatch.setenv("YAMLBOARD_CACHE_TTL", "0")
+    at = press(opened())
+    sent = len(ran)
+    for _ in range(2):
+        assert charts(fine(at.run())) and len(ran) == sent
+    other = opened()
+    assert prompted(other) and len(ran) == sent, "it is no other reader's"
+
+
+def test_run_asks_again_when_there_is_no_cache(folder, opened, ran, monkeypatch):
+    write(folder, cache="off")
+    at = press(opened())
+    sent = len(ran)
+    next(b for b in at.button if b.label == "Run" and ":run_it:" not in (b.key or "")).click().run()
+    assert charts(fine(at)) and len(ran) > sent
+
+
+def test_a_query_that_failed_is_not_sent_again(opened, monkeypatch):
+    at, real, sent = opened(), board.run, []
+
+    def broken(*asked):
+        sent.append(asked)
+        raise SourceError("no")
+
+    monkeypatch.setattr(board, "run", broken)
+    next(b for b in at.button if ":run_it:" in (b.key or "")).click().run()
+    assert at.error and len(sent) == 1
+    monkeypatch.setattr(board, "run", real)
+    fine(at.run())
+    assert prompted(at) and len(sent) == 1
+
+
+def test_two_cards_of_two_versions_each_say_so(sales, looks, ran):  # noqa: F811
+    at = press(board_page())
+    newer(sales, looks)
+    fine(at.segmented_control(key="sales:mode:basic").set_value(["Chart", "Detail"]).run())
+    said = [c.value for c in at.caption if " data " in c.value and "UTC" in c.value]
+    assert sum(", newer data is there" in s for s in said) == 1 and sum(", no newer data at " in s for s in said) == 1, said
+    sent = len(ran)
+    fine(at.run())
+    assert len(ran) == sent
+
+
+def test_a_database_that_cannot_be_stopped_says_so(opened, ran, monkeypatch):
+    """Not pressed here, where a page is never answered while it runs: what the click leaves."""
+    at = opened()
+    at.session_state["r:goes_on"] = True
+    fine(at.run())
+    said = "This database cannot be told to stop: the query before goes on to its end, or to its time limit."
+    assert [c.value for c in at.caption].count(said) == 1
+    assert said not in [c.value for c in fine(at.run()).caption]
+    assert [d.stops for d in map(for_name, ("duckdb", "sqlite", "postgresql", "mysql", "snowflake"))] == [True, True, True, False, False]
+
+
+@pytest.mark.parametrize("kind, wrong, said", [("integer", "x", "x is not a whole number."), ("number", "x", "x is not a number."), ("date", "x", "x is not a day, as 2026-12-31."),
+                                               ("timestamp", "x", "x is not a time, as 2026-12-31T14:30:00Z.")])
+def test_a_typed_value_of_another_type(kind, wrong, said):
+    def page(kind):
+        from types import SimpleNamespace
+
+        from yamlboard.on_request import typed
+        from yamlboard.schema import FieldType
+        typed(SimpleNamespace(type=FieldType(kind)), "k", ["x"])
+
+    at = AppTest.from_function(page, args=(kind,)).run()
+    assert not at.exception and [c.value for c in at.caption] == [said]
+
+
 def test_cancel_takes_nothing_from_another_reader(sales, looks, slow):  # noqa: F811
     """Two sessions wait for one result; one of them gives it up."""
     runs, stopped, go = slow
@@ -277,13 +382,13 @@ def test_cancel_takes_nothing_from_another_reader(sales, looks, slow):  # noqa: 
     place = q.place(url.reports["sales"], url.url(url.reports["sales"]), {})
 
     def read(session):
-        with running.watched((session, 0), lambda: None):
-            return int(board.fetch(place, "select sum(amount) as n from sales", {}, None, found={})["n"][0])
+        with running.watched((session, "r", 0), lambda: None):
+            return int(board.fetch(place, "select sum(amount) as n from sales", {}, None, on_request.Ask("r", "a", {}, {}))["n"][0])
 
     with Threads() as threads:
         for s in ("ana", "bob"):
             found = threads.submit(read, s)
-            until(lambda n=s: (n, 0) in running._WATCHED and waiting() == 1 + (n == "bob"))
+            until(lambda n=s: (n, "r", 0) in running._WATCHED and waiting() == 1 + (n == "bob"))
         running.cancel_all(lambda name: name[0] == "ana")
         until(lambda: waiting() == 1)
         assert not stopped
@@ -312,18 +417,154 @@ def test_a_reader_s_alert_is_refused():
         reader_alerts.load(parse_report(yaml.safe_dump(DOC)), "{}", None)
 
 
-def test_a_dashboard_says_that_it_is_not_run(folder, monkeypatch, ran):
-    (folder / "other.yml").write_text(yaml.safe_dump({**DOC, "id": "other", "title": "Other", "run": "on_open"}))
+# --- on a dashboard --------------------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def dashboard(folder, monkeypatch, ran):
+    """Opens a dashboard of two charts on request and one that is not."""
+    write(folder)
+    for rid, run in (("r2", "on_request"), ("other", "on_open")):
+        (folder / f"{rid}.yml").write_text(yaml.safe_dump({**DOC, "id": rid, "title": rid, "run": run}))
     (folder / "dashboards").mkdir()
-    (folder / "dashboards" / "d.json").write_text(json.dumps({"yamlboard_dashboard": 1, "name": "D", "variables": [{"field": "region"}], "cells": [{"report": "r"}, {"report": "other"}]}))
+    (folder / "dashboards" / "d.json").write_text(json.dumps({"yamlboard_dashboard": 1, "name": "D", "variables": [{"field": "region"}], "cells": [
+        {"report": "r", "title": "One"}, {"report": "r2", "title": "Two"}, {"report": "other", "title": "Three"}]}))
     monkeypatch.setenv("YAMLBOARD_REPORTS", str(folder))
     board._workspace.clear()
+
+    def make():
+        at = AppTest.from_file(str(APP), default_timeout=60)
+        at.query_params["dashboard"] = "D"
+        at.switch_page("board_pages/dashboard.py")
+        return fine(at.run())
+
+    return make
+
+
+def waiting_cells(at):
+    return sum("This report runs when you ask for it." in c.value for c in at.caption)
+
+
+def run_cell(at, n=0):
+    return fine([b for b in at.button if (b.key or "").endswith(":run_it")][n].click().run())
+
+
+@pytest.fixture
+def page_of(monkeypatch):
+    """The HTML page that the last run of a dashboard offers, built as a click does."""
+    from streamlit.elements.widgets.button import ButtonMixin
+
+    offered, button = [], ButtonMixin._download_button
+
+    def caught(self, label, data, *args, **kwargs):  # noqa: F811
+        if callable(data) and "HTML" in label:
+            offered.append(data)
+        return button(self, label, data, *args, **kwargs)
+
+    monkeypatch.setattr(ButtonMixin, "_download_button", caught)
+
+    def last():
+        made = offered[-1]()
+        return made if isinstance(made, str) else made.decode() if isinstance(made, bytes) else made.read()
+
+    return last
+
+
+def test_a_dashboard_s_chart_runs_when_it_is_asked_for(dashboard, ran):
+    at = dashboard()
+    assert waiting_cells(at) == 2 and charts(at) == 1
+    sent = len(ran)
+    fine(at.run())
+    assert len(ran) == sent
+    run_cell(at)
+    assert waiting_cells(at) == 1 and charts(at) == 2 and len(ran) == sent + 2, "its columns and its rows"
+    fine(at.run())
+    assert charts(at) == 2 and len(ran) == sent + 2
+    assert not [b for b in at.button if (b.key or "").endswith(":cancel")]
+    late = dashboard()
+    assert charts(late) == 2 and waiting_cells(late) == 1 and len(ran) == sent + 2, "another reader sees what was run"
+
+
+def test_all_of_them_at_once(dashboard):
+    at = dashboard()
+    button = at.button(key="dashboard:run_all")
+    assert button.label == "Run the 2 charts on request"
+    fine(button.click().run())
+    assert charts(at) == 3 and not waiting_cells(at) and not [b for b in at.button if b.key == "dashboard:run_all"]
+
+
+def test_a_filter_of_the_dashboard_brings_the_button_back(dashboard, ran):
+    at = run_cell(dashboard())
+    fine(next(m for m in at.multiselect if m.key.endswith("var:region")).set_value(["North"]).run())
+    assert waiting_cells(at) == 2 and charts(at) == 1
+    sent = len(ran)
+    fine(at.run())
+    assert len(ran) == sent and waiting_cells(at) == 2
+    run_cell(at)
+    assert charts(at) == 2
+
+
+def test_a_click_elsewhere_runs_no_chart_again(dashboard, ran, monkeypatch):
+    """Its result is gone, with its time or for want of room: it was asked for once."""
+    at = run_cell(dashboard())
+    board.KEPT.clear()
+    sent = len(ran)
+    fine(at.run())
+    assert waiting_cells(at) == 2 and len(ran) == sent
+    monkeypatch.setenv("YAMLBOARD_CACHE_TTL", "0")
+    run_cell(at)
+    assert charts(fine(at.run())) == 2, "with no cache, this reader keeps what they ran"
+    assert waiting_cells(dashboard()) == 2
+
+
+def test_a_chart_that_failed_is_not_asked_again(dashboard, monkeypatch):
+    at, real = dashboard(), board.run
+    sent = []
+
+    def broken(*asked):
+        sent.append(asked)
+        raise SourceError("no")
+
+    monkeypatch.setattr(board, "run", broken)
+    monkeypatch.setattr(board, "columns_for", broken)
+    next(b for b in at.button if (b.key or "").endswith(":run_it")).click().run()
+    assert at.error and not at.exception
+    monkeypatch.setattr(board, "run", real)
+    asked = len(sent)
+    at.run()
+    assert waiting_cells(fine(at)) == 2 and len(sent) == asked
+
+
+def test_the_dashboard_s_html_page(dashboard, page_of):
+    at = dashboard()
+    assert page_of().count("Not run: this report runs when it is asked for.") == 2
+    run_cell(at)
+    assert page_of().count("Not run: this report runs when it is asked for.") == 1
+
+
+def test_a_frame_has_the_button_too(dashboard, monkeypatch):
+    monkeypatch.setattr(embedding, "framed", lambda: sys._getframe(1).f_code.co_filename.endswith("dashboard.py"))  # the page's own, not the sign-in's
+    at = dashboard()
+    assert waiting_cells(at) == 2 and not [b for b in at.button if b.key == "dashboard:edit"]
+    run_cell(at)
+    assert charts(at) == 2
+
+
+def test_a_dashboard_s_chart_keeps_its_data_and_offers_to_run(sales, looks, ran):  # noqa: F811
+    (sales.root / "dashboards").mkdir()
+    (sales.root / "dashboards" / "d.json").write_text(json.dumps({"yamlboard_dashboard": 1, "name": "D", "cells": [{"report": "sales"}]}))
     at = AppTest.from_file(str(APP), default_timeout=60)
     at.query_params["dashboard"] = "D"
     at.switch_page("board_pages/dashboard.py")
+    run_cell(fine(at.run()))
+    sent = len(ran)
+    again = lambda: [b for b in at.button if (b.key or "").endswith(":run_it")]
+    assert charts(at) and not again()
+    newer(sales, looks)
     fine(at.run())
-    assert sum("Not run: this report runs when you ask for it" in c.value for c in at.caption) == 1 and charts(at) == 1
-    assert len([s for s in ran if "GROUP BY" in s.sql]) >= 1
+    assert charts(at) and again() and len(ran) == sent and any("newer data is there" in c.value for c in at.caption)
+    run_cell(at)
+    assert charts(at) and not again() and len(ran) > sent
 
 
 def test_cancel_stops_the_query(tmp_path, monkeypatch):
@@ -350,6 +591,37 @@ def test_cancel_stops_the_query(tmp_path, monkeypatch):
     finally:
         it.close()
     assert log().count("GROUP BY") == 1
+
+
+def test_cancel_then_run_at_once_and_cancel_twice(tmp_path, monkeypatch):
+    """During its second query, after the columns'. Streamlit drops a click that another follows within milliseconds: *Run* then waits for the query that
+    goes on, else for another one. Whichever it is, none is left at the end."""
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    (reports / "datasources.yml").write_text("default: 'duckdb:///:memory:'\n")
+    (reports / "slow.yml").write_text(json.dumps({"id": "slow", "title": "Slow", "datasource": "default", "run": "on_request", "sql": "select 'a' as kind, n from (" + SLOW["duckdb"] + ") t",
+                                                  "result_columns": [{"name": "kind", "groupable": True}, {"name": "n", "type": "integer"}], "view": {"rows": ["kind"]}}))
+    it = Server(["run", str(reports)], tmp_path, monkeypatch)
+    log = lambda: "".join(p.read_text("utf-8") for p in tmp_path.glob("*.log*"))
+
+    async def steps(ask):
+        await ask("start")
+        await ask("run_it")
+        await soon(lambda: log().count("GROUP BY") == 1)
+        await ask("cancel")
+        del ask.ids["cancel"]
+        await ask("run_it")
+        await soon(lambda: "cancel" in ask.ids and log().count("GROUP BY") == log().count("cancelled after") + 1)
+        await ask("cancel")
+        await ask("cancel")
+        await soon(lambda: log().count("cancelled after") == log().count("GROUP BY"), 15)
+        await asyncio.sleep(1)
+
+    try:
+        visit(it, steps)
+    finally:
+        it.close()
+    assert log().count("cancelled after") == log().count("GROUP BY") <= 2 and "Uncaught app" not in (tmp_path / "err.txt").read_text()
 
 
 def test_commands_run_it(folder, tmp_path, capsys):

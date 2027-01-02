@@ -60,7 +60,7 @@ class Source:
     search: Callable[..., pd.DataFrame] | None = None
     listed: Callable[[Report, str], q.Place | None] | None = None  # where a report's list is read, by its datasource's name; None: not known here
     too_long: Callable[[BaseException], bool] | None = None  # whether a search failed for the time it took
-    # For a report that runs on request (``on_request.Kept``): ``fetch`` and ``resolved_columns`` then take ``found`` and ``only``. None: they do not.
+    # For a report that runs on request (``on_request.Kept``): ``fetch`` and ``resolved_columns`` then take its ``ask``. None: they do not.
     kept: Any = None
     # Writes the HTML download (``html_report.write``). None: not offered, as in lite, which does not carry its library.
     html: Callable[..., str] | None = None
