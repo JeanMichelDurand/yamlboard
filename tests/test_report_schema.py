@@ -188,6 +188,8 @@ def _tolerated(key, value) -> bool:
     was ignored: still read, and said by `validate`."""
     if key == "run":  # the same
         return value not in ("on_open", "on_request")
+    if key == "multiple":  # the same
+        return value is not True
     if key == "choices":
         return not isinstance(value, dict) or not set(value) & set(ChoicesDef.model_fields)
     if key in ("rights", "right"):

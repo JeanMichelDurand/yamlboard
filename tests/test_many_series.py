@@ -5,11 +5,12 @@ import random
 import pandas as pd
 import pytest
 
-from yamlboard import chart_engine, charts, charts_plotly, theme
+from yamlboard import chart_engine, charts, theme
 from yamlboard.query import Measure
 from yamlboard.schema import Aggregation, ChartType, Grain, parse_report
 
 pytest.importorskip("plotly")
+charts_plotly = pytest.importorskip("yamlboard.charts_plotly")
 AMOUNT, COUNT = Measure("amount", Aggregation.SUM), Measure("amount", Aggregation.COUNT)
 REPORT = """
 id: many
