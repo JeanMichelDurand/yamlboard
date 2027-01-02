@@ -17,9 +17,12 @@ import time
 from collections import OrderedDict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
+from datetime import date
+from datetime import time as day_time
+from decimal import Decimal
 from typing import Any
 
-from yamlboard.engine import SourceError, abandoned_when
+from yamlboard.engine import SourceError, TimeLimit, abandoned_when
 
 Numbers = Mapping[Any, int]  # of each version a result depends on
 
@@ -40,10 +43,35 @@ class _Run:
     error: Exception | None = None
 
 
-def key(*parts: Any) -> str:
-    """What was asked, by its exact text and types: 1 is not True, and two equal days are one."""
-    written = [sorted(p.items()) if isinstance(p, Mapping) else p for p in parts]
-    return hashlib.sha256(repr(written).encode("utf-8", "surrogatepass")).hexdigest()
+class _Unknown(TypeError):
+    """A value of a type that cannot be written whole."""
+
+
+def _whole(v: Any) -> str:
+    """``v`` with its type, whole: ``repr`` cuts the middle of some types, and two questions would then have one key."""
+    if v is None or isinstance(v, bool):
+        return repr(v)
+    for kind in (str, int, float, bytes):
+        if isinstance(v, kind):
+            return f"{kind.__name__}{kind.__repr__(v)}"
+    if isinstance(v, Decimal):
+        return f"Decimal{v}"
+    if isinstance(v, date | day_time):
+        return f"{type(v).__name__}{v.isoformat()}"
+    if isinstance(v, Mapping):
+        return "{" + ",".join(sorted(f"{_whole(k)}:{_whole(x)}" for k, x in v.items())) + "}"
+    if isinstance(v, list | tuple):
+        return "[" + ",".join(map(_whole, v)) + "]"
+    raise _Unknown(type(v).__name__)
+
+
+def key(*parts: Any) -> str | None:
+    """What was asked, by its exact text and types: 1 is not True, and two equal days are one. None: it holds a value of another type,
+    and its result is not kept."""
+    try:
+        return hashlib.sha256(_whole(parts).encode("utf-8", "surrogatepass")).hexdigest()
+    except _Unknown:
+        return None
 
 
 class Results:
@@ -57,10 +85,17 @@ class Results:
         self._used = 0
         self._lock = threading.Lock()
 
-    def get(self, key: str, numbers: Numbers, seconds: float, after: int, make: Callable[[], Any]) -> Any:
+    def get(self, key: str, numbers: Numbers, seconds: float, after: int, make: Callable[[], Any], wait: int | None = None) -> Any:
         """What ``make`` gives: kept, if it was asked under these ``numbers``, in the last ``seconds`` and since ``after`` (ns since
         the epoch, the reader's last refresh); else made now. Each caller gets a copy of their own, or an error of their own.
-        ``numbers`` must have been read before this call: what is made now may be newer than they say, never older."""
+        ``numbers`` must have been read before this call: what is made now may be newer than they say, never older. ``wait``: the most
+        seconds for a result that another one is making, the datasource's ``timeout``; past it, ``TimeLimit``. None: until it is there."""
+        try:
+            return self._get(key, numbers, seconds, after, make, wait)
+        except _Interrupted:  # the thread that made it was stopped, not its query: once more, by one of those who waited
+            return self._get(key, numbers, seconds, after, make, wait)
+
+    def _get(self, key: str, numbers: Numbers, seconds: float, after: int, make: Callable[[], Any], wait: int | None) -> Any:
         name = key, tuple(numbers.values())
         with self._lock:
             self._moved(numbers)
@@ -74,7 +109,9 @@ class Results:
         if data is not None:
             return pickle.loads(data)
         if not mine:
-            run.done.wait()
+            # A second more: the query began before this wait, and its own time limit, which names its run, comes first.
+            if not run.done.wait(None if wait is None else wait + 1):
+                raise TimeLimit(wait)
             if run.data is None:
                 raise _own(run.error)
             return pickle.loads(run.data)
@@ -124,10 +161,14 @@ class Results:
             self._used = 0
 
 
+class _Interrupted(SourceError):
+    """The thread that ran the query was stopped."""
+
+
 def _own(e: BaseException | None) -> Exception:
     """The failure for one of those who waited: a raise changes an exception, so each has one, with its run's id."""
     if not isinstance(e, Exception):
-        return SourceError("the query was interrupted")
+        return _Interrupted("the query was interrupted")
     try:
         return copy.copy(e).with_traceback(None)
     except Exception:  # noqa: BLE001 — a driver's that is not made from its arguments

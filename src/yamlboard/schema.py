@@ -1270,11 +1270,11 @@ NO_VERSION = VersionDef.model_construct(sql="", every=0)  # `version: off`
 
 
 def version_of(value: Any) -> Any:
-    """``version`` as it is written, ``NO_VERSION`` for `off`. None: nothing that says one, such as the number a report may have had
-    there before 1.18, when the key meant nothing."""
+    """``version`` as it is written, ``NO_VERSION`` for `off`. None: nothing that says one, such as the number, or the mapping with
+    no ``sql``, that a report may have had there before 1.18, when the key meant nothing."""
     if value is False or (isinstance(value, str) and value.strip().lower() in ("off", "false", "no")):
         return NO_VERSION
-    return value if isinstance(value, dict | VersionDef) else None
+    return value if isinstance(value, VersionDef) or (isinstance(value, dict) and "sql" in value) else None
 
 
 class SourceDef(_Strict):

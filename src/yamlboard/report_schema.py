@@ -260,7 +260,7 @@ def build() -> dict[str, Any]:
                                     "patternErrorMessage": "Write a duration of a day at most (90s, 10m, 2h) or off"},
                                    {"type": "integer", "minimum": 0, "maximum": schema.MAX_CACHE}, {"const": False},
                                    {"type": "null"}])
-    _retype(props["version"], anyOf=[{"$ref": "#/$defs/VersionDef"}, {"not": {"type": "object"}}])  # what is not one has never meant anything
+    _retype(props["version"], anyOf=[{"$ref": "#/$defs/VersionDef"}, {"not": {"type": "object", "required": ["sql"]}}])  # what is not one has never meant anything
     _retype(defs["VersionDef"]["properties"]["sql"], type="string", pattern=r"\S")
     _retype(defs["VersionDef"]["properties"]["every"], anyOf=[
         {"type": "string", "pattern": _CACHE, "not": {"pattern": r"^\s*(0+\s*[a-z]?|[oO]\S*|[fF]\S*|[nN]\S*)\s*$"},

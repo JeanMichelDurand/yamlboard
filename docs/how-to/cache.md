@@ -138,6 +138,11 @@ write `--hints 0.0.0.0:9465`:
 
 An accepted call is in the log, with the address it came from. The [metrics](metrics.md) count the accepted and the refused ones.
 
+### Several readers at once
+
+When several readers ask for the same result, its query runs once and the others wait for it. They wait for the datasource's
+[`timeout`](query-timeout.md) at most, then the page says that the query took too long. **Without a `timeout`, they wait for as long as the query runs**: set one.
+
 ### What it costs
 
 - Each replica looks for itself. At `every: 10s`, that is at most 8,640 small queries a day, and none once nobody has read one of the reports

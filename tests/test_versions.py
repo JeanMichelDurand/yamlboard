@@ -424,6 +424,25 @@ def test_the_numbers_of_before_are_not_kept_for_ever(found, base, clock):
     assert len(one.past) == versions._PAST and found.standing(numbers[0]) is None and found.standing(numbers[-2]).newer
 
 
+def test_the_time_shown_is_when_the_query_was_sent(found, base, clock):
+    """Not when it was answered: what was loaded meanwhile may not be in it."""
+    sent = []
+
+    def ask(begun):
+        clock.t += 2  # the thread is ready, the query is not sent
+        begun(True)
+        sent.append(clock.wall())
+        clock.t += 3
+        return [[("v", 1)]]
+
+    base.ask = ask
+    for _ in range(2):  # a new number, then the same one
+        get(found, base)
+        found.turn()
+        assert get(found, base).since == sent[-1] == found.standing(get(found, base).number).at
+        clock.t += 60
+
+
 def test_a_look_that_waits_for_its_turn_is_not_slow_and_begins_when_it_is_sent(found, base, clock):
     a, got = first(found, base), []
     clock.t += 11
@@ -587,6 +606,19 @@ def test_nobody_waits_for_a_version_whose_thread_is_held_by_another(monkeypatch)
     finally:
         stop.set()
     until(lambda: found._lookers["d"].versions["two"].known)
+
+
+def test_nobody_waits_for_a_version_that_rests():
+    """After a slow look, the next one is far: a page does not wait for it."""
+    found = Versions()
+    assert found.now("d", "w", Q, lambda begun: [[("v", 1)]], 60, wait=3)
+    looker = found._lookers["d"]
+    with looker.changed:
+        one = looker.versions[Q]
+        one.confirmed, one.soonest = None, time.monotonic() + 100
+    start = time.monotonic()
+    assert found.now("d", "w", Q, lambda begun: [[("v", 1)]], 60, wait=3) is None and time.monotonic() - start < 1
+    assert one.wanted(time.monotonic()), "not for a failure: it only rests"
 
 
 def test_nobody_waits_after_a_failure(monkeypatch):

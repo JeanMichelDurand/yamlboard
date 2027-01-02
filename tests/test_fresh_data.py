@@ -3,9 +3,13 @@
 import json
 import threading
 import time
+from datetime import date, datetime
+from decimal import Decimal
 from pathlib import Path
+from uuid import UUID
 
 import duckdb
+import pandas as pd
 import pytest
 import yaml
 from streamlit.testing.v1 import AppTest
@@ -14,7 +18,7 @@ import yamlboard
 from tests.conftest import db_url
 from yamlboard import board, cli, results, versions
 from yamlboard import query as q
-from yamlboard.engine import LimitedUrl, Workspace, engine_for, execute
+from yamlboard.engine import DB_ERRORS, LimitedUrl, TimeLimit, Workspace, engine_for, execute
 from yamlboard.results import Results
 from yamlboard.schema import NO_VERSION, Report, parse_report, reads_clock
 from yamlboard.version_query import look, look_failure, plain
@@ -318,12 +322,16 @@ def test_a_version_of_a_table_in_memory_goes_by_time(data, looks):
     assert "versions" not in data.fetch(sql="select 1 as n").attrs
 
 
-@pytest.mark.parametrize("value", [3, "1.2", "select 1", [1]])
+@pytest.mark.parametrize("value", [3, "1.2", "select 1", [1], {"major": 1, "minor": 2}, {}])
 def test_a_version_that_meant_nothing_before_still_means_nothing(data, capsys, value):
     data.report("sales", version=value)
     assert Workspace.open(data.root).reports["sales"].version is None
     assert cli.main(["validate", str(data.root)]) == 0
     assert "version: not used" in capsys.readouterr().err
+    if isinstance(value, dict):  # with `sql`, it is one of ours, and must be right
+        data.report("sales", version={"sql": "select 1 as v", **value, "major": 1})
+        assert cli.main(["validate", str(data.root)]) == 1
+        assert "major" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("version", [None, "off", {"sql": "select 1 as v", "every": "5m"}])
@@ -435,7 +443,7 @@ def test_the_metrics_name_the_version_and_not_its_row(data, looks, monkeypatch):
 
 @pytest.mark.parametrize(("version", "said"), [
     ({"sql": "select :a as v"}, "takes no parameter"), ({"sql": "select 1 as v", "every": "0"}, "a second at least"),
-    ({"sql": "select 1 as v", "every": "2d"}, "over a day"), ({"every": "10s"}, "sql"), ({"sql": "{{ snippet('a') }}"}, "snippet"),
+    ({"sql": "select 1 as v", "every": "2d"}, "over a day"), ({"sql": "{{ snippet('a') }}"}, "snippet"),
     ({"sql": "select 1 as v", "evry": 1}, "evry"), ({"sql": "select 1) x; drop table sales; select * from (select 1"}, "version.sql"),
 ])
 @pytest.mark.parametrize("where", ["report", "datasource"])
@@ -579,6 +587,125 @@ def test_a_key_tells_types_apart():
     assert results.key({"a": 1, "b": 2}) == results.key({"b": 2, "a": 1})
 
 
+@pytest.mark.parametrize(("one", "other"), [
+    ([1, [2, 3]], [[1, 2], 3]), (["a", "b"], ["a,strb"]), ("1", 1), (b"1", "1"), (Decimal("1.0"), Decimal("1.00")), ({"a": 1}, {"a": "1"}),
+    (datetime(2027, 1, 2), date(2027, 1, 2)), (pd.Timestamp("2027-01-02 00:00:00.000000001"), pd.Timestamp("2027-01-02")),
+    ([None], []), (float("inf"), "inf"), ("x" * 9999 + "a" + "x" * 9999, "x" * 9999 + "b" + "x" * 9999)])
+def test_two_questions_never_have_one_key(one, other):
+    assert results.key(one) and results.key(one) == results.key(one) != results.key(other)
+
+
+def test_a_value_of_another_type_is_not_kept(data, looks):
+    """``repr`` cuts the middle of an array: two would have had one key."""
+    import numpy as np
+
+    a, b = np.zeros(5000), np.zeros(5000)
+    b[2500] = 1
+    assert repr(a) == repr(b) and results.key(a) is results.key({"x": [b]}) is results.key(object()) is None
+    known(data, looks)
+    runs = [data.fetch(sql="select 1 as n where :x is not null", binds={"x": UUID(int=1)}).attrs["run_id"] for _ in range(2)]
+    assert runs[0] != runs[1] and not board.KEPT._kept
+
+
+def waiting(store, make, n=1, **more):
+    """``make`` asked in a thread, then asked by ``n`` others who wait for it: what each one got."""
+    got, on = [], threading.Event()
+
+    def first():
+        on.set()
+        return make()
+
+    def ask(what):
+        try:
+            got.append(store.get("k", {"v": 1}, 60, 0, what, **more))
+        except BaseException as e:  # noqa: BLE001
+            got.append(e)
+
+    asking = [threading.Thread(target=ask, args=(first,))]
+    asking[0].start()
+    on.wait(5)
+    return asking, got, ask
+
+
+def test_who_waits_for_a_query_that_was_stopped_runs_it_again():
+    store, go, runs = Results(10**6), threading.Event(), []
+
+    def stopped():
+        go.wait(5)
+        raise KeyboardInterrupt
+
+    asking, got, ask = waiting(store, stopped)
+    asking += [threading.Thread(target=ask, args=(lambda: runs.append(1) or time.sleep(0.1) or "made",)) for _ in range(5)]
+    for t in asking[1:]:
+        t.start()
+    time.sleep(0.1)
+    go.set()
+    for t in asking:
+        t.join(5)
+    assert sorted(map(str, got)) == ["", *["made"] * 5] and runs == [1], "one of them, once"
+
+
+def test_a_query_stopped_twice_is_an_error():
+    store, go = Results(10**6), [threading.Event(), threading.Event()]
+
+    def stopped(i):
+        go[i].wait(5)
+        raise KeyboardInterrupt
+
+    asking, got, ask = waiting(store, lambda: stopped(0))
+    asking += [threading.Thread(target=ask, args=(lambda: stopped(1),)) for _ in range(2)]
+    for t in asking[1:]:
+        t.start()
+    time.sleep(0.1)
+    go[0].set()
+    time.sleep(0.1)
+    go[1].set()
+    for t in asking:
+        t.join(5)
+    assert sorted(type(e).__name__ for e in got) == ["KeyboardInterrupt", "KeyboardInterrupt", "_Interrupted"]
+    assert all(isinstance(e, (KeyboardInterrupt, *DB_ERRORS)) for e in got)
+
+
+def test_who_waits_has_the_datasources_limit():
+    store, go = Results(10**6), threading.Event()
+    asking, got, ask = waiting(store, lambda: go.wait(10), wait=0)
+    start = time.monotonic()
+    ask(lambda: "no")
+    assert 0.9 < time.monotonic() - start < 3 and isinstance(got[0], TimeLimit)
+    go.set()
+    asking[0].join(5)
+
+
+def test_the_limit_of_the_datasource_is_the_one_of_who_waits(data, looks, monkeypatch):
+    known(data, looks)
+    given = []
+    real = Results.get
+    monkeypatch.setattr(Results, "get", lambda self, *a: given.append(a[5]) or real(self, *a))
+    data.fetch()
+    data.datasource(version=VERSION, timeout="7s")
+    data.fetch()
+    assert given == [None, 7]
+
+
+def test_the_rows_of_a_report_are_read_once_after_a_change(data, page, rerun_fragment, monkeypatch):
+    """The detail reruns alone: after the data changed, its first click reads again, not each one."""
+    page.session_state["sales:mode:basic"] = ["Detail"]
+    page.run()
+    assert not page.exception and not page.error
+    asked = []
+    real = board.run
+    monkeypatch.setattr(board, "run", lambda engine, statement: asked.append(1) or real(engine, statement))
+    data.load(50)
+    until = time.monotonic() + 10
+    while not asked and time.monotonic() < until:
+        time.sleep(0.2)
+        rerun_fragment(page)
+    first = len(asked)
+    for _ in range(3):
+        rerun_fragment(page)
+    assert first and len(asked) == first
+
+
 # --- what the page says ------------------------------------------------------------------------------------------------
 
 
@@ -614,8 +741,6 @@ def test_the_words(monkeypatch):
     at = 1_800_000_000.0  # 2027-01-15 08:00 UTC
     monkeypatch.setattr(board.times.time, "time", lambda: at)
     say = board.times.checked
-    from datetime import date, datetime
-
     assert say(at - 3600, None, at - 60) == "as of 07:00 UTC, no newer data at 07:59"
     assert say(at, None, None) == "as of 08:00 UTC, newer data is there"
     assert say(at, datetime(2027, 1, 15, 6), at, "Europe/Paris") == "data of 07:00 Paris, no newer data at 09:00"

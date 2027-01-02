@@ -1294,8 +1294,9 @@ def _reused(fn: Callable[..., T], by_time: Callable[..., T], place: q.Place, own
     key = known and results.key(by_time.__name__, str(place), *args, times.today(place.zone), time.gmtime()[:3])  # SQL can read the day
     if known:
         check_wanted("a query")
-        made = KEPT.get(key, {v: k.number for v, k in known.items()}, cache_ttl(own=own), int(st.session_state.get(CLICKED, 0)),
-                        lambda: fn(place, *args))
+        made = fn(place, *args) if key is None else KEPT.get(
+            key, {v: k.number for v, k in known.items()}, cache_ttl(own=own), int(st.session_state.get(CLICKED, 0)),
+            lambda: fn(place, *args), getattr(place, "timeout", None))
         _check_let_in()  # it can have waited for the query of another reader
         if isinstance(made, pd.DataFrame):
             made.attrs["versions"] = [k.number for k in known.values()]
