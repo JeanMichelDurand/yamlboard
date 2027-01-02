@@ -211,6 +211,26 @@ def test_a_new_day_waits_a_little_and_new_data_does_not(world):
     assert world.rounds.turn() == 0
 
 
+def test_a_page_that_fails_does_not_make_the_others_read_a_new_day_at_once(world):
+    """It is when the database is unwell already."""
+    def fails(name):
+        if name == "bad":
+            raise ValueError
+
+    world.board.on_read = fails
+    world.rounds.show([page("one"), page("bad"), page("two")])
+    world.rounds.turn()
+    world.later()
+    world.board.took()
+    world.board.day = 2
+    assert world.rounds.turn() == 1 and world.board.took() == [("bad", 1)], "its time has come, not that of the others"
+    world.later()  # of the next round, the chance's 25 seconds being over
+    assert world.rounds.turn() == 1 and world.board.took() == [("one", 1), ("two", 1)], "it is tried again in two minutes, not with them"
+    world.board.day = 3
+    world.later()
+    assert world.rounds.turn() == 1 and world.board.took() == [("bad", 1)], "the next day waits anew"
+
+
 def test_what_is_ready_is_what_is_still_there(world, monkeypatch):
     lines, said = [], []
     monkeypatch.setattr(prepare.log, "info", lambda text, *values: lines.append(text % values))
