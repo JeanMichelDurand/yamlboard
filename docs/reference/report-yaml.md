@@ -172,6 +172,23 @@ A value bound into the report's SQL as `:name`.
 | `required` | boolean | `false` | The report does not run without a value |
 | `default` | any | none | The value the board opens with |
 | `local_time` | boolean | `false` | A timestamp the SQL compares with a column that already holds the time of the board's `time_zone`, not UTC. Without a `time_zone`, no effect |
+| `choices` | [parameters[].choices, result_columns[].choices](#choices) | none | A list to pick its value from, searched as the reader types. Needs a `sql` of its own |
+
+## parameters[].choices, result_columns[].choices {#choices}
+
+What a reader picks from, searched in the database as they type: for a list too long to load. The reader sees every column that is searched.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `sql` | text | none | The list: one row per value, in the SQL of its datasource. `:reader_<name>` binds the signed-in reader's values, and must be there for each one the report uses; nothing else is bound: see `narrowed_by`. `{{ snippet('name') }}` inserts a snippet. Without it, on a field only, the values are searched in the report's own rows |
+| `datasource` | text | none | A database of `datasources.yml`, if not the report's: a small copy of the list, for instance. A report with `sources` has to name one |
+| `value` | text | none | The column whose value is kept and bound. Needed with `sql` |
+| `label` | text | none | The column read first. Default: `value` |
+| `show` | list of text | none | More columns shown beside each choice |
+| `search` | mapping of text to one of [matches](#matches) | none | The columns searched, each `start` or `anywhere`, among `value`, `label` and `show`: `{description: anywhere, id: start}`. Without `sql`, the field's own name only, and `anywhere` by default |
+| `narrowed_by` | mapping of text to text | none | Columns of the list, each with what narrows it once chosen: another parameter for a parameter's choices, another filterable field for a field's. `{area: area}` |
+| `min_length` | integer | `3` | The characters typed before a search starts; `0`: the first choices show at once |
+| `limit` | integer | `50` | The most choices listed at a time |
 
 ## ranges[] {#ranges}
 
@@ -249,6 +266,7 @@ A column of the report's SQL result, and what users may do with it.
 | `colors` | mapping of text to text | none | A value's colour in a chart, by the value as text: `{CPU: "#00cc00"}`, `"(empty)"` for NULL |
 | `currency` | text | none | The currency of its amounts, by its code: `EUR`, `USD`, `CAD`. Its sign goes with them, and with their sum, average, minimum, maximum, median, p90 and p95. An integer or number field only; the board converts nothing |
 | `local_time` | boolean | `false` | A timestamp whose column already holds the time of the board's `time_zone`, not UTC: a `DATETIME` or a `DATE` filled by a server on local time. It is then read as it is. Without a `time_zone`, no effect |
+| `choices` | [parameters[].choices, result_columns[].choices](#choices) | none | Its filter's values searched as the reader types, not listed. Needs `filterable` |
 | `link` | [result_columns[].link](#link) | none | Makes its values links to another report, filtered on them |
 
 ## result_columns[].link {#link}
@@ -613,6 +631,10 @@ One rule of a reader value: the readers it matches get `values`.
 ### Grains {#grains}
 
 `minute`, `hour`, `day`, `week`, `month`, `quarter`, `year`
+
+### Matches {#matches}
+
+`start`, `anywhere`
 
 ### Aggregations {#aggregations}
 

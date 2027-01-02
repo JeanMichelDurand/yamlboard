@@ -1066,6 +1066,14 @@ def refusal(report: Report, datasources: Mapping[str, str | ApiSource]) -> str |
         return found_in(e) or str(e)
     if isinstance(url, ApiSource):
         return Said(f"the datasource {report.datasource!r} is an API: read it with `sources` and a `request`", ("datasource",))
+    for item in report.searched:  # the list of a parameter's or a field's values
+        if (name := item.choices.datasource) is None:
+            continue
+        at = (*report.place_of(item), "choices", "datasource")
+        if name not in datasources:
+            return Said(f"choices of {item.name!r}: unknown datasource {name!r}", at, datasources)
+        if isinstance(datasources[name], ApiSource):
+            return Said(f"choices of {item.name!r}: the datasource {name!r} is an API, which cannot be searched: name a database", at)
     return None if report.sources else _unsupported(report, url)  # DuckDB, which joins, lacks nothing
 
 

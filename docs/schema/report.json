@@ -622,6 +622,109 @@
       ],
       "title": "ChartType"
     },
+    "ChoicesDef": {
+      "additionalProperties": false,
+      "description": "What a reader picks from, searched in the database as they type: for a list too long to load. The reader sees every\ncolumn that is searched.",
+      "properties": {
+        "sql": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The list: one row per value, in the SQL of its datasource. `:reader_<name>` binds the signed-in reader's values, and must be there for each one the report uses; nothing else is bound: see `narrowed_by`. `{{ snippet('name') }}` inserts a snippet. Without it, on a field only, the values are searched in the report's own rows",
+          "title": "Sql"
+        },
+        "datasource": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A database of `datasources.yml`, if not the report's: a small copy of the list, for instance. A report with `sources` has to name one",
+          "title": "Datasource"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The column whose value is kept and bound. Needed with `sql`",
+          "title": "Value"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The column read first. Default: `value`",
+          "title": "Label"
+        },
+        "show": {
+          "default": [],
+          "description": "More columns shown beside each choice",
+          "items": {
+            "type": "string"
+          },
+          "title": "Show",
+          "type": "array"
+        },
+        "search": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Match"
+          },
+          "default": {},
+          "description": "The columns searched, each `start` or `anywhere`, among `value`, `label` and `show`: `{description: anywhere, id: start}`. Without `sql`, the field's own name only, and `anywhere` by default",
+          "title": "Search",
+          "type": "object"
+        },
+        "narrowed_by": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Columns of the list, each with what narrows it once chosen: another parameter for a parameter's choices, another filterable field for a field's. `{area: area}`",
+          "title": "Narrowed By",
+          "type": "object"
+        },
+        "min_length": {
+          "default": 3,
+          "description": "The characters typed before a search starts; `0`: the first choices show at once",
+          "maximum": 20,
+          "minimum": 0,
+          "title": "Min Length",
+          "type": "integer"
+        },
+        "limit": {
+          "default": 50,
+          "description": "The most choices listed at a time",
+          "maximum": 200,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        }
+      },
+      "title": "ChoicesDef",
+      "type": "object"
+    },
     "Column": {
       "additionalProperties": false,
       "description": "A column read from each row of the answer.",
@@ -1480,6 +1583,18 @@
             "integer"
           ]
         },
+        "choices": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChoicesDef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Its filter's values searched as the reader types, not listed. Needs `filterable`"
+        },
         "link": {
           "anyOf": [
             {
@@ -1973,6 +2088,15 @@
       ],
       "description": "What a circle of the map is: ``auto`` picks by how many rows have a place of their own.",
       "title": "MapMode"
+    },
+    "Match": {
+      "description": "Where what a reader types is looked for in a searched column. Case is ignored.",
+      "enum": [
+        "start",
+        "anywhere"
+      ],
+      "title": "Match",
+      "type": "string"
     },
     "MeasureDef": {
       "allOf": [
@@ -2666,6 +2790,18 @@
             "string",
             "integer"
           ]
+        },
+        "choices": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChoicesDef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A list to pick its value from, searched as the reader types. Needs a `sql` of its own"
         },
         "mapping": {
           "description": "The older name of `name`",

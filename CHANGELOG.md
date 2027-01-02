@@ -6,10 +6,11 @@
 - A query that nobody waits for any more can be stopped on PostgreSQL, DuckDB and SQLite: the ground for a *Cancel* button, which no page has
   yet. Such a query is `cancelled` in `yamlboard log`, in the metrics' `outcome`, and as a reason of the audit trail's `read` `failed`: **an alert
   on `outcome!="ok"` should leave it out**.
+- `choices` on a parameter or a field: a list to pick its value from, searched in the database. `validate`, `check`, `test` and `yamlboard mcp` check it,
+  and `yamlboard changes` tells it as something people can read. **No page shows it yet.** See `docs/reference/report-yaml.md#choices`.
 
 ### Fixed
-- PostgreSQL: a `prepare_threshold` in a datasource's address made every query fail. It is read now. Without one, the board tells the driver
-  not to prepare statements. It prepared none before either, as it rolls back after each one: no query is faster or slower.
+- PostgreSQL: a `prepare_threshold` in a datasource's address made every query fail. It is read now.
 
 ## 1.17.0 (2027-01-02)
 

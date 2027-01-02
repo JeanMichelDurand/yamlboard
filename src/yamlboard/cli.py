@@ -16,7 +16,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
@@ -182,6 +182,8 @@ def _validate(args: argparse.Namespace) -> int:
     for report in ws.reports.values():
         text = None if args.strict else Path(report.path).read_text(encoding="utf-8")  # strict refuses it, with the unknown keys
         wrong, notes = _report_problems(report, ws.datasources, rules, broken, text)
+        refused, unclear = _not_one_query(report, ws.datasources, lists=True)
+        wrong, notes = wrong + refused, notes + unclear
         if not any({"rights", "sql"} & set(p.path) for p in wrong):  # a right nobody holds, a value no reader has: nobody would see it
             out.ok(report.id, report.id, report.path)
         errors += [(report.path, p) for p in wrong]
@@ -553,6 +555,7 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]], o
             message, prefix = _plain(redact(str(e))), f"report {report.id!r}: "  # no secret of the URL in a CI log
             errors.append((report.path, _failure(e, message if message.startswith(prefix) else prefix + message)))
             continue
+        failed += _choices_errors(report, ws, values, probe_only=args.probe_only)
         if failed:
             errors += [(report.path, under(f"report {report.id!r}: ", e)) for e in failed]
             continue
@@ -563,23 +566,84 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]], o
     return out.close(errors, warnings)
 
 
-def _not_one_query(report: Report, datasources: Mapping[str, Any], tests: bool = False) -> tuple[list[Said], list[Said]]:
-    """What is wrong in the report's SQL that leaves the parentheses it is placed in (``one_statement``): what it runs then is not
-    this one query, and may write. First what is certain, then what cannot be told. ``tests``: in the expressions of its data
-    tests too."""
-    from yamlboard import one_statement
+def _database(datasources: Mapping[str, Any]) -> Callable[[str], str | None]:
+    """The kind of database of a datasource, by its name; None: not known."""
     from yamlboard.engine import url_dialect
-    from yamlboard.said import Said
 
     def database(name: str) -> str | None:
         url = datasources.get(name)
         found = url_dialect(url) if isinstance(url, str) else None
         return found.name if found else None
 
+    return database
+
+
+def _lists(report: Report, database: Callable[[str], str | None]) -> list[tuple[tuple[Any, ...], str, str | None]]:
+    """The SQL of the lists people choose from: where it is, and the database it is for."""
+    return [((*report.place_of(x), "choices", "sql"), x.choices.sql, database(x.choices.datasource or report.datasource))
+            for x in report.searched if x.choices.sql]
+
+
+def _choices_errors(report: Report, ws: Workspace, values: dict, who: data_tests.Seen | None = None, probe_only: bool = False) -> list[Said]:
+    """What is wrong with the lists people choose from, each asked as the board asks it: its columns, a search, a value. Nothing of
+    what it holds is said."""
+    from yamlboard import choices
+    from yamlboard import query as q
+    from yamlboard.engine import columns_for, dialect_of, engine_for, run
+    from yamlboard.said import Said
+    from yamlboard.sources import engine_at
+
+    out, reader = [], who.values if who else {}
+    for item in report.searched:
+        at = (*report.place_of(item), "choices", "sql")
+        try:
+            text = "yamlboard"[:max(item.choices.min_length, 1)].ljust(item.choices.min_length, "_")
+            if (name := choices.datasource(report, item)) is None:
+                if probe_only:
+                    continue
+                engine = engine_at(q.place(report, ws.url(report), values))
+                run(engine, choices.search(report, item, dialect_of(engine), text, values, columns_map=columns_for(engine, report, values)))
+                continue
+            listed = choices.listing(report, item)
+            engine = engine_for(ws.datasources[name])
+            columns = columns_for(engine, listed, q.coerce_parameters(listed, {}, {n: reader.get(n, ()) for n in listed.reader_values}))
+            if probe_only:
+                continue
+            chosen = {p: choices.sample(report.param_map[p]) for p in item.choices.narrowed_by.values() if p in report.param_map and values.get(p) is None
+                      and not report.param_map[p].type.temporal and report.param_map[p].type.value != "boolean"}
+            known = {n: reader.get(n, ()) for n in listed.reader_values}
+            for narrowed in ({}, {**values, **chosen}) if item.choices.narrowed_by else ({},):  # apart: nothing to narrow to is no row to read
+                run(engine, choices.search(report, item, dialect_of(engine), text, narrowed, reader=known, columns_map=columns))
+            run(engine, choices.by_value(report, item, dialect_of(engine), [choices.sample(item)], known, columns))
+        except q.ColumnMismatch as e:
+            out.append(Said(f"{choices.where(item)}: {_columns_said(e)}", at, bare=(
+                f"{choices.where(item)}: a column is not in its `sql`, or matches several of its columns")))
+        except Exception as e:  # noqa: BLE001 — the list's failure, reported with the others
+            failed = _failure(e, _said(e, who), *at)
+            out.append(Said(f"{choices.where(item)}: {failed}", at, bare=f"{choices.where(item)}: {failed.bare}"))
+    return out
+
+
+def _columns_said(e: Exception) -> str:
+    """A list's columns that are not in its SQL, in its own words: it is read as a report, whose message says fields."""
+    return str(e).partition(": ")[2].replace("fields not in the SQL result", "columns not in its `sql`").replace(
+        "fields matching several columns", "columns written twice in its `sql`")
+
+
+def _not_one_query(report: Report, datasources: Mapping[str, Any], tests: bool = False,
+                   lists: bool = False) -> tuple[list[Said], list[Said]]:
+    """What is wrong in the report's SQL that leaves the parentheses it is placed in (``one_statement``): what it runs then is not
+    this one query, and may write. First what is certain, then what cannot be told. ``tests``: in the expressions of its data
+    tests too. ``lists``: in that of the lists people choose from, alone."""
+    from yamlboard import one_statement
+    from yamlboard.said import Said
+
+    database = _database(datasources)
     own = "duckdb" if report.sources else database(report.datasource)
     texts = [(("sql",), report.sql, own)]
     texts += [(("sources", n, "sql"), s.sql, database(s.datasource)) for n, s in report.sources.items() if s.sql]
-    texts += [(("tests", i, "expression"), t.expression, own) for i, t in enumerate(report.tests) if tests and t.expression]
+    texts = _lists(report, database) if lists else texts + _lists(report, database)
+    texts += [(("tests", i, "expression"), t.expression, own) for i, t in enumerate(report.tests) if tests and not lists and t.expression]
     out: tuple[list[Said], list[Said]] = [], []
     for at, sql, name in texts:
         if why := one_statement.problem(sql, name):
@@ -650,7 +714,7 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
     from yamlboard import access, data_tests
     from yamlboard import query as q
     from yamlboard.engine import dialect_of, run, shared_sources_of
-    from yamlboard.said import Said
+    from yamlboard.said import Said, under
     from yamlboard.snippets import SOURCES
     from yamlboard.sources import engine_at
 
@@ -688,6 +752,9 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
                 engine = engine_at(q.place(report, ws.url(report), values))
                 warnings += [n for n in _notes(engine, report, shared) if n not in warnings]  # once, not per reader
                 checks = data_tests.build(report, dialect_of(engine), values, tests)
+                if lists := [] if who and who.refused else _choices_errors(report, ws, values, who):
+                    whose = f"as {reader.label}: " if reader else ""
+                    errors += [(report.path, under(f"report {report.id!r}: {whose}", e)) for e in lists]
                 empty = (who is not None and who.refused is None and any(c.needs_rows for c in checks)
                          and not int(run(engine, data_tests.rows(report, dialect_of(engine), values)).iloc[0, 0]))
             except Exception as e:  # noqa: BLE001 — the report's failure, reported with the others

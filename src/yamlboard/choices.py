@@ -1,0 +1,111 @@
+"""The list a reader picks a parameter's or a filter's value from, searched in the database (``schema.ChoicesDef``,
+docs/design/search-and-request.md).
+
+A list with a ``sql`` of its own is read as a small report (``listing``), whose fields are the columns shown and those that narrow
+it. So its statements are the query builder's: every value bound, the reader's among them, the columns matched ignoring case, and
+one that fails said the same way. A field's list without a ``sql`` is the report's own rows.
+
+Pure: no Streamlit, no database.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
+from functools import lru_cache
+from typing import Any
+
+from yamlboard import query as q
+from yamlboard.dialects import Dialect
+from yamlboard.schema import ChoicesDef, FieldDef, FieldType, Match, Parameter, Report
+
+Item = Parameter | FieldDef  # what has the choices
+
+
+def kind(item: Item) -> str:
+    return "field" if isinstance(item, FieldDef) else "parameter"
+
+
+def where(item: Item) -> str:
+    """What a message calls its choices."""
+    return f"choices of the {kind(item)} {item.name!r}"
+
+
+def datasource(report: Report, item: Item) -> str | None:
+    """Where the list is read; None: with the report's own rows."""
+    c = item.choices
+    return None if c is None or c.sql is None else c.datasource or report.datasource
+
+
+@lru_cache(maxsize=256)
+def _listing(text: str) -> Report:
+    return Report.model_validate_json(text)
+
+
+def listing(report: Report, item: Item) -> Report:
+    """The list of ``item``, one that has a ``sql``, as a report: its fields are what is shown, then what narrows it."""
+    c = item.choices
+    targets = report.field_map if isinstance(item, FieldDef) else report.param_map
+    columns: dict[str, dict[str, Any]] = {name: {"name": name, "type": FieldType.STRING} for name in c.shown}
+    for column, name in c.narrowed_by.items():
+        columns[column] = {"name": column, "type": targets[name].type, "local_time": targets[name].local_time}
+    columns[c.value] = {"name": c.value, "type": item.type}
+    return _listing(Report.model_construct(
+        id=report.id, title=report.title, datasource=datasource(report, item), sql=c.sql, first_day=report.first_day, time_zone=report.time_zone,
+        fields=tuple(FieldDef(**col, filterable=True) for col in columns.values())).model_dump_json(
+            include={"id", "title", "datasource", "sql", "first_day", "time_zone", "fields"}))
+
+
+def _reader(listed: Report, reader: Mapping[str, Sequence[Any]] | None) -> dict[str, Any]:
+    """What binds the list's reader values, and only those; ``query.NotAllowed`` when one is not given."""
+    return q.coerce_parameters(listed, {}, {n: v for n, v in (reader or {}).items() if n in listed.reader_values})
+
+
+def narrowing(item: Item, params: Mapping[str, Any], filters: Iterable[q.Filter] = ()) -> list[q.Filter]:
+    """What is chosen already, as filters on the list's columns: a parameter's value, a field's filters. What is not chosen
+    narrows nothing."""
+    out = []
+    for column, name in item.choices.narrowed_by.items():
+        if isinstance(item, FieldDef):
+            out += [replace(f, field=column) for f in filters if f.field == name]
+        elif (value := params.get(name)) not in (None, ""):
+            out.append(q.Filter(column, "in", (value,)))
+    return out
+
+
+def ready(c: ChoicesDef, text: str) -> bool:
+    """Whether ``text`` is long enough to be searched."""
+    return len(text) >= c.min_length
+
+
+def search(report: Report, item: Item, dialect: Dialect, text: str, params: Mapping[str, Any] | None = None, filters: Sequence[q.Filter] = (),
+           reader: Mapping[str, Sequence[Any]] | None = None, columns_map: Mapping[str, str] | None = None) -> q.Statement:
+    """The choices that have ``text``, one more than the limit: it says that there are others. ``params``: the report's, typed.
+    ``filters``: the report's, those of other fields. ``columns_map``: the list's, or the report's when the list is its own rows."""
+    c = item.choices
+    if not ready(c, text):
+        raise q.NotAllowed(f"{where(item)}: a search starts at {c.min_length} characters")
+    if c.sql is None:
+        others = [f for f in filters if f.field != item.name]
+        return q.search_values(report, dialect, params or {}, item.name, c.search.get(item.name, Match.ANYWHERE), text, others, c.limit + 1, columns_map)
+    listed = listing(report, item)
+    return q.search_choices(listed, dialect, _reader(listed, reader), c.search, text, c.shown, narrowing(item, params or {}, filters), c.limit + 1, columns_map)
+
+
+def by_value(report: Report, item: Item, dialect: Dialect, values: Sequence[Any], reader: Mapping[str, Sequence[Any]] | None = None,
+             columns_map: Mapping[str, str] | None = None) -> q.Statement:
+    """The rows of the list for ``values``, chosen already: their labels. Found by the value alone, whatever narrows the list now. One
+    that is not among the rows may not exist, or not be the reader's to see: nothing tells which."""
+    listed, c = listing(report, item), item.choices
+    return q.search_choices(listed, dialect, _reader(listed, reader), {}, "", c.shown, [q.Filter(c.value, "in", tuple(values))], len(values) + 1, columns_map)
+
+
+def probe(report: Report, item: Item, dialect: Dialect, reader: Mapping[str, Sequence[Any]] | None = None) -> q.Statement:
+    """No rows: the columns of the list, for ``columns``."""
+    listed = listing(report, item)
+    return q.probe(listed, dialect, _reader(listed, reader))
+
+
+def sample(item: Item) -> Any:
+    """A value of its type, to try ``by_value`` with."""
+    return 0 if item.type.numeric else "yamlboard"

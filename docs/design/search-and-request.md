@@ -1,6 +1,6 @@
 # Choices searched as the reader types, and a report that runs on request
 
-Status: accepted, 2027-01-02, for yamlboard 1.18. Built: patch 1 of the [order of work](#order-of-work). "Tried" means run that day in one Linux container (4 cores, server, database and
+Status: accepted, 2027-01-02, for yamlboard 1.18. Built: patches 1, 1c and 4 of the [order of work](#order-of-work). "Tried" means run that day in one Linux container (4 cores, server, database and
 browser on the same machine, one reader: a real network adds its own time): Streamlit 1.61, 1.64 and 1.69 in Chromium, PostgreSQL 16, DuckDB 1.5.6, SQLite 3.55.
 
 Without the new keys, nothing changes: not the SQL, not the page.
@@ -37,7 +37,7 @@ parameters:
   - name: point
     label: Measurement point
     required: true
-    multiple: true                   # the SQL says: where point_id in (:point)
+    multiple: true                   # patch 6; the SQL says: where point_id in (:point)
     choices:
       sql: |
         select id, description, unit, parent, area from points
@@ -53,7 +53,7 @@ parameters:
 result_columns:
   - name: customer
     filterable: true
-    choices: {search: {customer: anywhere}}    # no sql: searched in the report's own rows
+    choices: {}    # no sql: searched in the report's own rows, that field only
 ```
 
 On a field, `choices` takes the same keys, and `narrowed_by` names other fields: their filters apply to the choices. Without `sql`, all the other
@@ -71,7 +71,7 @@ The reader sees the box, then up to 20 choices under it that scroll, the label f
 3. **No sort in the database.** The 50 found are sorted on the page. Sorting all that match costs more as the word is common (table below). So
    the best match could be missing: a value equal to what is typed is looked up first, by its key, and shown on top.
 4. **Rights.** The choices' SQL binds `:reader_…` as the report's does. If the report binds a reader value, in its `sql` or in any of its `sources`, that the choices' `sql` does
-   not, the report does not load. This proves that the value is used, not that it is used as well: a reviewer must still read that SQL. Without `sql`, the rows are the
+   not, the report does not load. Nor the other way round: limiting the list alone would hide a value, not its rows. This proves that the value is used, not that it is used as well: a reviewer must still read that SQL. Without `sql`, the rows are the
    report's own. `yamlboard changes` shows the choices' SQL, as it is a new thing that people can read.
    `yamlboard test` as a reader runs the choices too.
 5. **The choices' SQL is held to the rules of the report's**: one statement (`one_statement`) in `validate`, `check`, `test` and `mcp`; rolled back; a time limit; an error is
@@ -107,6 +107,9 @@ PostgreSQL, 2 million rows, an id of 38 characters, a description of 39 on avera
 | Start of the id, or anywhere in the description | 1 ms |
 | Anywhere in the description, in one parent | 1 ms |
 | No index, a word that is not there | 332 ms |
+
+The start of a value is written `lower(id) LIKE lower(…)`, which the index on `lower(id)` serves: 0.2 ms, against 319 ms for `ILIKE`, which only a trigram index
+serves.
 
 Two letters are too short for an index of three-letter pieces: hence `min_length: 3`. The two text indexes took 173 and 137 MB for a table of 244 MB, and 17 and 14 s to build.
 With 250,000 names under 8 levels, no index is needed: 45 to 85 ms.

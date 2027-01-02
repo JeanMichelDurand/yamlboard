@@ -130,6 +130,7 @@ PLACES = {
     "FieldDef": (lambda n: {**BASE, "result_columns": [n]}, {"name": "a"}),
     "LinkDef": (lambda n: {**BASE, "result_columns": [{"name": "a", "link": n}]}, {"report": "b", "filters": {"x": "a"}}),
     "Parameter": (lambda n: {**BASE, "parameters": [n]}, {"name": "a"}),
+    "ChoicesDef": (lambda n: {**BASE, "result_columns": [{"name": "a", "filterable": True, "choices": n}]}, {}),
     "ParamRange": (lambda n: {**BASE, "ranges": [n]}, {"start": "a", "end": "a"}),
     "ParamRule": (lambda n: {**BASE, "rules": [n]}, {"param": "a", "rule": "max", "value": 1}),
     "View": (lambda n: {**BASE, "view": n}, {}),
@@ -161,7 +162,7 @@ OBJECTS = {"Report": SCHEMA, **{k: v for k, v in SCHEMA["$defs"].items() if "pro
 
 
 COMPARES = re.compile(r"grains need a|need a numeric field|the axis's min|a log scale's bounds|is above max"
-                      r"|takes only one condition|outside: "
+                      r"|takes only one condition|outside: |choices\S*: (?:only with a|'.*' is not|say which|the field is not|a parameter's list)"
                       r"|`size` is needed with|`hidden_rows` needs|`into: body` needs|paging: two values of the same"
                       r"|go with `graphql`|optional: |paging sets|needs `method: POST`|`influx_sql`|influx_sql: |is not in the query"
                       r"|`flux`|flux: |Flux has no empty value"
