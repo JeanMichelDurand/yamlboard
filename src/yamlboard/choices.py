@@ -54,6 +54,12 @@ def chosen(fields: Mapping[str, FieldDef], filters: Iterable[q.Filter]) -> dict[
     return {name: values for name, values in out.items() if values}
 
 
+def picked(report: Report, params: Mapping[str, Any]) -> dict[str, tuple[Any, ...]]:
+    """The same for the parameters that have a list: what ``params`` holds of each, for the page to ask for its labels."""
+    held = ((p.name, params.get(p.name)) for p in report.parameters if p.choices)
+    return {name: value if isinstance(value, tuple) else (value,) for name, value in held if value not in (None, "")}
+
+
 @lru_cache(maxsize=256)
 def _listing(text: str) -> Report:
     return Report.model_validate_json(text)
@@ -97,8 +103,8 @@ def narrowing(item: Item, params: Mapping[str, Any], filters: Iterable[q.Filter]
     for column, name in item.choices.narrowed_by.items():
         if isinstance(item, FieldDef):
             out += [replace(f, field=column) for f in filters if f.field == name and f.op == "in"]
-        elif (value := params.get(name)) not in (None, ""):
-            out.append(q.Filter(column, "in", (value,)))
+        elif (value := params.get(name)) not in (None, "", ()):
+            out.append(q.Filter(column, "in", value if isinstance(value, tuple) else (value,)))
     return out
 
 
@@ -135,7 +141,7 @@ def exact(report: Report, item: Item, dialect: Dialect, text: str, params: Mappi
     """The row whose value is what is typed, for a search that found more than it lists: it may be past them. None: the text is no
     value of its type, or the value is not searched."""
     c = item.choices
-    if c.sql is not None and c.value not in c.search:
+    if not text or c.sql is not None and c.value not in c.search:
         return None
     try:
         value = q.coerce(item.type, text)

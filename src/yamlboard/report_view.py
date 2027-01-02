@@ -287,11 +287,12 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     def default_of(p: Parameter, linked: bool = True) -> Any:
         if linked and p.name in link_params:
             return link_params[p.name]
+        read = functools.partial(q.typed, p) if p.multiple else functools.partial(q.coerce, p.type)
         try:
-            value = q.coerce(p.type, (defaults or {}).get(p.name))
+            value = read((defaults or {}).get(p.name))
         except (TypeError, ValueError):
             value = None
-        return value if value is not None else q.coerce(p.type, p.default)
+        return value if value is not None else read(p.default)
 
     def import_settings() -> None:
         """Apply an uploaded settings file before the widgets are drawn, then clear the uploader."""
@@ -323,6 +324,19 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         if p.type is FieldType.BOOLEAN:
             return st.checkbox(label, value=bool(default), key=key)
         return st.text_input(label, value=default or "", key=key)
+
+    def searched(p: Parameter, others: Mapping[str, Any]) -> tuple[Any, list[Any]]:
+        """``p``'s value, and what is ticked for it since, which *Run* makes its value: a tick would be a query each. ``others``: the
+        parameters that may narrow its list. Above the form, where a box does not search as one types."""
+        key = f"{rid}:param:{p.name}"
+        first = default_of(p)
+        st.session_state.setdefault(key, first)
+        value = st.session_state[key]
+        holds = [] if value is None else list(value) if isinstance(value, tuple) else [value]
+        with aside:
+            st.markdown(as_text(p.title) + (" *" if p.required else ""))
+            box = choice_box.Box(source, report, given, p, url, {}, others, ())
+            return value, choice_box.pick(box, key, holds, one=not p.multiple)
 
     def first_value(p: Parameter) -> Any:
         """``p``'s widget's value when the report opens, the link aside: only a value that differs goes in it."""
@@ -364,6 +378,19 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                                   tr("{start} to now ({time}), {zone}", start=fm.day(lo), time=f"{hi:%H:%M}", zone=times.place(report.time_zone)))
             chosen.append((rg, bounds))
             asked_for[rg.start] = period
+        ticked = {}
+        for p in (p for p in report.parameters if p.choices):
+            others = {n: st.session_state.get(f"{rid}:param:{n}", default_of(params[n])) for n in p.choices.narrowed_by.values()}
+            others |= {n: tuple(held) for n, held in ticked.items() if n in others}
+            asked_for[p.name], ticked[p.name] = searched(p, others)
+            raw_params[p.name] = asked_for[p.name]
+
+        def run(declared: Mapping[str, Parameter] = params) -> None:
+            for name, held in ticked.items():
+                st.session_state[f"{rid}:param:{name}"] = (tuple(held) if declared[name].multiple else held[0]) if held else None
+            if report.on_request:
+                on_request.press(rid)
+
         with aside.form(f"{rid}:params", border=False):
             in_range = set()
             for rg, bounds in chosen:
@@ -379,11 +406,13 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                     asked_for[rg.end] = bounds
                 in_range |= {rg.start, rg.end}
             for p in report.parameters:
-                if p.name not in in_range:
+                if p.name not in in_range and p.name not in ticked:
                     asked_for[p.name] = raw_params[p.name] = param_widget(p)
+            if any(held != ([] if (v := raw_params[n]) is None else list(v) if isinstance(v, tuple) else [v]) for n, held in ticked.items()):
+                st.caption(tr("Press *Run* to apply what you chose."))
             st.form_submit_button(tr("Run"), icon=":material/play_arrow:", type="primary",
                                   help=tr("Runs again: a period ending now moves to the current minute."),
-                                  **({"on_click": on_request.press, "args": (rid,)} if report.on_request else {}))
+                                  on_click=run)
 
     # The title line: the report's name, then its tools as icons, so the chart and the rows get the room.
     head = st.container(horizontal=True, vertical_alignment="center")

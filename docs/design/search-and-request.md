@@ -1,6 +1,6 @@
 # Choices searched as the reader types, and a report that runs on request
 
-Status: accepted, 2027-01-02, for yamlboard 1.18. Built: patches 1, 1b, 1c, 2, 3, 4 and 5 of the [order of work](#order-of-work). "Tried" means run that day in one Linux container (4 cores, server, database and
+Status: accepted, 2027-01-02, for yamlboard 1.18. Built: patches 1 to 6, 1b and 1c of the [order of work](#order-of-work). "Tried" means run that day in one Linux container (4 cores, server, database and
 browser on the same machine, one reader: a real network adds its own time): Streamlit 1.61, 1.64 and 1.69 in Chromium, PostgreSQL 16, DuckDB 1.5.6, SQLite 3.55.
 
 Without the new keys, nothing changes: not the SQL, not the page. A `choices` that an older report already had, and that was ignored, still is, and `validate` says *not used*:
@@ -94,7 +94,8 @@ move as one is ticked. Under three letters, the box says how many are missing; `
    the same words whether it does not exist or the reader may not see it. Addresses and saved views hold values, never labels.
 7. **When the parent changes**, what was chosen stays, marked if it is no longer in the list. Nothing is removed in silence.
 8. **`multiple`** expands into one bind per value, as the reader values do, 1,000 at most. It is accepted only as `IN (:name)`, and only with
-   `required: true`: with no value, `IN` keeps no row, which reads as an empty report. An optional list is a filter.
+   `required: true`: with no value, `IN` keeps no row, which reads as an empty report. An optional list is a filter. What is
+   ticked for a parameter applies with the form's *Run*, as its other parameters do: applied at once, each tick of a list would be a query on the report's rows.
 9. **Typing faster than the answers.** Streamlit shows only the last answer. Tried with answers of 1.5 s: *val*, *valve pu* and *valve pump* were all asked, and only the
    last one was shown. But the first two went on in the database: the board must cancel the search before (see [cancelling](#cancelling)).
    **In a fragment, as the box is, it is otherwise** (seen in the log of two readers on a list of 1.5 s, and in the code of Streamlit 1.69): a run of a fragment is never cut short by the next one, which waits for

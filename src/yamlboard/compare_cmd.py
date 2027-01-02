@@ -235,7 +235,7 @@ def _query(path: Path, seen: Seen, trail: Trail) -> tuple[Side, list[str], bool]
         raise CompareError(f"{path}: :{unknown[0]} is not a parameter of report {seen.report.id!r}")
     inside = f"SELECT *\nFROM (\n{sql}\n) yb_base\n{dialect_of(seen.engine).limit(MAX_ROWS + 1)}"
     trail.what["view"] = "query"
-    names, rows, cut, run_id = fetch(seen.engine, q.Statement(inside, {k: seen.params[k] for k in binds}), MAX_ROWS)
+    names, rows, cut, run_id = fetch(seen.engine, q.Statement(*q.expanded(inside, {k: seen.params[k] for k in binds})), MAX_ROWS)
     trail.read(len(rows), run_id)
     if len(set(names)) < len(names):
         raise CompareError(f"{path}: two columns of its result have one name")

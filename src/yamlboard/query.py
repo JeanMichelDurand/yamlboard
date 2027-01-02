@@ -18,6 +18,7 @@ kept everywhere, and becomes two bounds when the SQL is written.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
@@ -59,6 +60,7 @@ MAX_GROUPS = 10_000
 MAX_PAGE = 10_000
 MAX_IN_VALUES = 1_000  # far below the bind limits of every supported database
 MAX_INTEGER = 10**38  # the 38 digits of the widest whole number of the supported databases
+LIST_BIND = "yb_p_"  # those a parameter's values expand into
 READER_BIND = "yb_r_"  # the binds a reader value expands into; the run log shows them masked (engine.run)
 
 
@@ -162,9 +164,25 @@ def coerce(ftype: FieldType, value: Any) -> Any:
 
 def typed(of: FieldDef | Parameter, value: Any) -> Any:
     """``coerce`` for a value of a field or a parameter: a day given to an instant is its first instant on the board's clock
-    (``time_zone``)."""
+    (``time_zone``). Of a parameter that is ``multiple``: a tuple, or None; as text, a JSON list, or one value."""
+    if getattr(of, "multiple", False):
+        return _several(of, value)
     out = coerce(of.type, value)
     return times.utc(out, of.zone) if of.zone and out is not None and times.is_day(value) else out
+
+
+def _several(p: Parameter, value: Any) -> tuple[Any, ...] | None:
+    if isinstance(value, str):
+        try:
+            value = found if isinstance(found := json.loads(value), list) else value
+        except (ValueError, RecursionError):
+            pass  # one value
+    if isinstance(value, Mapping):
+        raise TypeError("not a list of values")
+    given = value if isinstance(value, list | tuple) else (value,)
+    if any(isinstance(v, list | tuple | Mapping) for v in given):
+        raise TypeError("not a list of values")
+    return tuple(dict.fromkeys(v for v in (coerce(p.type, v) for v in given) if v is not None)) or None
 
 
 def coerce_value(ftype: FieldType, value: Any, field: str) -> Any:
@@ -316,6 +334,8 @@ def coerce_parameters(report: Report, raw: Mapping[str, Any],
         if p.required and values[p.name] is None:
             problems.append(tr("{parameter} is required", parameter=p.title))
     unknown = set(raw) - set(values)
+    problems += [tr("{parameter}: at most {n} values", parameter=p.title, n=MAX_IN_VALUES) for p in report.parameters
+                 if p.multiple and len(values[p.name] or ()) > MAX_IN_VALUES]
     if unknown:
         problems.append(f"unknown parameters: {', '.join(sorted(unknown))}")
     if not problems:
@@ -334,21 +354,32 @@ def coerce_parameters(report: Report, raw: Mapping[str, Any],
     return values
 
 
-def _expand_reader(sql: str, binds: Mapping[str, Any], out: dict[str, Any]) -> str:
-    """``sql`` with each ``:reader_x`` turned into one bind per value (``:yb_r_x_0, :yb_r_x_1``) put in ``out``,
-    or ``NULL`` for none: ``IN (NULL)`` is true for no row on every database, so a reader without values gets no
+def _is_list(name: str, value: Any) -> bool:
+    """Whether a bind is a list, which the driver never gets as it is: a reader's values, a ``multiple`` parameter's."""
+    return name.startswith(READER_PREFIX) or isinstance(value, tuple)
+
+
+def expanded(sql: str, binds: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+    """``sql``, written by an author and run as it is, and its ``binds``, with one bind per value of each list."""
+    out = {k: v for k, v in binds.items() if not _is_list(k, v)}
+    return _expand(sql, {k: v for k, v in binds.items() if k not in out}, out), out
+
+
+def _expand(sql: str, binds: Mapping[str, Any], out: dict[str, Any]) -> str:
+    """``sql`` with each list of ``binds`` turned into one bind per value (``:yb_r_x_0, :yb_r_x_1`` for ``:reader_x``, ``:yb_p_x_0`` for a
+    parameter) put in ``out``, or ``NULL`` for none: ``IN (NULL)`` is true for no row on every database, so a reader without values gets no
     rows. String literals and comments are left as they are."""
 
     def code(part: str) -> str:
         def one(m: re.Match[str]) -> str:
             name = m.group(1)
-            if not name.startswith(READER_PREFIX):
+            if name not in binds and not name.startswith(READER_PREFIX):
                 return m.group(0)
             values = binds[name]
             if not values:
                 return "NULL"
-            short = name.removeprefix(READER_PREFIX)
-            names = [f"{READER_BIND}{short}_{i}" for i in range(len(values))]
+            start = f"{READER_BIND}{name.removeprefix(READER_PREFIX)}" if name.startswith(READER_PREFIX) else f"{LIST_BIND}{name}"
+            names = [f"{start}_{i}" for i in range(len(values))]
             out.update(zip(names, values, strict=True))
             return ", ".join(":" + n for n in names)
 
@@ -370,8 +401,9 @@ def check_rules(report: Report, values: dict[str, Any]) -> list[str]:
     """What breaks the report's rules in ``values``; a rule on a parameter not in ``values`` is skipped."""
     params = report.param_map
     problems = []
-    for r in report.rules:
-        v, name = values.get(r.param), params[r.param].title
+    held = {name: v if isinstance(v, tuple) else (v,) for name, v in values.items()}
+    for r, v in [(rule, v) for rule in report.rules for v in held.get(rule.param, ())]:
+        name = params[r.param].title
         if v is None:
             continue
         if r.rule in (Rule.MAX_DAYS, Rule.MAX_HOURS):
@@ -400,7 +432,7 @@ def check_rules(report: Report, values: dict[str, Any]) -> list[str]:
             problems.append(tr("{parameter} must be at most {n} characters", parameter=name, n=r.value))
         elif r.rule is Rule.PATTERN and not re.fullmatch(str(r.value), str(v)):
             problems.append(tr("{parameter} does not match {pattern}", parameter=name, pattern=r.value))
-    return problems
+    return list(dict.fromkeys(problems))
 
 
 # --- where a report's statements run ----------------------------------------
@@ -477,8 +509,7 @@ def place(report: Report, url: str | Mapping[str, str | ApiSource], params: Mapp
             out.append(ApiQuery(name, source.datasource, api, api.identity if api else "", source.request,
                                 tuple(sorted(given.items(), key=lambda v: v[0])), types, source.max_rows))
             continue
-        binds = {k: v for k, v in values.items() if k in used and not k.startswith(READER_PREFIX)}
-        sql = _expand_reader(source.sql.strip().rstrip(";").rstrip(), values, binds)
+        sql, binds = expanded(source.sql.strip().rstrip(";").rstrip(), {k: v for k, v in values.items() if k in used})
         out.append(SourceQuery(name, source.datasource, url[name], sql, tuple(sorted(binds.items())),
                                types, source.max_rows))
     return Joined(tuple(out))
@@ -661,8 +692,8 @@ class _Builder:
         self.d = dialect
         self.columns = columns
         self.binds: dict[str, Any] = coerce_parameters(report, params)
-        # The reader's lists never go to the driver as they are: ``source`` expands them, one bind per value.
-        self.reader = {k: self.binds.pop(k) for k in list(self.binds) if k.startswith(READER_PREFIX)}
+        # The lists never go to the driver as they are: ``source`` expands them, one bind per value.
+        self.lists = {k: self.binds.pop(k) for k, v in list(self.binds.items()) if _is_list(k, v)}
         self._n = 0
 
     def raw(self, name: str) -> str:
@@ -683,8 +714,8 @@ class _Builder:
 
     def source(self) -> str:
         base = self.report.sql.strip().rstrip(";").rstrip()
-        if self.reader:
-            base = _expand_reader(base, self.reader, self.binds)
+        if self.lists:
+            base = _expand(base, self.lists, self.binds)
         return f"FROM (\n{base}\n) yb_base"
 
     def where(self, filters: Sequence[Filter]) -> str:

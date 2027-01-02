@@ -229,6 +229,10 @@ REPORTS = {
     "named": {"view": {"rows": ["kind"], "filters": [{"field": "team", "op": "in", "values": ["T1", "T2"]}, {"field": "seen", "op": "period", "values": ["last_day"]}]},
               "result_columns": [{**c, "choices": {"sql": "select * from (values ('T1', 'One'), ('T2', 'Two')) t(team, name)", "value": "team",
                                                    "label": "name", "search": {"name": "anywhere"}}} if c["name"] == "team" else c for c in COLUMNS]},
+    "searched": {"sql": f"select * from ({EVENTS}) e where team in (:team)", "view": {"rows": ["kind"]}, "parameters": [
+        {"name": "team", "required": True, "multiple": True, "default": ["T1", "T2"], "choices": {
+            "sql": "select * from (values ('T1', 'One'), ('T2', 'Two'), ('T3', 'Three')) t(team, name)", "value": "team", "label": "name",
+            "search": {"name": "anywhere", "team": "start"}, "min_length": 0, "limit": 2}}]},
     "small": {"datasource": "lite", "sql": "select 'T1' as team, 3 as n", "view": {"rows": ["team"]}, "result_columns": [
         {"name": "team", "groupable": True}, {"name": "n", "type": "integer"}], "translations": {"fr": {"title": "Petit"}}},
     "words": {"view": {"rows": ["team"]}, "translations": {"fr": {"title": "Mots", "fields": {"team": {"label": "Equipe"}}}}}}

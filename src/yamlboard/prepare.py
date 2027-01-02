@@ -155,16 +155,26 @@ class _Asked:
     def run(self, stmt: q.Statement) -> Any:
         return self.asks.fetch(self.place, stmt.sql, stmt.binds)
 
-    def labels(self) -> None:
-        """What the lists of their fields call the values filtered on. Not of a list read elsewhere, which the version says nothing of."""
-        fields = self.report.field_map
-        for name, values in choices.chosen(fields, self.filters).items():
-            if choices.apart(self.report, item := fields[name]):
+    def labels(self, opened: bool = False) -> None:
+        """What the lists of their fields call the values filtered on, and on a report's page (``opened``) the parameters' values. Not of a list read elsewhere, which the version says nothing of."""
+        of: dict[str, choices.Item] = {**self.report.field_map, **{f":{p.name}": p for p in self.report.parameters}}
+        held = {f":{name}": values for name, values in choices.picked(self.report, self.params).items()} if opened else {}
+        for name, values in {**held, **choices.chosen(self.report.field_map, self.filters)}.items():
+            if choices.apart(self.report, item := of[name]):
                 continue
             choices.check(listed := choices.listing(self.report, item), self.dialect)
             columns = self.asks.columns(self.place, listed.model_dump_json(), choices.bound(listed, None))
             stmt = choices.by_value(self.report, item, self.dialect, values, None, columns, self.params, self.filters)
-            self.asks.search(self.place, stmt.sql, stmt.binds, name)
+            self.asks.search(self.place, stmt.sql, stmt.binds, item.name)
+
+    def first_choices(self) -> None:
+        """What a parameter's list shows before anything is typed, when it does: on a report's page, its box is there at once."""
+        for p in self.report.parameters:
+            if p.choices and choices.ready(p.choices, "") and not choices.apart(self.report, p):
+                choices.check(listed := choices.listing(self.report, p), self.dialect)
+                columns = self.asks.columns(self.place, listed.model_dump_json(), choices.bound(listed, None))
+                stmt = choices.search(self.report, p, self.dialect, "", self.params, (), None, columns)
+                self.asks.search(self.place, stmt.sql, stmt.binds, p.name)
 
     def groups(self, rows: list[q.Group], columns: list[q.Group], measures: list[q.Measure]) -> None:
         self.run(q.aggregate(self.report, self.dialect, self.params, self.filters, rows, columns, measures, limit=q.MAX_GROUPS + 1,
@@ -238,7 +248,8 @@ def _report(report: Report, url: Any, asks: Asks) -> None:
     report = as_offered(report, asks.dialect(q.place(report, url, params)))
     plan = dashboards.with_grains(dashboards.plan(opened, report), report, params)
     asked = _Asked(report, url, params, plan.filters, asks)
-    asked.labels()
+    asked.labels(opened=True)
+    asked.first_choices()
     drawn = settings.opens_on(report)
     if drawn == "Gantt":
         asked.gantt()

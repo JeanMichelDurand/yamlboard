@@ -44,6 +44,8 @@ def read_at(report: Report, when: float | None) -> str:
 
 def _shown(v: Any, fm: Formats, zone: str | None) -> str:
     """A parameter's value, or an end of a period, as the board writes it. ``zone``: the one its instants are shown in."""
+    if isinstance(v, tuple):
+        return ", ".join(_shown(one, fm, zone) for one in v)
     if isinstance(v, bool):
         return tr("yes") if v else tr("no")
     if isinstance(v, datetime):

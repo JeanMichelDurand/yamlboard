@@ -1,12 +1,12 @@
 ---
 title: "Search a long list of values"
-description: "Let readers find a filter's value among millions by typing a few letters: choices in the report's YAML, the columns shown, row-level security, and the PostgreSQL indexes that keep it fast."
+description: "Let readers find a filter's or a parameter's value among millions by typing a few letters: choices in the report's YAML, the columns shown, row-level security, and the PostgreSQL indexes that keep it fast."
 ---
 
 # Search a long list of values
 
 A filter lists the first 500 values of its field. For a longer list, give the field `choices`: the reader types a few
-letters, and the database finds the values that have them.
+letters, and the database finds the values that have them. A parameter can have [the same box](#on-a-parameter).
 
 ```yaml
 result_columns:
@@ -45,7 +45,34 @@ Every key is in [the reference](../reference/report-yaml.md#choices). `yamlboard
   another filter narrows it, or not be this reader's to see. The page does not say which.
 - Links and saved views hold the values, not the labels.
 
-Parameters cannot use it on the page yet.
+## On a parameter
+
+For a value that the SQL itself needs, for instance to read one point of a very large table, give the same `choices` to a parameter. Its `sql` is
+required:
+
+```yaml
+sql: select * from measures where point_id in (:point)
+parameters:
+  - name: point
+    label: Measurement point
+    required: true
+    multiple: true                 # several may be ticked
+    choices:
+      sql: select id, description, area from points
+      value: id
+      label: description
+      search: {description: anywhere, id: start}
+      narrowed_by: {area: area}    # a column of the list: another parameter
+```
+
+- The search is above the other parameters. What is ticked applies with *Run*, so that a tick is never a query on the report's rows. The list of a
+  parameter that another one narrows follows a value ticked there at once, and a value typed there after *Run*.
+- Without `multiple`, a tick takes the place of the one before, and the SQL writes `= :point`.
+- With `multiple`, the SQL writes `IN (:point)` or `NOT IN (:point)`, and the parameter is `required`. Each value is bound apart, 1,000 at most. For a list that may
+  be left empty, use a field's filter. A `request:` to an API cannot take one.
+- `default` takes a value or a list. So do an alert's `parameters`. In an address and with `-p`, several are a JSON list: `-p 'point=["S1/A","S1/B"]'`.
+- When the other parameter changes, what is chosen stays, marked *not in the list* if it is no longer there.
+- On a [dashboard](../concepts/board.md), the chart uses the parameter's default.
 
 ## Who sees which choices
 
