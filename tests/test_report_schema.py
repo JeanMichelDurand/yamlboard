@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from yamlboard import report_schema
 from yamlboard.cli import main
-from yamlboard.schema import Report, ReportError, parse_report
+from yamlboard.schema import ChoicesDef, Report, ReportError, parse_report
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLISHED = ROOT / "docs" / "schema" / "report.json"
@@ -120,6 +120,7 @@ def _asking(request):
 PLACES = {
     "Report": (lambda n: n, BASE),
     "SourceDef": (lambda n: {**BASE, "sources": {"a": n}}, {"datasource": "d", "sql": "select 1"}),
+    "VersionDef": (lambda n: {**BASE, "version": n}, {"sql": "select 1 as v"}),
     "Request": (lambda n: _asking(n), {}),
     "Column": (lambda n: _asking({"fields": {"a": n}}), {"path": "a"}),
     "OffsetPaging": (lambda n: _asking({"paging": n}), {"type": "offset"}),
@@ -130,6 +131,7 @@ PLACES = {
     "FieldDef": (lambda n: {**BASE, "result_columns": [n]}, {"name": "a"}),
     "LinkDef": (lambda n: {**BASE, "result_columns": [{"name": "a", "link": n}]}, {"report": "b", "filters": {"x": "a"}}),
     "Parameter": (lambda n: {**BASE, "parameters": [n]}, {"name": "a"}),
+    "ChoicesDef": (lambda n: {**BASE, "result_columns": [{"name": "a", "filterable": True, "choices": n}]}, {}),
     "ParamRange": (lambda n: {**BASE, "ranges": [n]}, {"start": "a", "end": "a"}),
     "ParamRule": (lambda n: {**BASE, "rules": [n]}, {"param": "a", "rule": "max", "value": 1}),
     "View": (lambda n: {**BASE, "view": n}, {}),
@@ -161,7 +163,7 @@ OBJECTS = {"Report": SCHEMA, **{k: v for k, v in SCHEMA["$defs"].items() if "pro
 
 
 COMPARES = re.compile(r"grains need a|need a numeric field|the axis's min|a log scale's bounds|is above max"
-                      r"|takes only one condition|outside: "
+                      r"|takes only one condition|outside: |choices\S*: (?:only with a|'.*' is not|say which|the field is not|a parameter's list)"
                       r"|`size` is needed with|`hidden_rows` needs|`into: body` needs|paging: two values of the same"
                       r"|go with `graphql`|optional: |paging sets|needs `method: POST`|`influx_sql`|influx_sql: |is not in the query"
                       r"|`flux`|flux: |Flux has no empty value"
@@ -182,7 +184,14 @@ def _loader_refuses(doc) -> list[str]:
 
 def _tolerated(key, value) -> bool:
     """What the loader reads and the schema flags on purpose: an odd way to write nothing or a number, and a right
-    that is a list or a mapping, which the loader turns into a text no reader holds."""
+    that is a list or a mapping, which the loader turns into a text no reader holds. Or a `choices` from before 1.18, when the key
+    was ignored: still read, and said by `validate`."""
+    if key == "run":  # the same
+        return value not in ("on_open", "on_request")
+    if key == "multiple":  # the same
+        return value is not True
+    if key == "choices":
+        return not isinstance(value, dict) or not set(value) & set(ChoicesDef.model_fields)
     if key in ("rights", "right"):
         return isinstance(value, list) and bool(value) and isinstance(value[0], list | dict)
     empty = value is not None and not (value.strip() if isinstance(value, str) else value)
@@ -226,7 +235,7 @@ def test_the_schema_and_the_loader_agree_on_every_key(name):
             schema_errors, loader_errors = [e.message for e in check.iter_errors(doc)], _loader_refuses(doc)
             if bool(schema_errors) != bool(loader_errors) and not _tolerated(key, value) and key not in model_keys:
                 wrong.append(f"{key}: {value!r}: schema {schema_errors or 'passes'}, loader {loader_errors or 'passes'}")
-    for key in node:  # a required key left out
+    for key in node if name != "VersionDef" else ():  # a required key left out; a `version` without `sql` is no version, as before 1.18
         doc = place({k: v for k, v in node.items() if k != key})
         assert list(check.iter_errors(doc)) and _loader_refuses(doc), key
     assert not wrong, "\n".join(wrong)

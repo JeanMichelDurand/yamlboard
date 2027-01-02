@@ -123,6 +123,8 @@ def build(report: Report, dialect: Dialect, params: Mapping[str, Any],
         whose = f"as {test.reader.label}: " if test.reader else ""
         out += [replace(c, at=place, plain=hushed(c.label.removeprefix(whose), quotes="'"))
                 for c in _checks(test, dialect, source, binds)]
+    if lists := {k: v for k, v in q.coerce_parameters(report, params).items() if isinstance(v, tuple) and k in report.param_map}:  # in a test's own SQL
+        out = [replace(c, statement=q.Statement(*q.expanded(c.statement.sql, {**c.statement.binds, **lists}))) for c in out]
     return out
 
 

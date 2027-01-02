@@ -77,8 +77,11 @@ def show(slot: DeltaGenerator, kept: ReaderAlerts, who: Person, report: Report, 
             st.caption(tr("This board cannot write to you: it writes to addresses of {domains} only.", domains=", ".join(people.domains))
                        if who.email else tr("This board cannot write to you: your sign-in vouches for no email address."))
             return
-        _form(report)
-        st.button(tr("Create the alert"), key=K + "add", type="primary", on_click=_add, args=(kept, who, report, values))
+        if report.on_request:
+            st.caption(tr("Not for this report: it runs when someone asks for it, and an alert would run it each time it is checked."))
+        else:
+            _form(report)
+            st.button(tr("Create the alert"), key=K + "add", type="primary", on_click=_add, args=(kept, who, report, values))
         if said := st.session_state.pop(K + "said", None):
             (st.error if said[1] else st.success)(said[0])
         st.caption(tr("To {address}, once when it starts. It is checked with your own rights, as long as you sign in"

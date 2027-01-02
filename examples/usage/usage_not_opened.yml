@@ -28,7 +28,7 @@ sql: |
       and id not in ({{ snippet('own_reports') }})
     group by id
   ) f
-  full join (select report, max(day) as last_opened from ({{ snippet('readings') }}) r group by report) o on o.report = f.id
+  full join (select report, max(day) as last_opened from ({{ snippet('readings') }}) r where not prepared group by report) o on o.report = f.id
   left join (
     select url_decode(regexp_extract(message, '^export \[report=([^ \]]*)', 1)) as report, cast(max(logged_at) as date) as last_exported
     from ({{ snippet('log_lines') }}) e where message like 'export [report=%' and level = 'INFO' group by 1

@@ -24,7 +24,7 @@ from yamlboard import dashboards, one_statement, yaml_text
 from yamlboard.dashboards import Dashboard
 from yamlboard.history import HistoryError, git
 from yamlboard.names import ACCESS_FILES, BOARD_FILES, CHANNELS_FILE, DATASOURCES_FILE, THEME_FILES
-from yamlboard.propose import LONG, dashboard_changes, queries
+from yamlboard.propose import LONG, choices_of, dashboard_changes, queries
 from yamlboard.region import RegionError
 from yamlboard.schema import Report, load_reports
 from yamlboard.snippets import MOST_TEXT
@@ -260,6 +260,8 @@ def _report(old: Report, new: Report, was: Side, now: Side) -> Part | None:
         names = [sorted({s.datasource for s in r.sources.values()} or {r.datasource}) for r in (old, new)]
         part.first.append(f"**what it reads** changes: {_listed(names[0])} → {_listed(names[1])}" if names[0] != names[1] else
                           "**what it reads** changes: its `sources`")
+    if listed := [x.name for x in new.searched if choices_of(old).get((type(x).__name__, x.name)) != x.choices]:
+        part.first.append(f"**what people can read** changes: the list they choose {_listed(listed)} from, by its `choices`")
     if old.alerts != new.alerts:
         part.first.append("**its alerts**, or who gets them, change")
     if _queries(old) != _queries(new):
@@ -318,6 +320,8 @@ def _new(r: Report, side: Side) -> Part:
                       f"{_listed(sorted({s.datasource for s in r.sources.values()} or {r.datasource}))}")
     if r.alerts:
         part.first.append("**it has alerts**")
+    if r.searched:
+        part.first.append(f"it has lists to choose from, which show what they read: {_listed(x.name for x in r.searched)}")
     part.first += [_SEVERAL] * _several(r) + [_RETURN] * _returns(r)
     lines = _lines(side.doc(r.path))
     if len(lines) > LINES:

@@ -9,7 +9,7 @@ cache: 10m
 sql: |
   select reader, report, count(distinct day) as days_read, min(day) as first_opened, max(day) as last_opened
   from ({{ snippet('readings') }}) r
-  where reader is not null
+  where reader is not null and not prepared
   group by reader, report
 result_columns:
   - {name: reader, label: Reader, filterable: true, groupable: true}

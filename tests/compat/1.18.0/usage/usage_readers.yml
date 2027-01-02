@@ -1,0 +1,23 @@
+# WHO READS WHAT, BY NAME. Off: set `active: true` to switch it on, and only with an access.yml that keeps it to the few people
+# who need it (access.yml.example). In many places you must tell people first that their reading is looked at.
+id: usage_readers
+title: Readers by name
+description: "Personal data: who opened which report, and when last"
+active: false
+rights: [usage_names]
+cache: 10m
+sql: |
+  select reader, report, count(distinct day) as days_read, min(day) as first_opened, max(day) as last_opened
+  from ({{ snippet('readings') }}) r
+  where reader is not null and not prepared
+  group by reader, report
+result_columns:
+  - {name: reader, label: Reader, filterable: true, groupable: true}
+  - {name: report, label: Report, filterable: true, groupable: true}
+  - {name: days_read, label: Days read, type: integer, measures: [sum]}
+  - {name: first_opened, label: First opened, type: date, filterable: true}
+  - {name: last_opened, label: Last opened, type: date, filterable: true}
+view:
+  chart: bar
+  rows: [report]
+  measures: [{field: days_read, aggregation: sum}]

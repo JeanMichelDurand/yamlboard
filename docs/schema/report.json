@@ -622,6 +622,109 @@
       ],
       "title": "ChartType"
     },
+    "ChoicesDef": {
+      "additionalProperties": false,
+      "description": "What a reader picks from, searched in the database as they type: for a list too long to load. The reader sees every\ncolumn that is searched.",
+      "properties": {
+        "sql": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The list: one row per value, in the SQL of its datasource. `:reader_<name>` binds the signed-in reader's values, and must be there for each one the report uses; nothing else is bound: see `narrowed_by`. `{{ snippet('name') }}` inserts a snippet. Without it, on a field only, the values are searched in the report's own rows",
+          "title": "Sql"
+        },
+        "datasource": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A database of `datasources.yml`, if not the report's: a small copy of the list, for instance. A report with `sources` has to name one",
+          "title": "Datasource"
+        },
+        "value": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The column whose value is kept and bound. Needed with `sql`",
+          "title": "Value"
+        },
+        "label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "The column read first. Default: `value`",
+          "title": "Label"
+        },
+        "show": {
+          "default": [],
+          "description": "More columns shown beside each choice",
+          "items": {
+            "type": "string"
+          },
+          "title": "Show",
+          "type": "array"
+        },
+        "search": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Match"
+          },
+          "default": {},
+          "description": "The columns searched, each `start` or `anywhere`, among `value`, `label` and `show`: `{description: anywhere, id: start}`. Without `sql`, the field's own name only, and `anywhere` by default",
+          "title": "Search",
+          "type": "object"
+        },
+        "narrowed_by": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {},
+          "description": "Columns of the list, each with what narrows it once chosen: another parameter for a parameter's choices, another filterable field for a field's. `{area: area}`. Only values chosen narrow it: not a filter that excludes, nor one on a part of a text, on a period or between two bounds",
+          "title": "Narrowed By",
+          "type": "object"
+        },
+        "min_length": {
+          "default": 3,
+          "description": "The characters typed before a search starts; `0`: the first choices show at once",
+          "maximum": 20,
+          "minimum": 0,
+          "title": "Min Length",
+          "type": "integer"
+        },
+        "limit": {
+          "default": 20,
+          "description": "The most choices listed at a time",
+          "maximum": 200,
+          "minimum": 1,
+          "title": "Limit",
+          "type": "integer"
+        }
+      },
+      "title": "ChoicesDef",
+      "type": "object"
+    },
     "Column": {
       "additionalProperties": false,
       "description": "A column read from each row of the answer.",
@@ -1480,6 +1583,18 @@
             "integer"
           ]
         },
+        "choices": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChoicesDef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Its filter's values searched as the reader types, not listed. Needs `filterable`"
+        },
         "link": {
           "anyOf": [
             {
@@ -1973,6 +2088,15 @@
       ],
       "description": "What a circle of the map is: ``auto`` picks by how many rows have a place of their own.",
       "title": "MapMode"
+    },
+    "Match": {
+      "description": "Where what a reader types is looked for in a searched column. Case is ignored.",
+      "enum": [
+        "start",
+        "anywhere"
+      ],
+      "title": "Match",
+      "type": "string"
     },
     "MeasureDef": {
       "allOf": [
@@ -2667,6 +2791,32 @@
             "integer"
           ]
         },
+        "choices": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ChoicesDef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A list to pick its value from, searched as the reader types. Needs a `sql` of its own"
+        },
+        "multiple": {
+          "default": false,
+          "description": "Several values of its `choices` may be picked, 1,000 at most. The SQL takes them as `IN (:name)` or `NOT IN (:name)`, and the parameter is `required`. Without `choices`, no effect",
+          "maximum": 1,
+          "minimum": 0,
+          "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
+          "title": "Multiple",
+          "type": [
+            "boolean",
+            "string",
+            "integer"
+          ]
+        },
         "mapping": {
           "description": "The older name of `name`",
           "doNotSuggest": true
@@ -3112,6 +3262,15 @@
       ],
       "title": "Rule"
     },
+    "RunWhen": {
+      "description": "When the board runs a report.",
+      "enum": [
+        "on_open",
+        "on_request"
+      ],
+      "title": "RunWhen",
+      "type": "string"
+    },
     "ShareDef": {
       "additionalProperties": false,
       "description": "A line over the chart's columns: at each row group, the share in percent of the listed ``values`` of the split\nfield in the chart's measure. Its axis is the secondary one, 0 to 100%.",
@@ -3233,6 +3392,25 @@
           "exclusiveMinimum": 0,
           "title": "Max Rows",
           "type": "integer"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VersionDef"
+            },
+            {
+              "pattern": "^\\s*([Oo][Ff][Ff]|[Ff][Aa][Ll][Ss][Ee]|[Nn][Oo])\\s*$",
+              "type": "string"
+            },
+            {
+              "const": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A small query whose answer changes when the rows of this source do, on its datasource. Added to the datasource's `version`, never in place of it; `off`: neither. Not with `request`"
         }
       },
       "required": [
@@ -3359,6 +3537,46 @@
       ],
       "description": "How a value axis labels its values (Excel's *Display units*): as they are, in thousands (``12.5 k``),\nmillions, billions, or as a percentage of 1 (``0.125`` reads ``12.5%``).",
       "title": "Units"
+    },
+    "VersionDef": {
+      "additionalProperties": false,
+      "description": "A small query whose answer changes when the data does: a result is then kept for as long as the answer is the same.",
+      "properties": {
+        "sql": {
+          "description": "One query that gives one row, cheap to run: all of its columns are the version. Name each column; one named `data_at`, a date or a time, is the age of the data that the page shows. No parameter, no reader value, no snippet",
+          "pattern": "\\S",
+          "title": "Sql",
+          "type": "string"
+        },
+        "every": {
+          "anyOf": [
+            {
+              "not": {
+                "pattern": "^\\s*(0+\\s*[a-z]?|[oO]\\S*|[fF]\\S*|[nN]\\S*)\\s*$"
+              },
+              "pattern": "^\\s*(0*([0-7]?\\d{1,4}|8[0-5]\\d{3}|86[0-3]\\d\\d|86400)\\s*s?|0*(\\d{1,3}|1[0-3]\\d\\d|14[0-3]\\d|1440)\\s*m|0*(1?\\d|2[0-4])\\s*h|0*[01]\\s*d|[Oo][Ff][Ff]|[Ff][Aa][Ll][Ss][Ee]|[Nn][Oo])\\s*$",
+              "patternErrorMessage": "Write a duration from a second to a day (10s, 5m, 1h)",
+              "type": "string"
+            },
+            {
+              "maximum": 86400,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 10,
+          "description": "Time between two looks: `10s`, `5m`, from a second to a day",
+          "title": "Every"
+        }
+      },
+      "required": [
+        "sql"
+      ],
+      "title": "VersionDef",
+      "type": "object"
     },
     "View": {
       "description": "The view a report opens on.",
@@ -4483,6 +4701,28 @@
       "default": null,
       "description": "How long a result is reused, per reader and parameter values: `10m`, `90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else the board's `--cache-ttl` (10 minutes)",
       "title": "Cache"
+    },
+    "version": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VersionDef"
+        },
+        {
+          "not": {
+            "required": [
+              "sql"
+            ],
+            "type": "object"
+          }
+        }
+      ],
+      "default": null,
+      "description": "A small query whose answer changes when the report's data does, looked at every few seconds: a result is reused only while the answer is the same, and for `cache` at most. Added to the datasource's `version`, never in place of it; `off`: neither. With `sources`, each source has its own, and only `off` is written here"
+    },
+    "run": {
+      "$ref": "#/$defs/RunWhen",
+      "default": "on_open",
+      "description": "`on_request`: the board runs the report once its reader presses *Run*, and again after a parameter, the period or a filter changes: for a slow query, or one that is billed. Its result is kept for `cache`, counted from when it is ready: its rows can be shown for that long plus the query's own time after they were read"
     },
     "translations": {
       "additionalProperties": {

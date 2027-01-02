@@ -1,5 +1,6 @@
 import gc
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -254,11 +255,18 @@ def test_basic_mode_hides_the_pivot_and_the_sql_not_the_sort(app):
     assert "Pivot" in app.segmented_control(key="sales:mode:advanced").options and app.code
 
 
-def test_log_dir_is_written(log_dir):
+def test_log_dir_is_written(tmp_path, monkeypatch):
     from yamlboard import logs
 
-    logs.setup()  # once per process: the dev app's tests may have run first
-    assert list(log_dir.glob("yamlboard*.log"))
+    log = logging.getLogger(logs.LOGGER)
+    monkeypatch.setenv("YAMLBOARD_LOG_DIR", str(tmp_path))
+    monkeypatch.setattr(log, "handlers", [])  # it is set up once per process: another test has done it, for a folder of its own
+    monkeypatch.setattr(log, "propagate", log.propagate)
+    monkeypatch.setattr(log, "_yamlboard_setup", False, raising=False)
+    logs.setup(stderr=False)
+    assert list(tmp_path.glob("yamlboard*.log"))
+    for h in log.handlers:
+        h.close()
 
 
 def test_imported_settings_apply(app, ws):
@@ -657,3 +665,25 @@ view: {{rows: [d], chart: bar, measures: [{{field: n, aggregation: sum}}]}}
     app.run()
     assert not app.exception and app.title[0].value == "Days"
     assert len([c for c in app.caption if "would pass 10,000 groups" in c.value]) == said
+
+
+def legend_colours(app, n=0):
+    """The values the chart's legend names, each in its colour."""
+    def first(spec):
+        return first(spec["layer"][0]) if "layer" in spec else spec
+
+    color = first(json.loads(charts_of(app)[n].proto.spec))["encoding"]["color"]
+    return {v: color["scale"]["range"][color["scale"]["domain"].index(v)] for v in color["legend"]["values"]}
+
+
+def test_reset_colours_where_a_legend_names_a_few(app, monkeypatch):
+    """The colour stayed: the legend had remembered it as that of a value it names."""
+    monkeypatch.setattr(charts, "NAMED", 2)
+    app.run()
+    before = legend_colours(app)
+    other = next(v for v in ("North", "South", "East", "West") if v not in before)
+    app.session_state["sales:colors"] = {"region": {other: "#123456"}}
+    app.run()
+    assert legend_colours(app)[other] == "#123456"
+    app.button(key="sales:color_reset:region").click().run()
+    assert legend_colours(app) == before and not app.exception

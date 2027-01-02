@@ -375,7 +375,7 @@ def link(report: Report, alert: Alert, url: str | None, window: Window | None, g
         filters.append(q.Filter(alert.by, "is_null") if group is None else q.Filter(alert.by, "in", (group,)))
     filters = [f for f in filters if report.field_map[f.field].filterable]
     values = q.coerce_parameters(report, at.params)
-    defaults = {p.name: q.coerce(p.type, p.default) for p in report.parameters}
+    defaults = {p.name: q.typed(p, p.default) for p in report.parameters}
     keys = url_state.write(report, filters, dict.fromkeys(at.ranges, settings.CUSTOM), values, defaults)
     query = {url_state.OPEN: report.id, **{k: v for k, v in keys.items() if v is not None}}
     return f"{url.rstrip('/')}/?{urlencode(query)}"

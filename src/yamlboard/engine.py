@@ -17,38 +17,53 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib.util import find_spec
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, NamedTuple, TypeVar
 from urllib.parse import quote, quote_plus, unquote, unquote_plus
 
 import pandas as pd
 import yaml
+from pydantic import ValidationError
 from sqlalchemy import Connection, Engine, TextClause, create_engine, event, make_url, text
 from sqlalchemy.exc import ArgumentError, InterfaceError, NoSuchModuleError, OperationalError, SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
 
-from yamlboard import logs, metrics, refs, snippets, times, xlsx, yaml_text
+from yamlboard import logs, metrics, refs, running, snippets, times, xlsx, yaml_text
 from yamlboard.dialects import DIALECTS, Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.i18n import tr
 from yamlboard.names import DRIVER_ALIASES, DRIVERS
-from yamlboard.query import READER_BIND, EveryRow, Statement, ZonedColumn, probe, resolve_columns
+from yamlboard.query import (
+    READER_BIND,
+    SEARCH_BIND,
+    EveryRow,
+    Joined,
+    Place,
+    SourceQuery,
+    Statement,
+    ZonedColumn,
+    probe,
+    resolve_columns,
+)
 from yamlboard.rest import LEFT_OUT, ApiSource, SetupError, held, hide
-from yamlboard.said import Said, found_in, hushed, under
+from yamlboard.said import Said, found_in, hushed, reasons, under
 from yamlboard.schema import (
     _BIND,
     _LITERALS,
     CACHE_TTL,
     DATASOURCES_FILE,
     MAX_CACHE,
+    NO_VERSION,
     QUANTILES,
     READER_PREFIX,
     FieldType,
     Report,
     ReportError,
     SourceDef,
+    VersionDef,
     cache_seconds,
     load_reports,
     shared_sources,
     timeout_seconds,
+    version_of,
 )
 
 log = logging.getLogger("yamlboard")
@@ -78,15 +93,46 @@ class TimeLimit(SQLAlchemyError):
         return type(self), (self.seconds,), self.__dict__  # copied for the threads that share a load (sources._again)
 
 
+class VersionQuery(NamedTuple):
+    """A query that says the version of the data (``versions``), and what the log and the metrics call it."""
+
+    name: str
+    sql: str
+    every: int
+
+
+class Cancelled(SQLAlchemyError):
+    """A statement stopped, or not started, as nobody waits for its result any more (``running``)."""
+
+    def __init__(self) -> None:
+        super().__init__("cancelled: nobody waits for it any more")
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return type(self), (), self.__dict__  # copied for those who waited for the same result (``results``, ``sources``)
+
+
 class LimitedUrl(str):
-    """A datasource's URL, and its ``timeout`` in seconds: it goes wherever a URL goes, down to ``engine_for``."""
+    """A datasource's URL, and its ``timeout`` in seconds: it goes wherever a URL goes, down to ``engine_for``. ``version``: the
+    datasource's. ``watched``: every version that a report's results depend on (``Workspace.url``), and ``zone``, its board's. ``brief``: of
+    a list with no version whose report has one. The report's ``cache`` may be long for that reason, and is not for the list."""
 
     timeout: int | None
+    version: VersionQuery | None
+    watched: tuple[VersionQuery, ...]
+    zone: str | None
+    brief: bool
 
-    def __new__(cls, url: str, timeout: int | None = None):
+    def __new__(cls, url: str, timeout: int | None = None, version: VersionQuery | None = None,
+                watched: tuple[VersionQuery, ...] = (), zone: str | None = None, brief: bool = False):
         self = super().__new__(cls, url)
-        self.timeout = timeout
+        self.timeout, self.version, self.watched, self.zone, self.brief = timeout, version, watched, zone, brief
         return self
+
+    @classmethod
+    def within(cls, url: str, seconds: int) -> LimitedUrl:
+        """``url``, and all it carries, for a statement that takes ``seconds`` at most, or its ``timeout`` when that is shorter."""
+        held = vars(url) if isinstance(url, cls) else {}
+        return cls(url, **held | {"timeout": min(held.get("timeout") or seconds, seconds)})
 
 
 # What a failed run raises: SQLAlchemy's errors on connect, pandas' DatabaseError around a failed statement, a source.
@@ -142,7 +188,7 @@ _PINGED = ("postgresql", "mysql", "mariadb", "oracle", "mssql", "redshift")
 
 
 # When the rows of an engine were read, for one that holds a copy of them (``sources``): seconds since the epoch.
-_READ_AT: weakref.WeakKeyDictionary[Engine, float] = weakref.WeakKeyDictionary()
+_READ_AT: weakref.WeakKeyDictionary[Engine, tuple[float, float]] = weakref.WeakKeyDictionary()
 
 
 class Abandoned(Exception):
@@ -242,6 +288,58 @@ def shown_url(url: str) -> str:
     return _restore(_OPTION.sub(option, shown), back)
 
 
+def _version_query(name: str, value: Any) -> VersionQuery | None:
+    """A datasource's ``version``. ``ValueError``."""
+    if value is None or (found := version_of(value)) is NO_VERSION:
+        return None
+    if found is None:
+        raise ValueError("version: write `sql:` under it, the query that says the version")
+    try:
+        made = VersionDef.model_validate(found)
+    except ValidationError as e:
+        raise ValueError(f"version: {reasons(e)}") from None
+    return VersionQuery(name, made.sql, made.every)
+
+
+def in_memory(url: str) -> bool:
+    """Whether it is a DuckDB with no file, each connection of which is a database of its own. A ``${VAR}`` may hide one."""
+    try:
+        parsed = make_url(_ENV.sub("x", url))
+    except Exception:  # noqa: BLE001 — as ``url_dialect``
+        return False
+    return parsed.get_backend_name() == "duckdb" and parsed.database in (None, "", ":memory:")
+
+
+def _watched(report: Report, url: str, source: str | None = None) -> str:
+    """``url`` with the versions that the rows read there depend on: its datasource's, and the report's own or its ``source``'s. The same
+    ``url`` when there is none."""
+    s = report.sources[source] if source else report
+    if NO_VERSION in (own := s.version, report.version):
+        return url
+    found = [v for v in (getattr(url, "version", None),
+                         own and VersionQuery("/".join(filter(None, (s.datasource, report.id, source))), own.sql, own.every)) if v]
+    return LimitedUrl(url, getattr(url, "timeout", None), watched=tuple(found), zone=report.time_zone) if found else url
+
+
+def urls_of(where: Place | Mapping[str, str | ApiSource]) -> tuple[str | ApiSource | None, ...]:
+    """Each thing read there: a report's datasource (``Workspace.url``, ``query.place``), or those of its ``sources``."""
+    if isinstance(where, str):
+        return (where,)
+    if isinstance(where, Joined):
+        return tuple(s.url if isinstance(s, SourceQuery) else s.source for s in where.sources)
+    return tuple(where.values())
+
+
+def watched_by(where: Place | Mapping[str, str | ApiSource]) -> tuple[tuple[str, VersionQuery], ...]:
+    """Every version that what is read there depends on, each with where it is asked."""
+    return tuple(dict.fromkeys((url, v) for url in urls_of(where) for v in getattr(url, "watched", ())))
+
+
+def all_watched(where: Place | Mapping[str, str | ApiSource]) -> bool:
+    """Whether everything read there has a version: one that changes unseen goes by time, and the whole with it."""
+    return all(getattr(url, "watched", ()) for url in urls_of(where))
+
+
 def load_datasources(path: str | Path) -> dict[str, str | ApiSource]:
     """Each datasource by name, its SQLAlchemy URL or its API; ``${VAR}`` is expanded when it is used."""
     return read_datasources(path)[0]
@@ -267,11 +365,12 @@ def read_datasources(path: str | Path) -> tuple[dict[str, str | ApiSource], dict
     for name, entry in data.items():
         api = isinstance(entry, dict) and "api" in entry
         if api or (isinstance(entry, dict) and isinstance(entry.get("url"), str)
-                       and set(entry) <= {"url", "cache", "timeout"}):
+                       and set(entry) <= {"url", "cache", "timeout", "version"}):
             try:
                 if (seconds := cache_seconds(entry.get("cache"))) is not None:
                     caches[str(name)] = seconds
                 limit = None if api else timeout_seconds(entry.get("timeout"))
+                version = None if api else _version_query(str(name), entry.get("version"))
             except ValueError as e:
                 raise ValueError(f"{path}: datasource {name!r}: {e}") from None
             if api:
@@ -280,7 +379,7 @@ def read_datasources(path: str | Path) -> tuple[dict[str, str | ApiSource], dict
                 except ValueError as e:
                     raise ValueError(f"{path}: {e}") from None
                 continue
-            entry = LimitedUrl(entry["url"], limit) if limit else entry["url"]
+            entry = LimitedUrl(entry["url"], limit, version) if limit or version else entry["url"]
         if not isinstance(entry, str):
             raise ValueError(f"{path}: expected 'name: url' pairs, or 'name:' with 'url:', 'cache:' and "  # noqa: TRY004
                              "'timeout:', or with 'api:'")
@@ -296,6 +395,11 @@ def _secret_names(url: str) -> set[str]:
     m = _SECRET_PARTS.match(masked)
     parts = (m.group("pw") or "") + "?" + (m.group("q") or "") if m else masked
     return {ref[2:-1] for token, ref in back.items() if token in parts}
+
+
+def remember_secret(value: str, name: str) -> None:
+    """Take ``value`` out of every message from now on (``redact``): a secret that no datasource holds."""
+    _SECRETS[value] = name
 
 
 def _remember_secrets(url: str | ApiSource, values: Mapping[str, str] | None = None) -> None:
@@ -403,7 +507,7 @@ def check_connection(url: str, seconds: float = CHECK_SECONDS) -> str | None:
                                    seconds=f"{seconds:g}")
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=32)  # two a datasource that has a version: its looks have their own limit
 def _engine(full: str, limit: int | None = None) -> Engine:
     """``engine_for``'s engine for an expanded URL; ``limit``: the seconds a statement may take.
 
@@ -427,7 +531,7 @@ def _engine(full: str, limit: int | None = None) -> Engine:
     pool = ({"poolclass": NullPool} if on_file or excel else {"poolclass": QueuePool, "max_overflow": -1}
             if duck else {"pool_pre_ping": True} if parsed.get_backend_name() in _PINGED else {})
     if known := DIALECTS.get(parsed.get_backend_name()):
-        pool["connect_args"] = known.connect_args(parsed.query)
+        pool["connect_args"] = known.connect_args(parsed)
     engine = create_engine("duckdb:///:memory:" if excel else full, hide_parameters=True, **pool)  # as ``execute`` logs them
     if excel:
         _excel_sheets(engine, parsed.database)
@@ -583,6 +687,8 @@ def error_text(e: BaseException) -> str:
 
 def reader_text(e: BaseException) -> str:
     """``error_text`` as the board shows it: a time limit without where it is set."""
+    if isinstance(e, Cancelled):
+        return tr("cancelled")
     if isinstance(e, TimeLimit):
         return tr("stopped after {seconds} s, the longest a query may take here: a shorter period or more filters may make it "
                   "faster", seconds=e.seconds)
@@ -647,6 +753,20 @@ def limit_statements(engine: Engine, seconds: int) -> None:
     _LIMITS[engine] = seconds
 
 
+_AT_MOST: ContextVar[int | None] = ContextVar("yamlboard_at_most", default=None)
+
+
+@contextmanager
+def at_most(seconds: int) -> Iterator[None]:
+    """The statements of the block are stopped past ``seconds``, or their engine's limit if it is shorter. For an engine that others use, and
+    whose database takes a limit for each statement: for one told when it connects, ``LimitedUrl``."""
+    token = _AT_MOST.set(seconds)
+    try:
+        yield
+    finally:
+        _AT_MOST.reset(token)
+
+
 @contextmanager
 def _limited(con: Connection, dialect: Dialect, binds: Mapping[str, Any]) -> Iterator[None]:
     """The statements of the block, stopped at the engine's limit, if it has one: ``TimeLimit``. The time is the
@@ -654,7 +774,7 @@ def _limited(con: Connection, dialect: Dialect, binds: Mapping[str, Any]) -> Ite
 
     A connection that was stopped is closed, not pooled: it may be unusable, and an interrupt that came just after its
     statement ended would stop its next one."""
-    if not (seconds := _LIMITS.get(con.engine)):
+    if not (seconds := min(filter(None, (_LIMITS.get(con.engine), _AT_MOST.get())), default=None)):
         yield
         return
     timer, stopped = None, threading.Event()
@@ -692,6 +812,31 @@ def _limited(con: Connection, dialect: Dialect, binds: Mapping[str, Any]) -> Ite
             timer.join()  # one that is interrupting
         if stopped.is_set():
             con.invalidate()
+
+
+@contextmanager
+def _cancellable(con: Connection, dialect: Dialect) -> Iterator[None]:
+    """The statement of the block, stopped once nobody waits for it: ``Cancelled``. As one that reached its limit, a connection
+    that was sent a cancel is closed, not pooled, even when the statement ended first: PostgreSQL acts on it a little after. A cancel
+    sent at the very moment of the limit may be told as the limit, ``TimeLimit``: the statement is stopped all the same."""
+    stop = dialect.canceller(con.connection.dbapi_connection) if running.wanted() else None
+    if stop is None:
+        yield
+        return
+    u = con.engine.url
+    handle = running.Handle(stop, (u.drivername, u.username, u.host, u.port, u.database))  # the same whatever its time limit
+    with running.registered(handle) as alive:
+        if not alive:
+            raise Cancelled
+        try:
+            yield
+        except Exception:
+            if handle.end():
+                raise Cancelled from None
+            raise
+        finally:
+            if handle.end():
+                con.invalidate()
 
 
 def deadline(engine: Engine) -> Callable[[], None]:
@@ -847,23 +992,34 @@ def _codes(e: BaseException, engine: Engine) -> str:
 
 
 def execute(engine: Engine, statement: Statement,
-            read: Callable[[Connection, TextClause, dict[str, Any]], T]) -> tuple[T, str]:
+            read: Callable[[Connection, TextClause, dict[str, Any]], T], begun: Callable[[bool], None] | None = None) -> tuple[T, str]:
     """What ``read(connection, SQL, binds)`` makes of a statement's rows, and the run's id. The statement is rolled
     back: yamlboard never writes to the source.
 
     Each run gets a UUID, logged with its SQL, binds, row count (the ``len`` of what ``read`` returns) and time; a
-    failure carries it as its ``run_id`` attribute.
+    failure carries it as its ``run_id`` attribute. ``begun``: for ``look``, whose runs are neither logged nor counted; it is told
+    when the statement waits for another one (False) and when it is sent (True).
     """
     run_id = str(uuid.uuid4())
     # A reader value (row-level security) is the reader's email or entitlement: not written to the log, which
     # `yamlboard fetch` copies elsewhere. Their number and the SQL show which rows were asked for.
-    shown = {k: "<reader value>" if k.startswith(READER_BIND) else v for k, v in statement.binds.items()}
-    log.info("run %s on %s\n%s\n-- binds: %s", run_id, _SHOWN.get(engine) or shown_url(str(engine.url)),
-             statement.sql, shown)
+    shown = {k: "<reader value>" if k.startswith(READER_BIND) else f"<searched: {k.split('_')[2]} characters>" if k.startswith(SEARCH_BIND) else v
+             for k, v in statement.binds.items()}
+    if begun is None:
+        log.info("run %s on %s\n%s\n-- binds: %s", run_id, _SHOWN.get(engine) or shown_url(str(engine.url)),
+                 statement.sql, shown)
+    elif engine in _ONE_AT_A_TIME:
+        begun(False)
     with _ONE_AT_A_TIME.get(engine, nullcontext()):
         check_wanted(f"run {run_id}")
+        if running.unwanted():  # while it waited for the file's other statements
+            log.info("run %s dropped: nobody waits for it any more", run_id)
+            raise Cancelled
         start = time.perf_counter()
-        logs.ran(run_id)
+        if begun is None:
+            logs.ran(run_id)
+        else:
+            begun(True)
         sent: Mapping[str, Any] = {}
         opened = False
         d = for_name(engine.dialect.name)
@@ -872,14 +1028,22 @@ def execute(engine: Engine, statement: Statement,
                 sent, opened = statement.binds, True
                 try:
                     binds = {k: d.bind_value(v) for k, v in statement.binds.items()}
-                    with _limited(con, d, sent):
+                    with _cancellable(con, d), _limited(con, d, sent):
                         result = read(con, sql_text(statement.sql), binds)
                 finally:
                     con.rollback()
+        except Cancelled as e:
+            seconds = time.perf_counter() - start
+            log.info("run %s cancelled after %.3f s", run_id, seconds)
+            metrics.ran(seconds, metrics.CANCELLED)
+            e.run_id = run_id  # type: ignore[attr-defined]
+            raise
         except Exception as e:
             failure = OperationalError("", None, e) if isinstance(e, d.other_errors()) else e
             failure.without_data = _without_data(e, engine, opened)  # type: ignore[attr-defined]
-            if _TRYING.get() and isinstance(failure, DB_ERRORS) and not _lost(failure):
+            if begun is not None:
+                pass  # said by who looks, once (``versions``)
+            elif _TRYING.get() and isinstance(failure, DB_ERRORS) and not _lost(failure):
                 log.info("run %s was a try: the database cannot sort by all of its fields", run_id)
                 _done(run_id, start, 0)
             else:
@@ -887,19 +1051,21 @@ def execute(engine: Engine, statement: Statement,
             if failure is not e:
                 raise failure from None
             raise
-    _done(run_id, start, len(result))  # type: ignore[arg-type]
+    if begun is None:
+        _done(run_id, start, len(result))  # type: ignore[arg-type]
     return result, run_id
 
 
-def read_at(engine: Engine, when: float) -> None:
-    """The rows ``engine`` holds were read from their databases at ``when``: what ``run`` says of its results."""
-    _READ_AT[engine] = when
+def read_at(engine: Engine, when: float, ready: float) -> None:
+    """The rows ``engine`` holds were asked of their databases at ``when``, and all there at ``ready``: what ``run`` says of its results."""
+    _READ_AT[engine] = when, ready
 
 
 def run(engine: Engine, statement: Statement) -> pd.DataFrame:
     """Run a statement (``execute``). Timestamps come back in UTC, and the run's id in the result's
     ``attrs["run_id"]``, so that a run on screen can be found in the log. ``attrs["read_at"]``: when the
-    database was asked, in seconds since the epoch, which a result kept in a cache keeps."""
+    database was asked, in seconds since the epoch, which a result kept in a cache keeps. ``attrs["ready_at"]``:
+    when the rows it was made from were all there, if they were loaded before."""
     asked = 0.0
 
     def read(con: Connection, sql: TextClause, binds: dict[str, Any]) -> pd.DataFrame:
@@ -909,7 +1075,10 @@ def run(engine: Engine, statement: Statement) -> pd.DataFrame:
 
     df, run_id = execute(engine, statement, read)
     df.attrs["run_id"] = run_id
-    df.attrs["read_at"] = _READ_AT.get(engine, asked)
+    if loaded := _READ_AT.get(engine):
+        df.attrs["read_at"], df.attrs["ready_at"] = loaded
+    else:
+        df.attrs["read_at"] = asked
     return df
 
 
@@ -966,7 +1135,7 @@ def every_row(ask: Callable[[Statement], pd.DataFrame], rows: EveryRow, where: s
 def _lost(e: BaseException | None) -> bool:
     """Whether a statement failed for the time it took or for its connection, not for what it asks."""
     while e is not None:
-        if isinstance(e, TimeLimit | OperationalError | InterfaceError) or getattr(e, "connection_invalidated", False):
+        if isinstance(e, TimeLimit | Cancelled | OperationalError | InterfaceError) or getattr(e, "connection_invalidated", False):
             return True
         e = e.__cause__
     return False
@@ -1012,7 +1181,8 @@ def source_urls(report: Report, datasources: Mapping[str, str | ApiSource]) -> d
             raise ValueError(Said(f"source {name!r}: the datasource {s.datasource!r} is " + (
                 "an API: write a `request`, not `sql`" if s.request is None else "a database: write `sql`, not a `request`"),
                 ("sources", name)))
-    return {name: datasources[s.datasource] for name, s in report.sources.items()}
+    urls = {name: datasources[s.datasource] for name, s in report.sources.items()}
+    return {name: _watched(report, url, name) if isinstance(url, str) else url for name, url in urls.items()}
 
 
 def refusal(report: Report, datasources: Mapping[str, str | ApiSource]) -> str | None:
@@ -1025,6 +1195,14 @@ def refusal(report: Report, datasources: Mapping[str, str | ApiSource]) -> str |
         return found_in(e) or str(e)
     if isinstance(url, ApiSource):
         return Said(f"the datasource {report.datasource!r} is an API: read it with `sources` and a `request`", ("datasource",))
+    for item in report.searched:  # the list of a parameter's or a field's values
+        if (name := item.choices.datasource) is None:
+            continue
+        at = (*report.place_of(item), "choices", "datasource")
+        if name not in datasources:
+            return Said(f"choices of {item.name!r}: unknown datasource {name!r}", at, datasources)
+        if isinstance(datasources[name], ApiSource):
+            return Said(f"choices of {item.name!r}: the datasource {name!r} is an API, which cannot be searched: name a database", at)
     return None if report.sources else _unsupported(report, url)  # DuckDB, which joins, lacks nothing
 
 
@@ -1056,12 +1234,14 @@ class Workspace:
     errors: dict[str, str]
     datasources: dict[str, str | ApiSource] = field(default_factory=dict)
     files: dict[str, str] = field(default_factory=dict)  # every loaded report's file by id, refused ones included
+    datasources_file: Path | None = None
     _told: dict[str, Workspace] = field(default_factory=dict, repr=False, compare=False)  # by language: ``told``'s
 
     @classmethod
     def open(cls, reports_dir: str | Path, datasources_file: str | Path | None = None) -> Workspace:
         reports, errors = load_reports(reports_dir)
-        datasources, caches = read_datasources(datasources_file or Path(reports_dir) / DATASOURCES_FILE)
+        datasources_file = Path(datasources_file or Path(reports_dir) / DATASOURCES_FILE)
+        datasources, caches = read_datasources(datasources_file)
         # A report without its own cache takes its datasource's: the board then reads `report.cache` alone.
         reports = {k: r.model_copy(update={"cache": _cache_of(r, caches)}) if r.cache is None else r
                    for k, r in reports.items()}
@@ -1079,7 +1259,7 @@ class Workspace:
             else:
                 errors[report.id] = under(f"report {report.id!r}: ", problem)
         return cls({k: r if r.sources else _offered(r, datasources[r.datasource]) for k, r in reports.items()
-                    if k not in refused}, errors, datasources, {k: r.path for k, r in reports.items()})
+                    if k not in refused}, errors, datasources, {k: r.path for k, r in reports.items()}, datasources_file)
 
     def told(self, lang: str) -> Workspace:
         """The same reports, their texts in ``lang`` (``Report.told``). Another workspace, made once a language: this one,
@@ -1087,7 +1267,8 @@ class Workspace:
         if not any(r.translations for r in self.reports.values()):
             return self
         if lang not in self._told:
-            self._told[lang] = Workspace({k: r.told(lang) for k, r in self.reports.items()}, self.errors, self.datasources, self.files)
+            self._told[lang] = Workspace({k: r.told(lang) for k, r in self.reports.items()}, self.errors, self.datasources, self.files,
+                                          self.datasources_file)
         return self._told[lang]
 
     def file_of(self, key: str | None) -> str | None:
@@ -1097,5 +1278,17 @@ class Workspace:
         return self.files.get(key) or (key if Path(key).suffix in (".yml", ".yaml") else None)
 
     def url(self, report: Report) -> str | dict[str, str | ApiSource]:
-        """The report's datasource; with ``sources``, each one's, by its table name. For ``query.place``."""
-        return source_urls(report, self.datasources) if report.sources else self.datasources[report.datasource]
+        """The report's datasource, with the versions of the data its results depend on; with ``sources``, each one's, by its table
+        name. For ``query.place``."""
+        return source_urls(report, self.datasources) if report.sources else _watched(report, self.datasources[report.datasource])
+
+    def list_url(self, report: Report, name: str) -> str | None:
+        """Where a list of ``report`` on the datasource ``name``, not the report's, is read: with that datasource's version, as the report's
+        says nothing of it. None: it is no database, or not there."""
+        url = self.datasources.get(name)
+        if not isinstance(url, str) or report.version is NO_VERSION:
+            return url if isinstance(url, str) else None
+        own, limit = getattr(url, "version", None), getattr(url, "timeout", None)
+        if own:
+            return LimitedUrl(url, limit, watched=(own,), zone=report.time_zone)
+        return LimitedUrl(url, limit, brief=True) if watched_by(self.url(report)) else url

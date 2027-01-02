@@ -54,10 +54,13 @@ def opened(url: str, data: bytes | None = None, **headers):
 class Site:
     """A portal and its board."""
 
-    def __init__(self, folder: Path, lifetime: int, sign_in=lambda port: "", portal_host="localhost", more=()):
+    def __init__(self, folder: Path, lifetime: int, sign_in=lambda port: "", portal_host="localhost", more=(), on_request=""):
         self.port, self.folder, self.logs = free_port(), folder / "reports", folder / "logs"
         self.board = f"http://127.0.0.1:{self.port}"
         shutil.copytree(EXAMPLE / "reports", self.folder)
+        if on_request:
+            with (self.folder / f"{on_request}.yml").open("a") as report:
+                report.write("\nrun: on_request\n")
         self.portal = portal_module().Portal(0, self.board, self.folder / "portal-keys.json", lifetime)
         self.portal.origin = self.portal.origin.replace("localhost", portal_host)
         rules = self.folder / "access.yml"
@@ -179,6 +182,19 @@ def test_a_dashboard_leaves_out_a_chart_without_its_right(site, reader):
     ana.until(lambda: ana.regions() == {"North"})
     assert "Margin" not in ana.text()
     assert ana.board.get_by_role("button", name="New dashboard").count() == 0
+
+
+def test_a_chart_on_request_has_its_button(tmp_path, reader):
+    """In the two kinds of frame: nothing is run before."""
+    site = Site(tmp_path, 300, on_request="sales")
+    try:
+        for who, path, regions in (("ana", "/", {"North"}), ("bob", "/dashboard", {"South", "East"})):  # what one has run, the other does not see
+            r = reader(site, who, path)
+            r.shows("This report runs when you ask for it.")
+            r.board.get_by_role("button", name="Run", exact=False).first.click()
+            r.until(lambda r=r, regions=regions: r.regions() == regions)
+    finally:
+        site.close()
 
 
 def test_a_frames_address_never_widens_its_readers_rows(site, reader):

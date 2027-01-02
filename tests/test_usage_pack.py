@@ -209,6 +209,23 @@ def test_reports_nobody_opens(board, folder, writes):  # noqa: F811
     assert findings(60)["sales"] == "Not in the folder"
 
 
+def test_what_was_read_ahead_is_no_reading():
+    """Its query counts in the slowest and the failures; whoever opened the page after it is the reading."""
+    write(a_run(1, "report=sales view=Dashboard dashboard=D prepared=yes") + a_run(2, "report=stock view=Chart prepared=yes")
+          + line(f"run {RUN}3 on x", context="report=stock view=Chart prepared=yes") + "SELECT 1\n"
+          + line(f"run {RUN}3 failed after 1.000 s: OperationalError: no", context="report=stock view=Chart prepared=yes", level="WARNING")
+          + line(f"run {RUN}1 served from the cache", context="sub=sub-bob email=bob@example.com report=sales view=Dashboard dashboard=D"))
+    [read] = rows("usage_readings")
+    assert (read["report"], read["queries"], read["from_cache"]) == ("sales", 0, 1)
+    assert [(r["reader"], r["report"]) for r in rows("usage_readers")] == [("bob@example.com", "sales")]
+    assert {r["report"]: r["last_opened"] is not None for r in rows("usage_not_opened")} == {"sales": True}
+    assert {r["report"] for r in rows("usage_speed")} == {"sales", "stock"}
+    assert [r["report"] for r in rows("usage_failures")] == ["stock"]
+    [log] = rows("usage_log")
+    assert (log["queries"], log["prepared"], log["finding"]) == (3, 3, "Readers known")
+    assert [r.reader for r in logs.read(logs.log_files("logs"))].count("(prepared)") == 3
+
+
 def test_exports_and_mailings_are_not_readings(folder, writes, tmp_path):  # noqa: F811
     writes()
     logging.getLogger(logs.LOGGER).info("the board is up")
@@ -267,6 +284,11 @@ def test_a_failure_shows_its_class_only(said, expected):
     write(line(f"run {RUN}1 failed after 0.012 s: {said}", context="report=sales view=Chart", level="WARNING"))
     [found] = rows("usage_failures")
     assert (found["error_class"], found["seconds"], found["run_id"]) == (expected, 0.012, RUN + "1")
+
+
+def test_a_cancelled_query_is_neither_a_failure_nor_a_reading():
+    write(line(f"run {RUN}1 on duckdb", context="report=sales view=Chart") + line(f"run {RUN}1 cancelled after 0.012 s", context="report=sales view=Chart"))
+    assert rows("usage_failures") == [] and rows("usage_log")[0]["failed"] == 0
 
 
 def test_a_log_of_failures_only_says_so():

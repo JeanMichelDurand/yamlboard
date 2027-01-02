@@ -22,14 +22,13 @@ PACKAGE = Path(__file__).resolve().parent.parent
 # The board, the dev app and the CLI run on a server: they stay out of the page.
 SERVER_ONLY = {"__main__.py", "access.py", "answers.py", "app.py", "audit.py", "board.py", "cli.py", "uploads.py", "dev.py", "dev_state.py",
                "export_cmd.py", "compare.py", "compare_cmd.py", "html_dashboard.py", "html_file.py", "html_report.py", "init_cmd.py", "import_cmd.py", "assistant.py", "mcp_server.py",
-               "one_statement.py",
                "reference.py", "embed_token.py", "embedding.py", "serve.py", "channels.py",  # reference.py: the docs' page
                "alerts.py", "drafts.py", "kept_dashboards.py", "sources.py", "editing.py", "report_editor.py", "data_tests.py", "report_state.py",
                "store_cmd.py", "store_pg.py", "store_schema.py", "mailings.py", "mailings_pg.py", "mailing_form.py",
                "dashboard_figures.py", "dashboard_mail.py", "send_cmd.py", "reader_alerts.py", "reader_alerts_pg.py",
                "reader_alerts_form.py", "reader_alerts_run.py", "theme_check.py", "history.py", "history_dialog.py", "forge.py",
                "propose.py", "propose_dialog.py", "changes.py", "comment.py", "unsaved.py", "connections.py",
-               "datasource_form.py", "bundle.py", "places.py", "deployed.py", "deploy.py"}
+               "datasource_form.py", "bundle.py", "places.py", "deployed.py", "deploy.py", "versions.py", "version_query.py", "results.py", "hints.py", "prepare.py", "listening.py", "first_screen.py", "compressed.py"}
 
 
 def streamlit_config() -> dict[str, str]:

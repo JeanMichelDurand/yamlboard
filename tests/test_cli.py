@@ -1,3 +1,4 @@
+import os
 import shlex
 
 import pytest
@@ -155,15 +156,15 @@ def test_dev_listens_on_localhost_unless_told(monkeypatch, tmp_path, capsys):
 
 
 def test_streamlit_command_installed_or_frozen(monkeypatch, tmp_path):
-    """Installed, Streamlit runs as ``python -m streamlit``; in the standalone executable, which has no ``-m``, the
-    executable calls itself back with the hidden first argument ``streamlit``, out of Streamlit's development mode."""
+    """yamlboard calls itself back with the hidden first argument ``streamlit``: as ``python -m yamlboard`` installed; the
+    standalone executable has no ``-m``, and is taken out of Streamlit's development mode."""
     from yamlboard import cli
 
     seen = {}
     monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(cmd=cmd, env=env) or 0)
     monkeypatch.delenv("STREAMLIT_GLOBAL_DEVELOPMENT_MODE", raising=False)
     assert main(["run", str(EXAMPLES / "reports"), "--log-dir", str(tmp_path)]) == 0
-    assert seen["cmd"][1:4] == ["-m", "streamlit", "run"]
+    assert seen["cmd"][1:5] == ["-m", "yamlboard", "streamlit", "run"] and seen["env"][cli.SERVES] == "1"
     assert "STREAMLIT_GLOBAL_DEVELOPMENT_MODE" not in seen["env"]
 
     monkeypatch.setattr(cli, "FROZEN", True)
@@ -185,6 +186,9 @@ def test_frozen_executable_runs_streamlit(monkeypatch):
         main(["streamlit", "run", "app.py"])
     assert e.value.code == 2
     assert len(calls) == 1
+    monkeypatch.setenv(cli.SERVES, "1")  # but for yamlboard itself, and for it alone: not for what it starts
+    assert main(["streamlit", "run", "app.py"]) == 0 and len(calls) == 2
+    assert cli.SERVES not in os.environ
 
 
 def test_the_executable_without_arguments_opens_the_empty_board(monkeypatch, tmp_path):
@@ -215,42 +219,43 @@ def test_usage_statistics_are_off_unless_asked_for(monkeypatch, tmp_path, argv):
 
 
 @pytest.mark.parametrize("command", [["run", str(EXAMPLES)], ["run"], ["dev"]], ids=" ".join)
-def test_no_garbage_collection_after_each_run_unless_asked_for(monkeypatch, tmp_path, command):
-    """Streamlit's default holds every reader for a full collection after each click. The deployer's variable,
-    config.toml or option wins."""
+@pytest.mark.parametrize("option", ["postScriptGC", "magicEnabled"])
+def test_what_streamlit_does_for_nothing_is_off_unless_asked_for(monkeypatch, tmp_path, command, option):
+    """Streamlit's defaults hold every reader for a full collection after each click, and rewrite our pages. The deployer's
+    variable, config.toml or option wins."""
     import click
     from streamlit import config
     from streamlit.web import cli as stcli
 
     from yamlboard import cli
 
-    var, seen = "STREAMLIT_RUNNER_POST_SCRIPT_GC", {}
+    var, seen = {"postScriptGC": "STREAMLIT_RUNNER_POST_SCRIPT_GC", "magicEnabled": "STREAMLIT_RUNNER_MAGIC_ENABLED"}[option], {}
     monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(cmd=cmd, env=env) or 0)
     monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.chdir(tmp_path)
 
-    def collects(*options: str) -> bool:
+    def does(*options: str) -> bool:
         """What Streamlit decides from the command and the environment it is started with, and from config.toml."""
         assert main([*command, "--log-dir", str(tmp_path), *options]) == 0
         with monkeypatch.context() as m:
             m.setattr("os.environ", seen["env"])
             top = click.Context(stcli.main, info_name="streamlit", **stcli.main.context_settings)
             given = stcli.main_run.make_context("run", seen["cmd"][seen["cmd"].index("run") + 1:], parent=top).params
-        file = config.get_config_options(force_reparse=True)["runner.postScriptGC"].value
-        return file if given["runner_postScriptGC"] is None else given["runner_postScriptGC"]
+        file = config.get_config_options(force_reparse=True)[f"runner.{option}"].value
+        return file if given[f"runner_{option}"] is None else given[f"runner_{option}"]
 
     file = tmp_path / ".streamlit" / "config.toml"
     try:
-        assert collects() is False
-        assert collects("--runner.postScriptGC=true") is True
+        assert does() is False
+        assert does(f"--runner.{option}=true") is True
         monkeypatch.setenv(var, "true")
-        assert collects() is True
+        assert does() is True
         monkeypatch.delenv(var)
         file.parent.mkdir()
-        file.write_text("[runner]\npostScriptGC = true\n", encoding="utf-8")
-        assert collects() is True
-        assert collects("--runner.postScriptGC=false") is False
+        file.write_text(f"[runner]\n{option} = true\n", encoding="utf-8")
+        assert does() is True
+        assert does(f"--runner.{option}=false") is False
     finally:
         file.unlink(missing_ok=True)
         config.get_config_options(force_reparse=True)

@@ -18,9 +18,10 @@ kept everywhere, and becomes two bounds when the SQL is written.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from dataclasses import field as dc_field
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -47,6 +48,7 @@ from yamlboard.schema import (
     FieldType,
     Grain,
     MapMode,
+    Match,
     Parameter,
     Report,
     Rule,
@@ -58,7 +60,11 @@ MAX_GROUPS = 10_000
 MAX_PAGE = 10_000
 MAX_IN_VALUES = 1_000  # far below the bind limits of every supported database
 MAX_INTEGER = 10**38  # the 38 digits of the widest whole number of the supported databases
+LIST_BIND = "yb_p_"  # those a parameter's values expand into
 READER_BIND = "yb_r_"  # the binds a reader value expands into; the run log shows them masked (engine.run)
+
+
+SEARCH_BIND = "yb_s_"  # the text a reader searches a list with, then its length: the run log says that alone (engine.run)
 
 
 class NotAllowed(ValueError):
@@ -145,12 +151,14 @@ def coerce(ftype: FieldType, value: Any) -> Any:
         return times.parse_date(value)
     if ftype is FieldType.TIMESTAMP:
         return times.parse_timestamp(value)
-    if ftype is FieldType.INTEGER:
-        if abs(number := int(value)) >= MAX_INTEGER:
+    if ftype in (FieldType.INTEGER, FieldType.NUMBER):
+        try:
+            number = int(value) if ftype is FieldType.INTEGER else float(value)
+        except OverflowError:  # int() of an infinity, float() of a whole number of hundreds of digits
+            raise ValueError("a larger number than a database holds") from None
+        if ftype is FieldType.INTEGER and abs(number) >= MAX_INTEGER:
             raise ValueError("a larger number than a database holds")
         return number
-    if ftype is FieldType.NUMBER:
-        return float(value)
     if ftype is FieldType.BOOLEAN:
         return value if isinstance(value, bool) else str(value).strip().lower() in ("true", "1", "yes", "y")
     return str(value)
@@ -158,9 +166,27 @@ def coerce(ftype: FieldType, value: Any) -> Any:
 
 def typed(of: FieldDef | Parameter, value: Any) -> Any:
     """``coerce`` for a value of a field or a parameter: a day given to an instant is its first instant on the board's clock
-    (``time_zone``)."""
+    (``time_zone``). Of a parameter that is ``multiple``: a tuple, or None; as text, a JSON list, or one value."""
+    if getattr(of, "multiple", False):
+        return _several(of, value)
     out = coerce(of.type, value)
     return times.utc(out, of.zone) if of.zone and out is not None and times.is_day(value) else out
+
+
+def _several(p: Parameter, value: Any) -> tuple[Any, ...] | None:
+    if isinstance(value, str):
+        try:
+            value = found if isinstance(found := json.loads(value), list) else value
+        except (ValueError, RecursionError):
+            pass  # one value
+    if isinstance(value, Mapping):
+        raise TypeError("not a list of values")
+    given = value if isinstance(value, list | tuple) else (value,)
+    if any(isinstance(v, list | tuple | Mapping) for v in given):
+        raise TypeError("not a list of values")
+    if p.type is FieldType.INTEGER and any(isinstance(v, bool) or isinstance(v, float) and not v.is_integer() for v in given):
+        raise ValueError("not a whole number")  # JSON's true, 1.5, NaN and 1e999: int() rounds them, or fails
+    return tuple(dict.fromkeys(v for v in (coerce(p.type, v) for v in given) if v is not None)) or None
 
 
 def coerce_value(ftype: FieldType, value: Any, field: str) -> Any:
@@ -312,6 +338,8 @@ def coerce_parameters(report: Report, raw: Mapping[str, Any],
         if p.required and values[p.name] is None:
             problems.append(tr("{parameter} is required", parameter=p.title))
     unknown = set(raw) - set(values)
+    problems += [tr("{parameter}: at most {n} values", parameter=p.title, n=MAX_IN_VALUES) for p in report.parameters
+                 if p.multiple and len(values[p.name] or ()) > MAX_IN_VALUES]
     if unknown:
         problems.append(f"unknown parameters: {', '.join(sorted(unknown))}")
     if not problems:
@@ -330,21 +358,32 @@ def coerce_parameters(report: Report, raw: Mapping[str, Any],
     return values
 
 
-def _expand_reader(sql: str, binds: Mapping[str, Any], out: dict[str, Any]) -> str:
-    """``sql`` with each ``:reader_x`` turned into one bind per value (``:yb_r_x_0, :yb_r_x_1``) put in ``out``,
-    or ``NULL`` for none: ``IN (NULL)`` is true for no row on every database, so a reader without values gets no
+def _is_list(name: str, value: Any) -> bool:
+    """Whether a bind is a list, which the driver never gets as it is: a reader's values, a ``multiple`` parameter's."""
+    return name.startswith(READER_PREFIX) or isinstance(value, tuple)
+
+
+def expanded(sql: str, binds: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+    """``sql``, written by an author and run as it is, and its ``binds``, with one bind per value of each list."""
+    out = {k: v for k, v in binds.items() if not _is_list(k, v)}
+    return _expand(sql, {k: v for k, v in binds.items() if k not in out}, out), out
+
+
+def _expand(sql: str, binds: Mapping[str, Any], out: dict[str, Any]) -> str:
+    """``sql`` with each list of ``binds`` turned into one bind per value (``:yb_r_x_0, :yb_r_x_1`` for ``:reader_x``, ``:yb_p_x_0`` for a
+    parameter) put in ``out``, or ``NULL`` for none: ``IN (NULL)`` is true for no row on every database, so a reader without values gets no
     rows. String literals and comments are left as they are."""
 
     def code(part: str) -> str:
         def one(m: re.Match[str]) -> str:
             name = m.group(1)
-            if not name.startswith(READER_PREFIX):
+            if name not in binds and not name.startswith(READER_PREFIX):
                 return m.group(0)
             values = binds[name]
             if not values:
                 return "NULL"
-            short = name.removeprefix(READER_PREFIX)
-            names = [f"{READER_BIND}{short}_{i}" for i in range(len(values))]
+            start = f"{READER_BIND}{name.removeprefix(READER_PREFIX)}" if name.startswith(READER_PREFIX) else f"{LIST_BIND}{name}"
+            names = [f"{start}_{i}" for i in range(len(values))]
             out.update(zip(names, values, strict=True))
             return ", ".join(":" + n for n in names)
 
@@ -366,8 +405,9 @@ def check_rules(report: Report, values: dict[str, Any]) -> list[str]:
     """What breaks the report's rules in ``values``; a rule on a parameter not in ``values`` is skipped."""
     params = report.param_map
     problems = []
-    for r in report.rules:
-        v, name = values.get(r.param), params[r.param].title
+    held = {name: v if isinstance(v, tuple) else (v,) for name, v in values.items()}
+    for r, v in [(rule, v) for rule in report.rules for v in held.get(rule.param, ())]:
+        name = params[r.param].title
         if v is None:
             continue
         if r.rule in (Rule.MAX_DAYS, Rule.MAX_HOURS):
@@ -396,7 +436,7 @@ def check_rules(report: Report, values: dict[str, Any]) -> list[str]:
             problems.append(tr("{parameter} must be at most {n} characters", parameter=name, n=r.value))
         elif r.rule is Rule.PATTERN and not re.fullmatch(str(r.value), str(v)):
             problems.append(tr("{parameter} does not match {pattern}", parameter=name, pattern=r.value))
-    return problems
+    return list(dict.fromkeys(problems))
 
 
 # --- where a report's statements run ----------------------------------------
@@ -431,6 +471,17 @@ class ApiQuery:
 
 
 @dataclass(frozen=True)
+class Under:
+    """What a joined report's rows are loaded and kept under, when the versions of its data are known (``sources.engine_at``)."""
+
+    numbers: tuple[tuple[Any, int], ...]  # of each version, by what tells it from another (``versions``)
+    seconds: int  # the most they are reused
+    after: int = 0  # the reader's last refresh, in ns since the epoch: rows read before are not for them
+    from_ready: bool = False  # ``seconds`` count from when they are there, not asked for: a report on request, whose load can last longer
+    day: tuple[Any, ...] = ()  # that of the board and that of its databases: a source's SQL can read it
+
+
+@dataclass(frozen=True)
 class Joined:
     """The rows a joined report's statements read: every source's statement, with one reader's values.
 
@@ -441,6 +492,7 @@ class Joined:
     # When it was asked for: the cache's seconds, the number of the slot of that length, and the session's last refresh
     # in that slot, else 0 (``board.cache_key``). None: outside the board.
     slot: tuple[int, int, int] | None = None
+    under: Under | None = None  # in place of ``slot``
 
     @property
     def key(self) -> tuple[str, ...]:
@@ -473,8 +525,7 @@ def place(report: Report, url: str | Mapping[str, str | ApiSource], params: Mapp
             out.append(ApiQuery(name, source.datasource, api, api.identity if api else "", source.request,
                                 tuple(sorted(given.items(), key=lambda v: v[0])), types, source.max_rows))
             continue
-        binds = {k: v for k, v in values.items() if k in used and not k.startswith(READER_PREFIX)}
-        sql = _expand_reader(source.sql.strip().rstrip(";").rstrip(), values, binds)
+        sql, binds = expanded(source.sql.strip().rstrip(";").rstrip(), {k: v for k, v in values.items() if k in used})
         out.append(SourceQuery(name, source.datasource, url[name], sql, tuple(sorted(binds.items())),
                                types, source.max_rows))
     return Joined(tuple(out))
@@ -657,8 +708,8 @@ class _Builder:
         self.d = dialect
         self.columns = columns
         self.binds: dict[str, Any] = coerce_parameters(report, params)
-        # The reader's lists never go to the driver as they are: ``source`` expands them, one bind per value.
-        self.reader = {k: self.binds.pop(k) for k in list(self.binds) if k.startswith(READER_PREFIX)}
+        # The lists never go to the driver as they are: ``source`` expands them, one bind per value.
+        self.lists = {k: self.binds.pop(k) for k, v in list(self.binds.items()) if _is_list(k, v)}
         self._n = 0
 
     def raw(self, name: str) -> str:
@@ -679,8 +730,8 @@ class _Builder:
 
     def source(self) -> str:
         base = self.report.sql.strip().rstrip(";").rstrip()
-        if self.reader:
-            base = _expand_reader(base, self.reader, self.binds)
+        if self.lists:
+            base = _expand(base, self.lists, self.binds)
         return f"FROM (\n{base}\n) yb_base"
 
     def where(self, filters: Sequence[Filter]) -> str:
@@ -731,10 +782,25 @@ class _Builder:
     def _contains(self, field: FieldDef, text: str, negate: bool) -> str:
         """The values holding ``text``, ignoring case; its ``%`` and ``_`` are plain characters. Negated, NULL rows
         are kept, as by every exclusion."""
-        specials = "[" + re.escape(self.d.like_specials) + "]"
-        pattern = "%" + re.sub(f"({specials})", r"\\\1", text) + "%"
-        match = self.d.contains(self.col(field.name), self.bind(pattern))
+        match = self.d.contains(self.col(field.name), self.bind(f"%{self._plain(text)}%"))
         return f"({self.col(field.name)} IS NULL OR NOT {match})" if negate else match
+
+    def _plain(self, text: str) -> str:
+        """``text`` in a LIKE pattern, where none of its characters stands for others."""
+        return re.sub(f"([{re.escape(self.d.like_specials)}])", r"\\\1", text)
+
+    def typed(self, searched: Mapping[str, Match], text: str) -> str:
+        """The rows whose ``searched`` columns have ``text``, in any one of them."""
+        def bind(pattern: str) -> str:
+            name = f"{SEARCH_BIND}{len(text)}_{self._n}"
+            self._n += 1
+            self.binds[name] = pattern
+            return f":{name}"
+
+        plain = self._plain(text)
+        found = [self.d.starts(self.col(c), bind(f"{plain}%")) if how is Match.START else self.d.contains(self.col(c), bind(f"%{plain}%"))
+                 for c, how in searched.items()]
+        return found[0] if len(found) == 1 else "(" + " OR ".join(found) + ")"
 
     @staticmethod
     def _value(field: FieldDef, value: Any) -> Any:
@@ -1031,15 +1097,51 @@ def distinct_values(
     filters: Sequence[Filter] = (),
     limit: int = 200,
     columns_map: Mapping[str, str] | None = None,
+    having: tuple[Match, str] | None = None,
 ) -> Statement:
-    """The values a filter on ``field`` can pick from (only for filterable fields)."""
+    """The values a filter on ``field`` can pick from (only for filterable fields). ``having``: those with this text, where."""
     _check_filter(report, Filter(field, "in", (None,)))
     b = _Builder(report, dialect, params, columns_map)
     col = b.col(field)
+    where = b.where(filters)
+    if having:
+        where += ("\n  AND " if where else "WHERE ") + b.typed({field: having[0]}, having[1])
     # GROUP BY, not DISTINCT: SQL Server orders a DISTINCT only by what it selects, and asc() adds a NULL key.
-    sql = [f"SELECT {col} AS {dialect.quote(field)}", b.source(), b.where(filters), f"GROUP BY {col}",
+    sql = [f"SELECT {col} AS {dialect.quote(field)}", b.source(), where, f"GROUP BY {col}",
            f"ORDER BY {dialect.asc_group(col)}", dialect.limit(limit, ordered=True)]
     return Statement("\n".join(s for s in sql if s), b.binds)
+
+
+LONGEST_SEARCH = 200  # characters: no list is read by more, and the text goes to the database at each pause
+
+
+def searched_for(stmt: Statement, value: Any, text: str) -> Statement:
+    """``stmt`` with the bind of ``value``, which is the ``text`` a reader typed, named as such: the run log does not say it."""
+    names = {n: f"{SEARCH_BIND}{len(text)}_{n}" for n, v in stmt.binds.items() if v == value and n.startswith("yb_") and not n.startswith(READER_BIND)}
+    return replace(stmt, sql=re.sub(r":(yb_\w+)", lambda m: f":{names.get(m[1], m[1])}", stmt.sql), binds={names.get(n, n): v for n, v in stmt.binds.items()})
+
+
+def search_choices(report: Report, dialect: Dialect, params: Mapping[str, Any], searched: Mapping[str, Match], text: str,
+                   columns: Sequence[str], filters: Sequence[Filter] = (), limit: int = 50, columns_map: Mapping[str, str] | None = None) -> Statement:
+    """The ``columns`` of the rows of a list (``choices.listing``) whose ``searched`` columns have ``text``, in the order the database finds them: a
+    sort would read all that match, 136 ms and not 28 for a word one row in seven has (2 million rows, PostgreSQL 16,
+    2027-01-02). An empty ``text``: its first rows."""
+    if len(text) > LONGEST_SEARCH:
+        raise NotAllowed(f"a search takes {LONGEST_SEARCH} characters at most")
+    b = _Builder(report, dialect, params, columns_map)
+    cols = ", ".join(f"{b.col(name)} AS {dialect.quote(name)}" for name in columns)
+    where = b.where(filters)
+    if text:
+        where += ("\n  AND " if where else "WHERE ") + b.typed(searched, text)
+    return Statement("\n".join(s for s in (f"SELECT {cols}", b.source(), where, dialect.limit(limit)) if s), b.binds)
+
+
+def search_values(report: Report, dialect: Dialect, params: Mapping[str, Any], field: str, how: Match, text: str,
+                  filters: Sequence[Filter] = (), limit: int = 50, columns_map: Mapping[str, str] | None = None) -> Statement:
+    """``distinct_values`` of ``field`` that have ``text``: searched in the report's own rows."""
+    if len(text) > LONGEST_SEARCH:
+        raise NotAllowed(f"a search takes {LONGEST_SEARCH} characters at most")
+    return distinct_values(report, dialect, params, field, filters, limit, columns_map, (how, text) if text else None)
 
 
 # --- map -------------------------------------------------------------------------

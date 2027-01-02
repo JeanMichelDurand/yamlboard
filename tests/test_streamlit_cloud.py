@@ -54,3 +54,18 @@ def test_its_colours_are_those_of_yamlboard_run():
     prefix = "STREAMLIT_THEME_"
     assert {k.lower() for k in theme} == {n.removeprefix(prefix).replace("_", "").lower() for n in OWN_THEME}
     assert sorted(theme.values()) == sorted(OWN_THEME.values())
+
+
+def test_its_runner_is_that_of_yamlboard_run(monkeypatch):
+    tomllib = pytest.importorskip("tomllib")     # Python 3.11
+    from yamlboard import cli
+
+    given = {}
+    monkeypatch.setattr(cli, "_call", lambda cmd, env: given.update(env) or 0)
+    for name in [n for n in os.environ if n.startswith("STREAMLIT_RUNNER_")]:
+        monkeypatch.delenv(name)
+    assert cli.main(["run", str(FOLDER / "reports"), "--log-dir", "-"]) == 0
+    runner = tomllib.loads((FOLDER / ".streamlit" / "config.toml").read_text(encoding="utf-8"))["runner"]
+    prefix = "STREAMLIT_RUNNER_"
+    assert {k.lower(): str(v).lower() for k, v in runner.items()} == {
+        k.removeprefix(prefix).replace("_", "").lower(): v for k, v in given.items() if k.startswith(prefix)}

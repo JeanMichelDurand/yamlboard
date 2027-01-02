@@ -4,15 +4,18 @@ controls come from here."""
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import pandas as pd
 import streamlit as st
 
 from yamlboard import query as q
+from yamlboard import times
 from yamlboard.dialects import Dialect
 from yamlboard.plain_text import without_links
 from yamlboard.schema import Report
@@ -52,8 +55,25 @@ class Source:
     # reads, the rows (``query.EveryRow``), how many it says there are, its cache and the file's format, it gives what reads the rows on the click, for who reads now, and
     # writes them with the function given last. None: lite, which prepares the file in the page.
     whole: Callable[..., Callable[[], Any]] | None = None
+    # For a list searched as the reader types (``choice_box``): its result, as ``fetch`` gives one, with its own cache, log and time limit
+    # (place, sql, binds, the name of what is chosen, ttl=report.cache, datasource=the list's own or None). None: ``fetch`` is used.
+    search: Callable[..., pd.DataFrame] | None = None
+    listed: Callable[[Report, str], q.Place | None] | None = None  # where a report's list is read, by its datasource's name; None: not known here
+    too_long: Callable[[BaseException], bool] | None = None  # whether a search failed for the time it took
+    # For a report that runs on request (``on_request.Kept``): ``fetch`` and ``resolved_columns`` then take its ``ask``. None: they do not.
+    kept: Any = None
     # Writes the HTML download (``html_report.write``). None: not offered, as in lite, which does not carry its library.
     html: Callable[..., str] | None = None
+
+    # When a result was read, in words, and on the board what is known of its data since.
+    as_of: Callable[[pd.DataFrame, str | None], str] = lambda df, zone: times.as_of(df.attrs.get("read_at"), zone)
+
+    # What stands for now in a report's periods: given where it reads and its cache. None, its answer too: now is now.
+    stands_at: Callable[[q.Place, int | None], datetime | None] | None = None
+
+    def clock(self, report: Report, place: q.Place) -> AbstractContextManager[None]:
+        """Around what reads and shows ``report``'s periods."""
+        return times.holding(functools.partial(self.stands_at, place, report.cache) if self.stands_at else None)
 
     @contextmanager
     def shown_errors(self) -> Iterator[None]:

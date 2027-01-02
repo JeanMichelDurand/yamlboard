@@ -10,7 +10,7 @@ import contextlib
 import functools
 import math
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -22,6 +22,8 @@ from yamlboard import (
     chart_engine,
     chart_table,
     charts,
+    choice_box,
+    choices,
     export,
     formats,
     gantt,
@@ -31,6 +33,7 @@ from yamlboard import (
     local_settings,
     logs,
     maps,
+    on_request,
     settings,
     theme,
     times,
@@ -190,8 +193,14 @@ def show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Rep
     ``linked``: a field's ``link`` makes its values links to the reports of ``reports``, as addresses of this page.
     ``actions``: draws the page's own buttons in the row of tools beside the title, which it is given.
     Its runs are logged with the report's id, and each view's with the view (``logs.context``)."""
-    with logs.context(report=report.id):
+    with logs.context(report=report.id), times.holding(on_request.begin(report.id, report, url, source.stands_at).at) if report.on_request else source.clock(report, url):
         _show(report, url, reports, advanced, source, defaults, on_address, actions, linked)
+
+
+@contextlib.contextmanager
+def _both(outer: contextlib.AbstractContextManager[Any], inner: contextlib.AbstractContextManager[Any]) -> Iterator[None]:
+    with outer, inner:
+        yield
 
 
 def by_clock(df: pd.DataFrame, fields: Mapping[str, FieldDef], grains: Mapping[str, Grain | None] | None = None) -> pd.DataFrame:
@@ -252,6 +261,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
           defaults: Mapping[str, Any] | None, on_address: Callable[[], None] | None,
           actions: Callable[[Any], None] | None, linked: bool) -> None:
     rid, given, fm = report.id, report, formats.of(report)
+    asked_for: dict[str, Any] = {}  # by the names of the periods: their ends move with the clock
     fetch, shown_errors = functools.partial(source.fetch, ttl=report.cache), source.shown_errors
 
     def data(name: str, build: Callable[[], Any]) -> Any:
@@ -277,11 +287,12 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     def default_of(p: Parameter, linked: bool = True) -> Any:
         if linked and p.name in link_params:
             return link_params[p.name]
+        read = functools.partial(q.typed, p) if p.multiple else functools.partial(q.coerce, p.type)
         try:
-            value = q.coerce(p.type, (defaults or {}).get(p.name))
+            value = read((defaults or {}).get(p.name))
         except (TypeError, ValueError):
             value = None
-        return value if value is not None else q.coerce(p.type, p.default)
+        return value if value is not None else read(p.default)
 
     def import_settings() -> None:
         """Apply an uploaded settings file before the widgets are drawn, then clear the uploader."""
@@ -313,6 +324,19 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         if p.type is FieldType.BOOLEAN:
             return st.checkbox(label, value=bool(default), key=key)
         return st.text_input(label, value=default or "", key=key)
+
+    def searched(p: Parameter, others: Mapping[str, Any]) -> tuple[Any, list[Any]]:
+        """``p``'s value, and what is ticked for it since, which *Run* makes its value: a tick would be a query each. ``others``: the
+        parameters that may narrow its list. Above the form, where a box does not search as one types."""
+        key = f"{rid}:param:{p.name}"
+        first = default_of(p)
+        st.session_state.setdefault(key, first)
+        value = st.session_state[key]
+        holds = [] if value is None else list(value) if isinstance(value, tuple) else [value]
+        with aside:
+            st.markdown(as_text(p.title) + (" *" if p.required else ""))
+            box = choice_box.Box(source, report, given, p, url, {}, others, ())
+            return value, choice_box.pick(box, key, holds, one=not p.multiple)
 
     def first_value(p: Parameter) -> Any:
         """``p``'s widget's value when the report opens, the link aside: only a value that differs goes in it."""
@@ -353,6 +377,20 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                     aside.caption(tr("{start} to today, {zone}", start=fm.day(lo), zone=times.place(report.time_zone)) if days else
                                   tr("{start} to now ({time}), {zone}", start=fm.day(lo), time=f"{hi:%H:%M}", zone=times.place(report.time_zone)))
             chosen.append((rg, bounds))
+            asked_for[rg.start] = period
+        ticked = {}
+        for p in (p for p in report.parameters if p.choices):
+            others = {n: st.session_state.get(f"{rid}:param:{n}", default_of(params[n])) for n in p.choices.narrowed_by.values()}
+            others |= {n: tuple(held) for n, held in ticked.items() if n in others}
+            asked_for[p.name], ticked[p.name] = searched(p, others)
+            raw_params[p.name] = asked_for[p.name]
+
+        def run(declared: Mapping[str, Parameter] = params) -> None:
+            for name, held in ticked.items():
+                st.session_state[f"{rid}:param:{name}"] = (tuple(held) if declared[name].multiple else held[0]) if held else None
+            if report.on_request:
+                on_request.press(rid)
+
         with aside.form(f"{rid}:params", border=False):
             in_range = set()
             for rg, bounds in chosen:
@@ -364,12 +402,17 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                                            key=f"{rid}:range:{rg.start}", **fm.date_box)
                     bounds = (picked[0] if len(picked) > 0 else None, picked[1] if len(picked) > 1 else None)
                 raw_params[rg.start], raw_params[rg.end] = bounds
+                if asked_for[rg.start] == CUSTOM:
+                    asked_for[rg.end] = bounds
                 in_range |= {rg.start, rg.end}
             for p in report.parameters:
-                if p.name not in in_range:
-                    raw_params[p.name] = param_widget(p)
+                if p.name not in in_range and p.name not in ticked:
+                    asked_for[p.name] = raw_params[p.name] = param_widget(p)
+            if any(held != ([] if (v := raw_params[n]) is None else list(v) if isinstance(v, tuple) else [v]) for n, held in ticked.items()):
+                st.caption(tr("Press *Run* to apply what you chose."))
             st.form_submit_button(tr("Run"), icon=":material/play_arrow:", type="primary",
-                                  help=tr("Runs again: a period ending now moves to the current minute."))
+                                  help=tr("Runs again: a period ending now moves to the current minute."),
+                                  on_click=run)
 
     # The title line: the report's name, then its tools as icons, so the chart and the rows get the room.
     head = st.container(horizontal=True, vertical_alignment="center")
@@ -429,10 +472,23 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     report = as_offered(report, dialect)
     fields = report.field_map
 
+    filters_key = f"{rid}:filters"
+    st.session_state.setdefault(filters_key, settings.view_filters(report))
+    filters: list[q.Filter] = st.session_state[filters_key]
+    filters[:] = [f for f in filters if f.field in fields and fields[f.field].filterable]  # the YAML may have changed
 
+    asking = on_request.Page(source, rid, report.cache, (given.own.model_dump_json(), asked_for, filters, [
+        (k, v) for k, v in params.items() if k.startswith(q.READER_PREFIX)]), dialect.stops) if report.on_request else None
+    if asking:
+        fetch = asking.fetch
+        shown_errors = lambda: _both(source.shown_errors(), asking.shown())
+    spinner = (lambda _: contextlib.nullcontext()) if asking else st.spinner  # one that runs on request has its own
+    cmap = None  # a report that nobody has asked for: its columns are not known yet
     try:
-        with st.spinner(tr("Loading the sources…")) if report.sources else contextlib.nullcontext():
-            cmap = source.resolved_columns(place, report.own.model_dump_json(), params)
+        with st.spinner(tr("Loading the sources…")) if report.sources and not asking else contextlib.nullcontext():
+            cmap = (asking.columns if asking else source.resolved_columns)(place, report.own.model_dump_json(), params)
+    except on_request.NotRun:
+        pass
     except (q.ColumnMismatch, q.NotAllowed) as e:  # NotAllowed: the failure cannot be recorded (``board.NotAudited``)
         st.error(without_links(str(e)), icon=":material/error:")
         st.stop()
@@ -443,11 +499,9 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
 
     # --- filters -----------------------------------------------------------------
 
-    filters_key = f"{rid}:filters"
-    st.session_state.setdefault(filters_key, settings.view_filters(report))
-    filters: list[q.Filter] = st.session_state[filters_key]
-    filters[:] = [f for f in filters if f.field in fields and fields[f.field].filterable]  # the YAML may have changed
-
+    # What the lists of their fields call the values filtered on, looked up by their key: a link, a saved view hold the values alone.
+    labels = {name: choice_box.Box(source, report, given, fields[name], place, cmap, params, filters).named(values)
+              for name, values in choices.chosen(fields, filters).items()}
 
     def describe(f: q.Filter) -> str:
         if f.op == "period":
@@ -458,7 +512,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 v = times.wall(v, fields[f.field].zone)
             return fm.day(v) if isinstance(v, date) else as_text(v) if isinstance(v, str) else fm.number(v, str(v))
 
-        values = ", ".join(tr("(empty)") if v is None else said(v) for v in f.values)
+        names = labels.get(f.field, {})
+        values = ", ".join(tr("(empty)") if v is None else as_text(choice_box.said(v, names)) if v in names else said(v) for v in f.values)
         if f.op in ("between", "not_between"):
             lo, hi = f.values
             values = tr("{names} and {last}", names="…" if lo is None else said(lo), last="…" if hi is None else said(hi))
@@ -506,6 +561,10 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         elif isinstance(hi, datetime) and times.is_day(lo):
             lo = times.day_start(lo, field.zone)
         return lo, hi
+
+
+    def box_of(field: FieldDef) -> choice_box.Box:
+        return choice_box.Box(source, report, given, field, place, cmap, params, filters)
 
 
     def filter_builder(field: FieldDef, key: str, was: q.Filter | None = None) -> q.Filter | None:
@@ -559,6 +618,14 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 return None
             op = "not_between" if exclude else "between"
             return q.Filter(field.name, op, untouched(field, bounds, (lo, hi))) if lo is not None or hi is not None else None
+
+        if asking and not (field.choices and field.choices.sql):
+            values = on_request.typed(field, key, list(was.values) if was and kind == "in" else [])
+            return q.Filter(field.name, "not_in" if exclude else "in", tuple(values)) if values else None
+
+        if field.choices:
+            picked = choice_box.pick(box_of(field), key, was.values if was and kind == "in" else ())
+            return q.Filter(field.name, "not_in" if exclude else "in", tuple(picked)) if picked else None
 
         limit = 500
         others = [f for f in filters if f.field != field.name]  # this field's own filters would hide its values
@@ -703,8 +770,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                if (v != "Map" or report.map) and (v != "Graph" or report.graph) and (v != "Gantt" or report.gantt)]
     picked = top.segmented_control(  # one key per mode: the basic one has no pivot to keep
         tr("View"), offered, selection_mode="multi", format_func=known,
-        default=["Chart"] if view.chart.cards else ["Gantt"] if report.gantt and not view.rows else ["Graph"] if report.graph and not view.rows else ["Map"] if report.map and not view.rows
-        else ["Pivot"] if advanced and not view.rows else ["Chart"],
+        default=["Pivot"] if (first := settings.opens_on(report)) == "Chart" and advanced and not (view.rows or view.chart.cards) else [first],
         key=f"{rid}:mode:{'advanced' if advanced else 'basic'}", help=tr("Pick several to stack them, top to bottom."), **KEEP,
     )
     modes = [v for v in VIEWS if v in picked]
@@ -824,7 +890,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         chosen = pick_measures()
 
     every = None
-    if advanced and source.refresh:  # for a log still being pulled (fetch --follow), or a table still being written
+    if advanced and source.refresh and not asking:  # for a log still being pulled (fetch --follow), or a table still being written
         every = top.selectbox(tr("Auto-refresh"), REFRESH_EVERY, format_func=refresh_label, key=f"{rid}:refresh_every",
                               width=130, help=tr("Run the queries again on a timer, not from the cache"), **KEEP)
         top.button(ui.icon("refresh", tr("Refresh")), help=tr("Run the queries again now, not from the cache"), key=f"{rid}:refresh",
@@ -842,6 +908,12 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         modes = [focus]
         st.html(FOCUS_CSS.replace("CONTROLS", key_class(f"{rid}:controls")))
 
+
+    if asking and cmap is None:
+        asking.prompt()
+        st.stop()
+    if asking:
+        asking.above = st.empty()
 
     # --- results: one card per result, its title and downloads on top, its SQL below ------------
 
@@ -862,7 +934,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         header = slot.container(horizontal=True, vertical_alignment="center", horizontal_alignment="distribute")
         text = header.container(gap=None)
         text.markdown(f"**{heading}**")
-        subtitle = " · ".join(x for x in (subtitle, times.as_of(df.attrs.get("read_at"), report.time_zone)) if x)
+        subtitle = " · ".join(x for x in (subtitle, source.as_of(df, report.time_zone)) if x)
         if subtitle:
             text.caption(subtitle)
         icons = header.container(horizontal=True, width="content", gap="small", vertical_alignment="center")
@@ -1044,7 +1116,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         over_stmt = q.aggregate(report, dialect, params, filters, rows, (), chosen[1:], limit=q.MAX_GROUPS + 1,
                                 columns_map=cmap) if kept else None
         totals = None
-        with st.spinner(tr("Running query…")):
+        with spinner(tr("Running query…")):
             df = fetch(place, stmt.sql, stmt.binds)
             if over_stmt:
                 totals = fetch(place, over_stmt.sql, over_stmt.binds)
@@ -1102,15 +1174,19 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         dim, values = (charts.legend(chart_df, as_kind, report, x.field, color and color.field, x.grain,
                                      color and color.grain, shown) if charted else (None, []))
         drawn = charts.marks(as_kind, shown, fmt, color and color.field) if charted else {}
+        hued = st.session_state.get(f"{rid}:colors", {}).get(dim)
+        named = chart_engine.named(rid, chart_df, as_kind, report, x.field, shown, color and color.field, x.grain, color and color.grain,
+                                   hued) if charted else None
+        drawn_hues = charts.few_hues(report, dim, values, named, hued) if named else charts.palette(report, dim, values, hued)
         over_hues = charts.over_palette(  # of the measures drawn over a split one
-            report, shown[1:], charts.palette(report, dim, values, st.session_state.get(f"{rid}:colors", {}).get(dim)).values(),
+            report, shown[1:], drawn_hues.values(),
             st.session_state.get(f"{rid}:colors", {}).get(charts.MEASURE)) if kept and charted else {}
         groups = len(df)
         table = charts.split_table(df, totals, report, rows[0].field, columns[0].field, chosen, columns[0].grain) if kept else df
 
         def chart_tools(slot: Any) -> pd.DataFrame:
             with slot.popover(ui.icon("palette", tr("Colours")), help=tr("Colours"), type="tertiary", key=f"{rid}:colors_open"):
-                color_picker(dim, values)
+                color_picker(dim, values, drawn_hues)
                 if over_hues:
                     st.divider()
                     color_picker(charts.MEASURE, list(over_hues), over_hues)
@@ -1127,11 +1203,11 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             for a page, whatever side this reader sees."""
             picked = st.session_state.get(f"{rid}:colors", {})
             drawn_as = as_kind or view.chart  # the pivot alone: its numbers, in the report's chart
-            return later(functools.partial(
+            return later(times.still(functools.partial(
                 source.html, report, dict(params), list(filters), drawn_as, df, rows, columns, chosen, fmt,
                 chart_df=chart_df if charted else None, totals=totals, was=was if kind and kind.cards else None,
                 colors=picked.get(dim or charts.SERIES), measure_colors=picked.get(charts.MEASURE), notes=said,
-                truncated=truncated, drawn=charted, hidden=hidden, unfilled=unfilled))
+                truncated=truncated, drawn=charted, hidden=hidden, unfilled=unfilled, named=named)))
 
         with st.container(border=True):
             card_header(heading, joined(
@@ -1182,7 +1258,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                     selectable = (chart_engine.reports_clicks(as_kind) and bool(clickable)
                                   and all(fields[f].filterable for f in clickable))
                     chart_engine.show(chart_df, as_kind, report, x.field, shown, split and split.field, x.grain,
-                                      color and color.grain, mine, fmt=fmt, key=chart_key, measure_colors=over_hues,
+                                      color and color.grain, mine, fmt=fmt, key=chart_key, measure_colors=over_hues, named=named,
                                       on_pick=pick if selectable else None,
                                       height=FOCUS_CHART_HEIGHT if focus else "content")
                     if selectable:
@@ -1250,13 +1326,13 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                        "average, a min or a max.", measure=named), icon=":material/map:")
             return
         levels_stmt = q.map_levels(report, dialect, params, filters, columns_map=cmap)
-        with st.spinner(tr("Placing the rows…")):
+        with spinner(tr("Placing the rows…")):
             levels = fetch(place, levels_stmt.sql, levels_stmt.binds).iloc[0].to_dict()
         points = q.map_points_fit(report, levels)
         size = q.map_grid(levels)
         stmt = (q.map_points(report, dialect, params, filters, m, columns_map=cmap) if points
                 else q.map_cells(report, dialect, params, size, filters, m, columns_map=cmap))
-        with st.spinner(tr("Running query…")):
+        with spinner(tr("Running query…")):
             cells = fetch(place, stmt.sql, stmt.binds)
         truncated = len(cells) > q.MAX_CELLS
         cells = cells.head(q.MAX_CELLS)
@@ -1312,7 +1388,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         label = measure_label(report, m)
         g = report.graph
         stmt = q.graph_edges(report, dialect, params, filters, m, columns_map=cmap)
-        with st.spinner(tr("Running query…")):
+        with spinner(tr("Running query…")):
             edges = fetch(place, stmt.sql, stmt.binds)
         truncated = len(edges) > q.MAX_EDGES
         edges = q.numbers(report, edges.head(q.MAX_EDGES), [m], ["yb_m"])
@@ -1371,7 +1447,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         """The rows as bars in time, over what was planned."""
         g = report.gantt
         stmt = q.gantt_rows(report, dialect, params, filters, columns_map=cmap)
-        with st.spinner(tr("Running query…")):
+        with spinner(tr("Running query…")):
             df = fetch(place, stmt.sql, stmt.binds)
         truncated = len(df) > q.MAX_BARS
         df = df.head(q.MAX_BARS)
@@ -1413,7 +1489,9 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     def detail_view() -> None:
         if source.recheck:
             source.recheck(given)
-        with logs.context(report=rid, view="Detail"):  # a fragment rerun calls this alone, outside show's context
+        if st.session_state.get(f"{rid}:run"):  # *Run*, pressed in this card
+            st.rerun(scope="app")
+        with logs.context(report=rid, view="Detail"), asking.clock() if asking else source.clock(report, place):  # a fragment rerun calls this alone, outside show's context
             detail_rows()
         if source.drawn:
             source.drawn(rid)
@@ -1431,13 +1509,13 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                                                    if f in fields]
             size = st.session_state.get(f"{rid}:page_size", DEFAULT_PAGE_SIZE)  # its widget is on the pager line
             count_stmt = q.count(report, dialect, params, filters, columns_map=cmap)
-            with st.spinner(tr("Counting rows…")):
+            with spinner(tr("Counting rows…")):
                 total = int(fetch(place, count_stmt.sql, count_stmt.binds)["n"].iloc[0])
             pages = max(1, -(-total // size))
             page = min(max(st.session_state.get(page_key, 1), 1), pages)  # a new filter can shrink the result
             st.session_state[page_key] = page
             stmt = q.detail(report, dialect, params, filters, order=order, limit=size, offset=(page - 1) * size, columns_map=cmap)
-            with st.spinner(tr("Running query…")):
+            with spinner(tr("Running query…")):
                 df = fetch(place, stmt.sql, stmt.binds)
 
             def set_order(new: list[tuple[str, bool]]) -> None:
@@ -1539,7 +1617,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                         held = st.session_state[ready] = (asked, None)  # kept: a source that cannot wait runs the page again
                     if held[1] is None:
                         try:
-                            with st.spinner(tr("Running query…")):
+                            with spinner(tr("Running query…")):
                                 held = st.session_state[ready] = (asked, write(fetch(place, stmt.sql, stmt.binds).head(most)))
                         except Exception:
                             del st.session_state[ready]
@@ -1599,5 +1677,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     if "Detail" in modes:
         st.html(f'<div id="{DETAIL}" tabindex="-1"></div>')  # where the link beside *View* leads, the keyboard with it
         detail_view()
+    if asking:
+        asking.whole = False  # from here on, the detail alone runs again
     if source.auto_refresh:
         source.auto_refresh(f"{rid}:page_run", every)

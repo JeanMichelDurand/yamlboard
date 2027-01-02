@@ -17,9 +17,11 @@ import os
 import re
 import time
 from calendar import monthrange
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta, timezone
-from functools import lru_cache
+from functools import lru_cache, wraps
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, available_timezones
@@ -53,9 +55,12 @@ def frozen() -> date | None:
     return parse_date(raw)
 
 
+_HELD_DAY: ContextVar[datetime | None] = ContextVar("yamlboard_held_day", default=None)  # ``holding``, of an instant
+
+
 def today(zone: str | None = None) -> date:
     """Today in UTC, whatever the server's zone, or in ``zone``; the day the clock is set to, if it is."""
-    return frozen() or wall(datetime.now(timezone.utc).replace(tzinfo=None), zone).date()
+    return frozen() or wall(_HELD_DAY.get() or datetime.now(timezone.utc).replace(tzinfo=None), zone).date()
 
 
 # --- a zone's clock ---------------------------------------------------------
@@ -452,6 +457,45 @@ def now(zone: str | None = None) -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None, second=0, microsecond=0)
 
 
+_HELD: ContextVar[Callable[[], datetime | None] | None] = ContextVar("yamlboard_held_now", default=None)
+
+
+@contextmanager
+def holding(at: Callable[[], datetime | None] | datetime | None) -> Iterator[None]:
+    """In the block, in this thread, the periods that end now end at ``at``, naive UTC: a page of a report with a version, whose
+    statement would else change every minute. A function is asked only if a period needs it. None, its answer too: the real clock.
+    Of an instant, the day is today too: a page that stays as it was asked for does past midnight."""
+    token, of_day = _HELD.set(at if callable(at) else lambda: at), _HELD_DAY.set(None if callable(at) else at)
+    try:
+        yield
+    finally:
+        _HELD.reset(token)
+        _HELD_DAY.reset(of_day)
+
+
+def held() -> datetime | None:
+    """The instant that ``holding`` gave; None: the real clock."""
+    at = None if frozen() else _HELD.get()
+    return at() if at else None
+
+
+def still(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """``fn``, which runs later and in another thread, with the periods as they are here: a download has those of its page."""
+    at = held()
+
+    @wraps(fn)
+    def run(*args: Any, **more: Any) -> Any:
+        with holding(at):
+            return fn(*args, **more)
+
+    return run
+
+
+def period_now(zone: str | None = None) -> datetime:
+    """``now``, or the instant that stands for it (``holding``): where a period ends."""
+    return held() or now(zone)
+
+
 def as_of(when: float | None, zone: str | None = None) -> str:
     """``as of 14:32 UTC``, with its day when that is not today: when a result was read from the database, in seconds
     since the epoch. Empty without one. The real clock's, whatever day the board's is set to. ``zone``: the board's,
@@ -460,6 +504,37 @@ def as_of(when: float | None, zone: str | None = None) -> str:
         return ""
     at, current = (datetime.fromtimestamp(t, _zone(zone) if zone else timezone.utc) for t in (when, time.time()))
     return tr("as of {time} {zone}", zone=place(zone), time=f"{at:%H:%M}" if at.date() == current.date() else f"{at:%Y-%m-%d %H:%M}")
+
+
+def checked(read: float | None, data_at: date | datetime | None, until: float | None, zone: str | None = None) -> str:
+    """``as_of``, and until when the board knows that there was no newer data (``until``; None: there is some). ``data_at``: the age
+    that the data says of itself, a day or an instant, in place of when it was read."""
+    if not read:
+        return ""
+    tz = _zone(zone) if zone else timezone.utc
+    today = datetime.fromtimestamp(time.time(), tz).date()
+
+    def said(at: datetime) -> str:
+        return f"{at:%H:%M}" if at.date() == today else f"{at:%Y-%m-%d %H:%M}"
+
+    first = as_of(read, zone)
+    if isinstance(data_at, datetime):
+        at = (data_at if data_at.tzinfo else data_at.replace(tzinfo=timezone.utc)).astimezone(tz)
+        first = tr("data of {time} {zone}", zone=place(zone), time=said(at))
+    elif data_at is not None:
+        first = tr("data of {day}", day=data_at.isoformat())
+    if until is None:
+        return tr("{read}, newer data is there", read=first)
+    return tr("{read}, no newer data at {time}", read=first, time=said(datetime.fromtimestamp(until, tz)))
+
+
+def oldest(ages: Iterable[date | datetime], zone: str | None = None) -> date | datetime:
+    """Of the ages that data says of itself, days and instants: a day counts from its first instant."""
+    def began(at: date | datetime) -> datetime:
+        at = at if isinstance(at, datetime) else day_start(at, zone)
+        return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+
+    return min(ages, key=began)
 
 
 _TICK = timedelta(microseconds=1)  # what the last instant of a period is before the next one
@@ -476,7 +551,7 @@ def _calendar(name: str, today: date) -> tuple[date, date]:
 
 def period_bounds(name: str, days: bool, at: datetime | None = None, zone: str | None = None,
                   local: bool = False) -> tuple[Any, Any]:
-    """The start and end of a period ending ``at`` (default: ``now()``), or of one of ``CALENDAR`` around it.
+    """The start and end of a period ending ``at`` (default: ``period_now()``), or of one of ``CALENDAR`` around it.
 
     ``days``: for date parameters, the start's day to today; else two naive UTC instants. In a ``zone``, days are counted
     there: *last 7 days* starts at the same time of its clock. ``local``: two times of that clock in place of instants, for a
@@ -484,7 +559,7 @@ def period_bounds(name: str, days: bool, at: datetime | None = None, zone: str |
     """
     import pandas as pd
 
-    end = at or now(zone)
+    end = at or period_now(zone)
     if not days and not local and name == "last_hour":
         return end - timedelta(hours=1), end
     there = wall(end, zone)

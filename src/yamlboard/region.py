@@ -66,6 +66,15 @@ def example(value: Any, key: str) -> str | None:
     return text
 
 
+class Prepare(BaseModel):
+    """The pages that the board reads ahead (``prepare``)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    dashboards: tuple[str, ...] = Field((), description="Dashboards of the folder, by name, as the board lists them")
+    reports: tuple[str, ...] = Field((), description="Reports, by `id`")
+
+
 class Board(BaseModel):
     """What ``board.yml`` holds."""
 
@@ -114,6 +123,15 @@ class Board(BaseModel):
     @classmethod
     def _any_case(cls, v: Any) -> Any:
         return v.strip().lower() if isinstance(v, str) else v
+
+    prepare: Prepare = Field(Prepare(), description="The pages whose results are read as soon as new data is there, before anybody opens "
+                                                    "them: the dashboards first, each list in its order. Their reports need a `version`. See "
+                                                    "[Cache query results](../how-to/cache.md#pages-ready-before-anybody-opens-them)")
+
+    @property
+    def prepared(self) -> bool:
+        """It names pages to read ahead."""
+        return bool(self.prepare.dashboards or self.prepare.reports)
 
     def _default(self, key: str) -> str | None:
         return REGIONS[self.region][key] if self.region else None

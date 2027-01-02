@@ -15,7 +15,7 @@ sql: |
            else 'One person on one day is one reading' end as meaning
   from (
   select l.written_by, l.files, l.first_line, l.last_line, coalesce(r.queries, 0) as queries, coalesce(r.from_cache, 0) as from_cache,
-         coalesce(r.failed, 0) as failed, coalesce(r.no_report, 0) as no_report,
+         coalesce(r.failed, 0) as failed, coalesce(r.no_report, 0) as no_report, coalesce(r.prepared, 0) as prepared,
          case when l.files = 0 then 'No log line'
               when l.info = 0 then 'Failures only'
               when r.written_by is null then 'No query yet'
@@ -31,8 +31,8 @@ sql: |
   left join (select written_by, sum(case when outcome <> 'cached' then 1 else 0 end) as queries,
                     sum(case when outcome = 'cached' then 1 else 0 end) as from_cache,
                     sum(case when outcome = 'failed' then 1 else 0 end) as failed,
-                    sum(case when report is null then 1 else 0 end) as no_report,
-                    count(report) as with_report, sum(case when report is not null and reader is not null then 1 else 0 end) as with_reader
+                    sum(case when report is null then 1 else 0 end) as no_report, sum(case when prepared then 1 else 0 end) as prepared,
+                    sum(case when report is not null and not prepared then 1 else 0 end) as with_report, sum(case when report is not null and reader is not null then 1 else 0 end) as with_reader
              from ({{ snippet('runs') }}) y group by written_by) r on r.written_by = l.written_by
   ) n
 result_columns:
@@ -45,6 +45,7 @@ result_columns:
   - {name: queries, label: Queries, type: integer, measures: [sum]}
   - {name: from_cache, label: From the cache, type: integer, measures: [sum]}
   - {name: failed, label: Failed, type: integer, measures: [sum]}
+  - {name: prepared, label: Read ahead, type: integer, measures: [sum]}
   - {name: no_report, label: Without a report's name, type: integer, measures: [sum]}
 view:
   chart: bar-stacked

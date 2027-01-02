@@ -44,7 +44,7 @@ Then the target. 1.14 puts your brand on every page and file, writes numbers, da
 times your country's way, and opens yamlboard to sources beyond SQL. 1.15 is for work with an AI
 assistant, and 1.16 brings changes made in the browser into the Git review, and
 deploys what is approved. 1.17 and 1.18 are about speed and fresh data, 1.19 about exploring
-logs and events; what follows is planned from what those companies ask for.
+logs and events, 1.20 about comparing values over time; what follows is planned from what those companies ask for.
 
 ## How to read the versions
 
@@ -282,18 +282,19 @@ report pack is built first, because it is part of the proof:
 ## 1.18: fresh data, at once
 
 The target, from the click to the last chart on screen: under 200 ms for 95 openings in 100 when the data is ready, and never
-more than a second.
+more than a second. Measured with ten charts: 214 ms on a server with CPU to spare, 270 ms for the slowest of 100; on one CPU, 0.27 to
+0.32 s. [The figures](docs/reference/load.md#dashboards).
 
 | Feature | Why | Priority | Size | Status |
 |---|---|---|---|---|
-| The cache follows the data: a small query per datasource says which version of the data is there, or the job that publishes it tells the board | A result is kept for a duration today. Data loaded every ten minutes is shown late, or asked again for nothing | P1 | M | Planned |
-| Chosen reports and dashboards prepared as soon as new data is there | The first reader no longer waits for the others | P1 | M | Planned |
-| The charts on screen drawn first | Past ten charts, most of the time left is the browser's | P1 | M | Planned; design first |
-| How many readers one server holds within the target, measured and published | A promise of speed needs its conditions | P1 | S | Planned |
-| A first visit in a new browser within a second | Measured at 1.4 s and more, with a single chart: the page itself has to load | P1 | M | Planned; measured first |
-| A parameter and a filter whose values are searched as the reader types | A list of a million customers or devices cannot be loaded whole | P1 | M | Planned |
-| A report that runs on request: not when the page opens, with a visible wait | A slow query on old data should not hold up a dashboard, nor count as a slow page | P1 | S | Planned |
-| A legend of many series leaves room for the chart | With a hundred series it takes nearly all the height | P2 | S | Planned |
+| The cache follows the data: a small query per datasource says which version of the data is there, or the job that publishes it tells the board | A result is kept for a duration today. Data loaded every ten minutes is shown late, or asked again for nothing | P1 | M | Merged |
+| Chosen reports and dashboards prepared as soon as new data is there | The first reader no longer waits for the others | P1 | M | Merged |
+| The charts on screen drawn first | Past ten charts, most of the time left is the browser's | P1 | M | Merged |
+| How many readers one server holds within the target, measured and published | A promise of speed needs its conditions | P1 | S | Merged: on one CPU, none within 200 ms, 60 within 0.44 s |
+| A first visit in a new browser within a second | It took 1.4 s with a single chart, and 2.2 s after a start: the page itself has to load | P1 | M | Merged: 0.7 s and 0.9 s on a local connection |
+| A parameter and a filter whose values are searched as the reader types | A list of a million customers or devices cannot be loaded whole | P1 | M | Merged |
+| A report that runs on request: not when the page opens, with a visible wait | A slow query on old data should not hold up a dashboard, nor count as a slow page | P1 | S | Merged |
+| A legend of many series leaves room for the chart | With a hundred series it took nearly all the height | P2 | S | Merged |
 
 ## 1.19: explore, for logs, support and debugging
 
@@ -307,11 +308,25 @@ exploring, in a file reviewed like a report, with its columns and who sees which
 | On any value: keep only it, leave it out, or open it in another report | From an error to its customer, its server, its request | P1 | M | Planned |
 | The rows just before and after one | What happened around the error | P1 | S | Planned |
 | New rows shown as they arrive | Watching a problem while it happens | P2 | M | Planned |
-| Measures of several sources on one time axis | Did the errors start with the load, or with the release? | P2 | M | Planned |
 | What was found kept as a link, or as a draft of a report for the folder | The next person starts from the answer, and a good question becomes a reviewed report | P2 | M | Planned |
 
 The same rules hold: the values a reader gives are bound, never written into the SQL, and the rows are those of their own
 rights. Each query of this page will also have a time limit and a limit of rows. A box where readers type SQL is not part of it.
+
+## 1.20: compare values over time
+
+The explore page of 1.19 counts rows and finds them. Someone who knows the subject asks something else: how did this value move,
+beside that one, and what was it exactly at that moment?
+
+| Feature | Why | Priority | Size | Status |
+|---|---|---|---|---|
+| The values themselves as lines, several measures on one time axis | A cause often shows in another measure, a little earlier | P1 | M | Planned, after a real case from someone who does this work |
+| Over a long period, the minimum, average, maximum or sum of each interval | A count of rows says nothing about a value, and an average alone hides a peak. The author says which of them fits each measure: a temperature is never summed | P1 | M | Planned |
+| A period picked on the chart, down to the raw points | From the month to the minute, on the same page | P1 | M | Planned |
+| A gap shown as a gap, and a mark on a value that is estimated or doubtful | A line drawn over missing data shows a value that nobody measured | P1 | S | Planned |
+| The same values in an earlier period, aligned on the day of the week | The first comparison people make: last week, last year | P1 | M | Planned |
+| One measure against another, as points | Whether two values move together | P2 | M | Planned |
+| Measures of several sources on one time axis | Did the errors start with the load, or with the release? | P2 | M | Planned |
 
 ## Later, on demand
 

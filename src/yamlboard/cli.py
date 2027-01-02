@@ -15,8 +15,9 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
@@ -29,6 +30,7 @@ from yamlboard import (
     chart_engine,
     deployed,
     editing,
+    hints,
     i18n,
     logs,
     metrics,
@@ -49,11 +51,14 @@ from yamlboard.names import (
     MAX_ROWS_VAR,
     MOST_ROWS,
     OWN_THEME,
+    PREPARE_VAR,
     PROPOSE_VAR,
+    RESULTS_VAR,
     RULED_VAR,
     THEME_FILES,
     THEME_VAR,
     RegionError,
+    megabytes,
 )
 
 # What a command alone needs, it imports itself: `run` and `dev` wait for the app they started, for as long as it runs,
@@ -156,7 +161,8 @@ def _open(args: argparse.Namespace, out: Output) -> Workspace | None:
 
 
 def _validate(args: argparse.Namespace) -> int:
-    from yamlboard import access, region, said, theme
+    from yamlboard import access, region, said, theme, yaml_text
+    from yamlboard.schema import unused
 
     out: Output = args.out
     if _missing(args.reports, out):
@@ -180,13 +186,25 @@ def _validate(args: argparse.Namespace) -> int:
         errors.append((access_file, said.of(e)))
     warnings: list[Problem] = [(access_file, w) for w in rules.warnings()] if rules else []
     for report in ws.reports.values():
-        text = None if args.strict else Path(report.path).read_text(encoding="utf-8")  # strict refuses it, with the unknown keys
-        wrong, notes = _report_problems(report, ws.datasources, rules, broken, text)
+        text = Path(report.path).read_text(encoding="utf-8")
+        wrong, notes = _report_problems(report, ws.datasources, rules, broken, None if args.strict else text)  # strict refuses it, with the unknown keys
+        if "choices" in text or "run" in text:
+            notes += [said.under(f"report {report.id!r}: ", n) for n in unused(report, yaml_text.load(text))]
+        refused, unclear = _not_one_query(report, ws.datasources, lists=True)
+        wrong, notes = wrong + refused, notes + unclear
         if not any({"rights", "sql"} & set(p.path) for p in wrong):  # a right nobody holds, a value no reader has: nobody would see it
             out.ok(report.id, report.id, report.path)
         errors += [(report.path, p) for p in wrong]
         warnings += [(report.path, n) for n in notes]
     errors += [(r.path, p) for r in ws.reports.values() for p in _link_problems(r, ws.reports)]
+    for found, say in zip(_datasource_versions(ws.datasources), (errors, warnings), strict=True):
+        say += [(str(ws.datasources_file), p) for p in found]
+    if board_file and weeks.prepared:
+        from yamlboard import dashboards, prepare
+
+        for found, say in zip(prepare.problems(weeks.prepare, ws.reports, dashboards.load_dir(Path(args.reports) / "dashboards")[0],
+                                               {k: ws.url(r) for k, r in ws.reports.items()}), (errors, warnings), strict=True):
+            say += [(str(board_file), p) for p in found]
     _validate_alerts(ws, args, errors, warnings)
     if args.strict:
         from yamlboard import strict
@@ -239,6 +257,7 @@ def _report_problems(report: Report, datasources: Mapping[str, Any], rules: Acce
     if note := q.view_note(report):
         notes.append(Said(f"{whose}: {note}", ("view", "chart")))
     notes += [Said(f"{whose}: {note}", ("parameters",)) for note in q.clock_notes(report)]
+    _version_problems(report, datasources, text, wrong, notes)
     if text is not None:
         notes += [Said(f"{whose}: {note}", (note.partition(" ")[0],)) for note in region.misplaced(yaml_text.load(text), report.path)]
     if report.rights and rules is None and not broken:
@@ -249,6 +268,99 @@ def _report_problems(report: Report, datasources: Mapping[str, Any], rules: Acce
     elif report.reader_values and rules and (unknown := rules.undefined_values(report.reader_values)):
         wrong.append(Said(f"{whose}: reader values not defined in {ACCESS_FILE} `reader`: {', '.join(unknown)}", ("sql",)))
     return wrong, notes
+
+
+def _version_problems(report: Report, datasources: Mapping[str, Any], text: str | None, wrong: list[Said], notes: list[Said]) -> None:
+    """What is wrong in the report's ``version``, or to say of its SQL when it has one, its datasource's too."""
+    from yamlboard import choices, one_statement, yaml_text
+    from yamlboard.engine import in_memory, url_dialect
+    from yamlboard.said import Said
+    from yamlboard.schema import CACHE_TTL, NO_VERSION, reads_clock, version_of
+
+    whose = f"report {report.id!r}"
+    if text is None and Path(report.path).is_file():
+        text = Path(report.path).read_text(encoding="utf-8")
+    given = yaml_text.load(text) if text else None  # else a draft
+    written = given.get("version") if isinstance(given, dict) else None
+    if written is not None and version_of(written) is None:
+        notes.append(Said(f"{whose}: version: not used: write `sql:` under it, the query that says the version of the data", ("version",)))
+    if report.version is NO_VERSION:
+        return
+    read = [(f"{'.'.join((*at, ''))}", at, s.version, datasources[s.datasource], s.sql) for at, s in (
+        [(("sources", name), s) for name, s in report.sources.items()] or [((), report)])]  # each thing read: where it is written, its version, its SQL
+    for where, at, own, url, _ in read:
+        if not own or own is NO_VERSION:
+            continue
+        dialect = url_dialect(url)
+        if in_memory(url):
+            notes.append(Said(f"{whose}: {where}version: {IN_MEMORY}", (*at, "version")))
+        if why := one_statement.problem(own.sql, dialect.name if dialect else None):
+            (wrong if why.certain else notes).append(Said(f"{whose}: {where}version.sql: {why}", (*at, "version", "sql"), bare=str(why)))
+    versioned = [(f"{where}sql", sql, (*at, "sql")) for where, at, own, url, sql in read if own is not NO_VERSION and (own or getattr(url, "version", None))]
+    if versioned and report.sources:
+        versioned.append(("sql", report.sql, ("sql",)))
+        without = [at for _, at, own, url, _ in read if own is NO_VERSION or not (own or getattr(url, "version", None))]
+        if without and (report.cache or 0) > CACHE_TTL:
+            notes.append(Said(f"{whose}: its source {without[0][1]!r} has no `version`, so its `cache` is not what readers get: all of its rows are kept "
+                              "for the board's `--cache-ttl` at most, 10 minutes by default", without[0]))
+    if versioned:
+        versioned += [(f"the sql of the choices of {f.name!r}", f.choices.sql, (*report.place_of(f), "choices", "sql"))
+                      for f in report.fields if f.choices and f.choices.sql and not choices.apart(report, f)]
+    notes += [Said(f"{whose}: {what} reads the clock, so its result changes with no new data: a `cache` longer than that is too long", at)
+              for what, sql, at in versioned if sql and reads_clock(sql)]
+
+
+IN_MEMORY = "on a DuckDB in memory it can read files, not tables: each connection is a database of its own"
+
+
+def _datasource_versions(datasources: Mapping[str, Any]) -> tuple[list[Said], list[Said]]:
+    """What is wrong in the ``version`` of each datasource, and what cannot be told."""
+    from yamlboard import one_statement
+    from yamlboard.engine import in_memory, url_dialect
+    from yamlboard.said import Said
+
+    wrong, notes = [], []
+    for name, url in datasources.items():
+        if (version := getattr(url, "version", None)) is None:
+            continue
+        dialect = url_dialect(url)
+        if in_memory(url):
+            notes.append(Said(f"datasource {name!r}: version: {IN_MEMORY}", (name, "version")))
+        if why := one_statement.problem(version.sql, dialect.name if dialect else None):
+            (wrong if why.certain else notes).append(Said(f"datasource {name!r}: version.sql: {why}", (name, "version", "sql"), bare=str(why)))
+    return wrong, notes
+
+
+def _ask_versions(ws: Workspace, out: Output) -> list[Problem]:
+    """Run each version's query once, as the board will: what is wrong with its answer, never the answer."""
+    from yamlboard.engine import redact
+    from yamlboard.said import Said
+    from yamlboard.schema import NO_VERSION
+    from yamlboard.version_query import look, look_failure
+    from yamlboard.versions import NoVersion, read_row
+
+    asked: dict[tuple[str, str], tuple[str | None, str, tuple[str, ...]]] = {}
+    file = str(ws.datasources_file) if ws.datasources_file else None
+    for name, url in ws.datasources.items():
+        if version := getattr(url, "version", None):
+            asked[url, version.sql] = file, f"datasource {name!r}: version", (name, "version", "sql")
+    for report in ws.reports.values():
+        for at, s in [(("sources", name), s) for name, s in report.sources.items()] or [((), report)]:
+            if s.version and NO_VERSION not in (s.version, report.version):
+                asked.setdefault((ws.datasources[s.datasource], s.version.sql), (
+                    report.path, f"report {report.id!r}: {'.'.join((*at, 'version'))}", (*at, "version", "sql")))
+    errors: list[Problem] = []
+    for (url, sql), (where, what, at) in asked.items():
+        start = time.perf_counter()
+        try:
+            read_row(look(url, sql, lambda _: None))
+        except NoVersion as e:
+            errors.append((where, Said(f"{what}: {e}", at)))
+        except Exception as e:  # noqa: BLE001 — any failure is this version's
+            errors.append((where, _failure(e, f"{what}: {_plain(redact(str(e)))}", *at) if not isinstance(e, ValueError) else Said(f"{what}: {look_failure(e)}", at)))
+        else:
+            out.ok(f"{what} ({time.perf_counter() - start:.2f} s)", file=where)
+    return errors
 
 
 def _link_problems(report: Report, reports: Mapping[str, Report]) -> list[Said]:
@@ -512,6 +624,8 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]], o
     shared = str(Path(args.reports) / SOURCES), shared_sources_of(args.reports)
     unknown = set(params) - set(ws.reports) - set(ws.errors) - {None}
     errors += [(None, f"-p {rid}:...: no report {rid!r}") for rid in sorted(unknown)]
+    if only is None:
+        errors += _ask_versions(ws, out)
     for report in ws.reports.values() if only is None else [ws.reports[only]]:
         if stray := set(params.get(report.id, {})) - set(report.param_map):  # a typo would test the default
             errors.append((report.path, Said(f"report {report.id!r}: no parameter {', '.join(sorted(stray))}", ("parameters",),
@@ -553,6 +667,7 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]], o
             message, prefix = _plain(redact(str(e))), f"report {report.id!r}: "  # no secret of the URL in a CI log
             errors.append((report.path, _failure(e, message if message.startswith(prefix) else prefix + message)))
             continue
+        failed += _choices_errors(report, ws, values, probe_only=args.probe_only)
         if failed:
             errors += [(report.path, under(f"report {report.id!r}: ", e)) for e in failed]
             continue
@@ -563,23 +678,84 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]], o
     return out.close(errors, warnings)
 
 
-def _not_one_query(report: Report, datasources: Mapping[str, Any], tests: bool = False) -> tuple[list[Said], list[Said]]:
-    """What is wrong in the report's SQL that leaves the parentheses it is placed in (``one_statement``): what it runs then is not
-    this one query, and may write. First what is certain, then what cannot be told. ``tests``: in the expressions of its data
-    tests too."""
-    from yamlboard import one_statement
+def _database(datasources: Mapping[str, Any]) -> Callable[[str], str | None]:
+    """The kind of database of a datasource, by its name; None: not known."""
     from yamlboard.engine import url_dialect
-    from yamlboard.said import Said
 
     def database(name: str) -> str | None:
         url = datasources.get(name)
         found = url_dialect(url) if isinstance(url, str) else None
         return found.name if found else None
 
+    return database
+
+
+def _lists(report: Report, database: Callable[[str], str | None]) -> list[tuple[tuple[Any, ...], str, str | None]]:
+    """The SQL of the lists people choose from: where it is, and the database it is for."""
+    return [((*report.place_of(x), "choices", "sql"), x.choices.sql, database(x.choices.datasource or report.datasource))
+            for x in report.searched if x.choices.sql]
+
+
+def _choices_errors(report: Report, ws: Workspace, values: dict, who: data_tests.Seen | None = None, probe_only: bool = False) -> list[Said]:
+    """What is wrong with the lists people choose from, each asked as the board asks it: its columns, a search, a value. Nothing of
+    what it holds is said."""
+    from yamlboard import choices
+    from yamlboard import query as q
+    from yamlboard.engine import columns_for, dialect_of, engine_for, run
+    from yamlboard.said import Said
+    from yamlboard.sources import engine_at
+
+    out, reader = [], who.values if who else {}
+    for item in report.searched:
+        at = (*report.place_of(item), "choices", "sql")
+        try:
+            text = "yamlboard"[:max(item.choices.min_length, 1)].ljust(item.choices.min_length, "_")
+            if (name := choices.datasource(report, item)) is None:
+                if probe_only:
+                    continue
+                engine = engine_at(q.place(report, ws.url(report), values))
+                run(engine, choices.search(report, item, dialect_of(engine), text, values, columns_map=columns_for(engine, report, values)))
+                continue
+            listed = choices.listing(report, item)
+            engine = engine_for(ws.datasources[name])
+            columns = columns_for(engine, listed, q.coerce_parameters(listed, {}, {n: reader.get(n, ()) for n in listed.reader_values}))
+            if probe_only:
+                continue
+            chosen = {p: choices.sample(report.param_map[p]) for p in item.choices.narrowed_by.values() if p in report.param_map and values.get(p) is None
+                      and not report.param_map[p].type.temporal and report.param_map[p].type.value != "boolean"}
+            known = {n: reader.get(n, ()) for n in listed.reader_values}
+            for narrowed in ({}, {**values, **chosen}) if item.choices.narrowed_by else ({},):  # apart: nothing to narrow to is no row to read
+                run(engine, choices.search(report, item, dialect_of(engine), text, narrowed, reader=known, columns_map=columns))
+            run(engine, choices.by_value(report, item, dialect_of(engine), [choices.sample(item)], known, columns))
+        except q.ColumnMismatch as e:
+            out.append(Said(f"{choices.where(item)}: {_columns_said(e)}", at, bare=(
+                f"{choices.where(item)}: a column is not in its `sql`, or matches several of its columns")))
+        except Exception as e:  # noqa: BLE001 — the list's failure, reported with the others
+            failed = _failure(e, _said(e, who), *at)
+            out.append(Said(f"{choices.where(item)}: {failed}", at, bare=f"{choices.where(item)}: {failed.bare}"))
+    return out
+
+
+def _columns_said(e: Exception) -> str:
+    """A list's columns that are not in its SQL, in its own words: it is read as a report, whose message says fields."""
+    return str(e).partition(": ")[2].replace("fields not in the SQL result", "columns not in its `sql`").replace(
+        "fields matching several columns", "columns written twice in its `sql`")
+
+
+def _not_one_query(report: Report, datasources: Mapping[str, Any], tests: bool = False,
+                   lists: bool = False) -> tuple[list[Said], list[Said]]:
+    """What is wrong in the report's SQL that leaves the parentheses it is placed in (``one_statement``): what it runs then is not
+    this one query, and may write. First what is certain, then what cannot be told. ``tests``: in the expressions of its data
+    tests too. ``lists``: in that of the lists people choose from, alone."""
+    from yamlboard import one_statement
+    from yamlboard.said import Said
+
+    database = _database(datasources)
     own = "duckdb" if report.sources else database(report.datasource)
     texts = [(("sql",), report.sql, own)]
     texts += [(("sources", n, "sql"), s.sql, database(s.datasource)) for n, s in report.sources.items() if s.sql]
-    texts += [(("tests", i, "expression"), t.expression, own) for i, t in enumerate(report.tests) if tests and t.expression]
+    texts = _lists(report, database) if lists else texts + _lists(report, database)
+    texts += [(("tests", i, "expression"), t.expression, own) for i, t in enumerate(report.tests) if tests and not lists and t.expression]
     out: tuple[list[Said], list[Said]] = [], []
     for at, sql, name in texts:
         if why := one_statement.problem(sql, name):
@@ -650,7 +826,7 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
     from yamlboard import access, data_tests
     from yamlboard import query as q
     from yamlboard.engine import dialect_of, run, shared_sources_of
-    from yamlboard.said import Said
+    from yamlboard.said import Said, under
     from yamlboard.snippets import SOURCES
     from yamlboard.sources import engine_at
 
@@ -688,6 +864,9 @@ def _test(args: argparse.Namespace, params: dict[str | None, dict[str, str]]) ->
                 engine = engine_at(q.place(report, ws.url(report), values))
                 warnings += [n for n in _notes(engine, report, shared) if n not in warnings]  # once, not per reader
                 checks = data_tests.build(report, dialect_of(engine), values, tests)
+                if lists := [] if who and who.refused else _choices_errors(report, ws, values, who):
+                    whose = f"as {reader.label}: " if reader else ""
+                    errors += [(report.path, under(f"report {report.id!r}: {whose}", e)) for e in lists]
                 empty = (who is not None and who.refused is None and any(c.needs_rows for c in checks)
                          and not int(run(engine, data_tests.rows(report, dialect_of(engine), values)).iloc[0, 0]))
             except Exception as e:  # noqa: BLE001 — the report's failure, reported with the others
@@ -828,19 +1007,28 @@ def _call(cmd: list[str], env: dict[str, str]) -> int:
     return 128 - code if code < 0 else code  # killed by signal N: the shell's 128 + N
 
 
-# A standalone executable (PyInstaller, packaging/yamlboard.spec): sys.executable is yamlboard itself, with no
-# ``-m``. It runs Streamlit when called with the hidden first argument STREAMLIT (main).
+# yamlboard runs Streamlit in a process of its own, which is yamlboard too, called with the hidden first argument STREAMLIT
+# and the variable SERVES (main): it sets up the server first. A standalone executable (PyInstaller, packaging/yamlboard.spec)
+# is yamlboard itself, with no ``-m``.
 FROZEN = getattr(sys, "frozen", False)
 STREAMLIT = "streamlit"
+SERVES = "YAMLBOARD_SERVES"
 
 
 def _streamlit_cmd() -> list[str]:
-    return [sys.executable, STREAMLIT] if FROZEN else [sys.executable, "-m", "streamlit"]
+    return [sys.executable, *([] if FROZEN else ["-m", "yamlboard"]), STREAMLIT]
 
 
 def _run_streamlit(argv: list[str]) -> int:
-    from streamlit.web import cli as stcli
+    try:
+        from streamlit.web import cli as stcli
 
+        from yamlboard import listening
+
+        listening.set_up_server()
+        listening.load()
+    except KeyboardInterrupt:  # before Streamlit, which stops cleanly on it
+        return 130
     return stcli.main(args=argv, prog_name="streamlit")
 
 
@@ -876,14 +1064,16 @@ def _streamlit(app: str, env: dict[str, str], extra: list[str], log_dir: str | N
     # (4 CPUs, Streamlit 1.64, 2026-12-30). Python still collects by itself.
     if not _in_config_file("runner.postScriptGC"):  # which the variable would win over; a --runner.postScriptGC wins over it
         env.setdefault("STREAMLIT_RUNNER_POST_SCRIPT_GC", "false")
+    # Streamlit rewrites each page to show its bare expressions, and compiles it again once the last reader has left: 56 ms for the
+    # dashboards' (same machine, Streamlit 1.64, 2027-01-02). No page of ours has one (tests/test_listening.py).
+    if not _in_config_file("runner.magicEnabled"):
+        env.setdefault("STREAMLIT_RUNNER_MAGIC_ENABLED", "false")
     if FROZEN:
         # Streamlit takes a package outside site-packages for a source checkout and serves its frontend
         # from a dev server on port 3000 instead of its bundled files.
         env.setdefault("STREAMLIT_GLOBAL_DEVELOPMENT_MODE", "false")
-    cmd = _streamlit_cmd()
-    if env.get(metrics.VAR) and not FROZEN:  # Streamlit's process must count, and answer before anybody opens a page
-        cmd = [sys.executable, "-m", "yamlboard", STREAMLIT]
-    return _call([*cmd, "run", str(script), *extra], env=env)
+    env[SERVES] = "1"
+    return _call([*_streamlit_cmd(), "run", str(script), *extra], env=env)
 
 
 def _metrics(env: dict[str, str], given: str | None) -> int:
@@ -900,6 +1090,59 @@ def _metrics(env: dict[str, str], given: str | None) -> int:
     print(f"yamlboard: metrics on {metrics.url(host, port)}" + ("" if _is_loopback(host) else (
         ", without sign-in: whoever reaches it reads the names of the reports and datasources, and how much they are "
         "used")), file=sys.stderr)
+    return 0
+
+
+def _hints(env: dict[str, str], given: str | None) -> int:
+    """``--hints``, else ``$YAMLBOARD_HINTS``, into the board's environment. 2: not an address, or no token."""
+    text = env.pop(hints.VAR, "").strip() if given is None else given
+    if given is None and not text:
+        return 0
+    try:
+        host, port = metrics.address(text)
+        hints.tokens()
+    except ValueError as e:
+        print(f"yamlboard run --hints: {e}", file=sys.stderr)
+        return 2
+    env[hints.VAR] = text
+    print(f"yamlboard: hints on {metrics.url(host, port, hints.PATH)}" + ("" if _is_loopback(host) else (
+        ", in plain HTTP: its token can be read on the way, so keep it on a private network")), file=sys.stderr)
+    return 0
+
+
+def _prepare_pages() -> int:
+    """Read the pages of ``board.yml`` as soon as the board listens, before anybody opens one. What they need is loaded here, in the main
+    thread: loaded beside it, two threads would import the same modules."""
+    if not os.environ.get(PREPARE_VAR):
+        return 0
+    from streamlit import runtime
+
+    from yamlboard import board
+
+    def start() -> None:
+        while not runtime.exists():  # a board that cannot listen reads nothing
+            time.sleep(0.2)
+        try:
+            logs.setup("yamlboard.log")
+        except logs.LogDirError:  # no log, no query: the pages say so
+            return
+        if board.cache_ttl():
+            board.start_preparing()
+
+    threading.Thread(target=start, name="yamlboard-prepare-start", daemon=True).start()
+    return 0
+
+
+def _serve_hints() -> int:
+    """As ``_serve_metrics``."""
+    if not (text := os.environ.get(hints.VAR)):
+        return 0
+    host, port = metrics.address(text)
+    try:
+        hints.serve(host, port)
+    except (OSError, hints.TokenError) as e:
+        print(f"yamlboard run --hints: {metrics.url(host, port, hints.PATH)}: {getattr(e, 'strerror', None) or e}: not starting", file=sys.stderr)
+        return 2
     return 0
 
 
@@ -947,6 +1190,8 @@ def _theme_given(env: dict[str, str], extra: list[str]) -> set[str]:
 def _clock_and_cache(env: dict[str, str], args: argparse.Namespace) -> None:
     if args.cache_ttl is not None:
         env["YAMLBOARD_CACHE_TTL"] = str(args.cache_ttl)
+    if (size := env.get(RESULTS_VAR, "").strip()) and megabytes(size) is None:
+        raise SystemExit(f"yamlboard: {RESULTS_VAR}={size!r}: a number of megabytes, from 1")
     if args.max_rows is not None:
         env[MAX_ROWS_VAR] = str(args.max_rows)
     if args.today is not None:
@@ -1184,7 +1429,7 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
     except audit.AuditError as e:
         print(f"yamlboard: {e}: not starting", file=sys.stderr)
         return 2
-    for name in ("YAMLBOARD_REPORTS", IMPORT_VAR, editing.EDIT_VAR, HISTORY_VAR, PROPOSE_VAR, deployed.ADDRESS_VAR):  # set from the arguments only, whatever the shell says
+    for name in ("YAMLBOARD_REPORTS", IMPORT_VAR, editing.EDIT_VAR, HISTORY_VAR, PROPOSE_VAR, PREPARE_VAR, deployed.ADDRESS_VAR):  # set from the arguments only, whatever the shell says
         env.pop(name, None)
     if args.history:
         env[HISTORY_VAR] = "1"
@@ -1196,8 +1441,11 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
         env["YAMLBOARD_REPORTS"] = str(Path(args.reports).resolve())
         env.update(getattr(args, "copy", {}))
         # Without the file, nothing that reads it is loaded: this process waits as long as the board runs.
-        if any((Path(args.reports) / name).is_file() for name in BOARD_FILES) and (weeks := _region(args.reports)).week:
-            print(f"yamlboard: {weeks.said()}", file=sys.stderr)
+        if any((Path(args.reports) / name).is_file() for name in BOARD_FILES):
+            if (weeks := _region(args.reports)).week:
+                print(f"yamlboard: {weeks.said()}", file=sys.stderr)
+            if weeks.prepared:
+                env[PREPARE_VAR] = "1"
         if args.edit:
             env[editing.EDIT_VAR] = "1"
         if (args.edit or proposals and not editing.has_access_rules(Path(args.reports))) and (why := _loopback_only(env, extra)):
@@ -1213,7 +1461,7 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
     _clock_and_cache(env, args)
     _chart_engine(env, args)
     _theme(env, args)
-    if code := _metrics(env, args.metrics):
+    if code := _metrics(env, args.metrics) or _hints(env, args.hints):
         return code
     _language(env, args)
     if code := store_cmd.at_start(args, env):
@@ -1379,6 +1627,7 @@ def _dev(args: argparse.Namespace, extra: list[str]) -> int:
             return 2
     env = dict(os.environ)
     env.pop(metrics.VAR, None)  # the board's only
+    env.pop(hints.VAR, None)
     _loopback_or_warn(env, extra, "the dev app")
     _clock_and_cache(env, args)
     _chart_engine(env, args)
@@ -1629,8 +1878,8 @@ def _log(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if argv[:1] == [STREAMLIT] and (FROZEN or os.environ.get(metrics.VAR)):  # yamlboard calling itself (_streamlit)
-        return _serve_metrics() or _run_streamlit(argv[1:])
+    if argv[:1] == [STREAMLIT] and (os.environ.pop(SERVES, None) or FROZEN):  # yamlboard calling itself (_streamlit)
+        return _serve_metrics() or _serve_hints() or _prepare_pages() or _run_streamlit(argv[1:])
     with i18n.spoken(i18n.ENGLISH):  # what a command prints; the emails of `send` and `alert` have theirs (i18n.mailed)
         try:
             return _main(argv)
@@ -1854,6 +2103,9 @@ def _main(argv: list[str]) -> int:
     p.add_argument("--metrics", metavar="[HOST:]PORT", help="serve Prometheus metrics on this port, apart from the "
                    "board's and without sign-in: on this machine only, unless HOST says otherwise (0.0.0.0: every "
                    f"address). Default: ${metrics.VAR}, else none")
+    p.add_argument("--hints", metavar="[HOST:]PORT", help="let the job that publishes data ask for a look at its version now "
+                   f"(POST {hints.PATH}), on this port, apart from the board's: on this machine only, unless HOST says otherwise. Needs a "
+                   f"token in ${hints.TOKEN_VAR}. Default: ${hints.VAR}, else none")
     p.add_argument("--edit", action="store_true", help="edit the reports and dashboards from their pages. Whoever "
                    "opens the board then writes these files and runs SQL: it listens on this machine only")
     p.add_argument("--propose", metavar="URL", help="let people change a report and send it for review: the address of the GitHub or "

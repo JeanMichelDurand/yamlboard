@@ -42,6 +42,8 @@ Every key a report file, `board.yml` and `access.yml` can hold. Keys not listed 
 | `money` | `€1` or `€ 1` or `1 €` | none | Where the sign of its currencies goes, by example, whatever the currency. Default: `board.yml`'s, else the language's |
 | `readme` | text | none | HTML shown under *About this report* |
 | `cache` | integer | none | How long a result is reused, per reader and parameter values: `10m`, `90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else the board's `--cache-ttl` (10 minutes) |
+| `version` | [version](#version) | none | A small query whose answer changes when the report's data does, looked at every few seconds: a result is reused only while the answer is the same, and for `cache` at most. Added to the datasource's `version`, never in place of it; `off`: neither. With `sources`, each source has its own, and only `off` is written here |
+| `run` | RunWhen | `on_open` | `on_request`: the board runs the report once its reader presses *Run*, and again after a parameter, the period or a filter changes: for a slow query, or one that is billed. Its result is kept for `cache`, counted from when it is ready: its rows can be shown for that long plus the query's own time after they were read |
 | `translations` | mapping of text to [translations.LANGUAGE](#translations) | none | The report's texts in other languages, by language (`fr`): who reads the board in that language sees them (`yamlboard run --language`) |
 
 ## sources.NAME {#sources}
@@ -55,6 +57,16 @@ A table of a report with `sources`: a query on a database, or a `request` to an 
 | `request` | [sources.NAME.request](#request) | none | What to ask of a REST or GraphQL API, of InfluxDB, of Neo4j or of ArangoDB, in place of `sql` |
 | `types` | mapping of text to one of [types](#types) | none | The type of a column its datasource does not say, by column name: a date SQLite keeps as text, a column that can be all empty |
 | `max_rows` | integer | `200000` | The most rows it may return: past it, the report fails, it is never cut |
+| `version` | [version](#version) | none | A small query whose answer changes when the rows of this source do, on its datasource. Added to the datasource's `version`, never in place of it; `off`: neither. Not with `request` |
+
+## version {#version}
+
+A small query whose answer changes when the data does: a result is then kept for as long as the answer is the same.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `sql` | text | required | One query that gives one row, cheap to run: all of its columns are the version. Name each column; one named `data_at`, a date or a time, is the age of the data that the page shows. No parameter, no reader value, no snippet |
+| `every` | integer | `10` | Time between two looks: `10s`, `5m`, from a second to a day |
 
 ## sources.NAME.request {#request}
 
@@ -172,6 +184,24 @@ A value bound into the report's SQL as `:name`.
 | `required` | boolean | `false` | The report does not run without a value |
 | `default` | any | none | The value the board opens with |
 | `local_time` | boolean | `false` | A timestamp the SQL compares with a column that already holds the time of the board's `time_zone`, not UTC. Without a `time_zone`, no effect |
+| `choices` | [parameters[].choices, result_columns[].choices](#choices) | none | A list to pick its value from, searched as the reader types. Needs a `sql` of its own |
+| `multiple` | boolean | `false` | Several values of its `choices` may be picked, 1,000 at most. The SQL takes them as `IN (:name)` or `NOT IN (:name)`, and the parameter is `required`. Without `choices`, no effect |
+
+## parameters[].choices, result_columns[].choices {#choices}
+
+What a reader picks from, searched in the database as they type: for a list too long to load. The reader sees every column that is searched.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `sql` | text | none | The list: one row per value, in the SQL of its datasource. `:reader_<name>` binds the signed-in reader's values, and must be there for each one the report uses; nothing else is bound: see `narrowed_by`. `{{ snippet('name') }}` inserts a snippet. Without it, on a field only, the values are searched in the report's own rows |
+| `datasource` | text | none | A database of `datasources.yml`, if not the report's: a small copy of the list, for instance. A report with `sources` has to name one |
+| `value` | text | none | The column whose value is kept and bound. Needed with `sql` |
+| `label` | text | none | The column read first. Default: `value` |
+| `show` | list of text | none | More columns shown beside each choice |
+| `search` | mapping of text to one of [matches](#matches) | none | The columns searched, each `start` or `anywhere`, among `value`, `label` and `show`: `{description: anywhere, id: start}`. Without `sql`, the field's own name only, and `anywhere` by default |
+| `narrowed_by` | mapping of text to text | none | Columns of the list, each with what narrows it once chosen: another parameter for a parameter's choices, another filterable field for a field's. `{area: area}`. Only values chosen narrow it: not a filter that excludes, nor one on a part of a text, on a period or between two bounds |
+| `min_length` | integer | `3` | The characters typed before a search starts; `0`: the first choices show at once |
+| `limit` | integer | `20` | The most choices listed at a time |
 
 ## ranges[] {#ranges}
 
@@ -249,6 +279,7 @@ A column of the report's SQL result, and what users may do with it.
 | `colors` | mapping of text to text | none | A value's colour in a chart, by the value as text: `{CPU: "#00cc00"}`, `"(empty)"` for NULL |
 | `currency` | text | none | The currency of its amounts, by its code: `EUR`, `USD`, `CAD`. Its sign goes with them, and with their sum, average, minimum, maximum, median, p90 and p95. An integer or number field only; the board converts nothing |
 | `local_time` | boolean | `false` | A timestamp whose column already holds the time of the board's `time_zone`, not UTC: a `DATETIME` or a `DATE` filled by a server on local time. It is then read as it is. Without a `time_zone`, no effect |
+| `choices` | [parameters[].choices, result_columns[].choices](#choices) | none | Its filter's values searched as the reader types, not listed. Needs `filterable` |
 | `link` | [result_columns[].link](#link) | none | Makes its values links to another report, filtered on them |
 
 ## result_columns[].link {#link}
@@ -554,6 +585,16 @@ What `board.yml` holds.
 | `dates` | `2026-12-31` or `31/12/2026` or `31.12.2026` or `31-12-2026` or `12/31/2026` or `2026/12/31` | none | How a day is written, by example. Default: the region's, else the language's |
 | `money` | `€1` or `€ 1` or `1 €` | none | Where the sign of a currency goes, by example, whatever the currency (a field's `currency`). Default: the region's, else the language's |
 | `time_zone` | text | none | Where the board counts its days, hours and "today", by its name in the IANA list: `Europe/Paris`, `America/New_York`. Default: UTC |
+| `prepare` | [prepare](#prepare) | its keys' defaults | The pages whose results are read as soon as new data is there, before anybody opens them: the dashboards first, each list in its order. Their reports need a `version`. See [Cache query results](../how-to/cache.md#pages-ready-before-anybody-opens-them) |
+
+## prepare {#prepare}
+
+The pages that the board reads ahead (`prepare`).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `dashboards` | list of text | none | Dashboards of the folder, by name, as the board lists them |
+| `reports` | list of text | none | Reports, by `id` |
 
 ## access.yml {#accessyml}
 
@@ -613,6 +654,10 @@ One rule of a reader value: the readers it matches get `values`.
 ### Grains {#grains}
 
 `minute`, `hour`, `day`, `week`, `month`, `quarter`, `year`
+
+### Matches {#matches}
+
+`start`, `anywhere`
 
 ### Aggregations {#aggregations}
 

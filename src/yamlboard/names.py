@@ -16,8 +16,16 @@ RULED_VAR = "YAMLBOARD_RULED"  # set by `yamlboard run` when the folder has acce
 MAX_ROWS_VAR = "YAMLBOARD_MAX_ROWS"  # the rows a file of a report's rows holds at most (export.max_rows)
 MOST_ROWS = 1_000_000  # what it can say: an Excel sheet has 1,048,576 lines
 HISTORY_VAR = "YAMLBOARD_HISTORY"  # set by `yamlboard run --history` alone: readers see who changed a report
+RESULTS_VAR = "YAMLBOARD_RESULTS_MB"  # the memory of the results kept under a version of the data
+PREPARE_VAR = "YAMLBOARD_PREPARE"  # set by `yamlboard run` when `board.yml` has `prepare`: its pages are read before anybody opens one
 PROPOSE_VAR = "YAMLBOARD_PROPOSE"  # set by `yamlboard run --propose` alone: where changes are proposed (forge.Target)
 EMBED_VAR = "YAMLBOARD_EMBED"  # set by `yamlboard run` when `access.yml` has `embed`: only then are there pages for a frame
+
+
+def megabytes(text: str) -> int | None:
+    """What ``RESULTS_VAR`` says; None: nothing, or no number from 1 to 999,999."""
+    text = text.strip()
+    return int(text) or None if text.isascii() and text.isdigit() and len(text) <= 6 else None
 
 
 class RegionError(ValueError):

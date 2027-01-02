@@ -1,0 +1,63 @@
+{
+"usage/usage_log": {
+"parameters": {},
+"fields": {
+"written_by": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"finding": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"meaning": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"files": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct", "sum", "avg", "min", "max", "median"]},
+"first_line": {"type": "timestamp", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"last_line": {"type": "timestamp", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"queries": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"from_cache": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"failed": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"prepared": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"no_report": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]}
+},
+"view": null
+},
+"usage/usage_not_opened": {
+"parameters": {
+"days": ["integer", true]
+},
+"fields": {
+"report": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"title": {"type": "string", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"finding": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"last_opened": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"days_ago": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct", "sum", "avg", "min", "max", "median"]},
+"last_exported": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"last_sent": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"has_alerts": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"file": {"type": "string", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"log_starts": {"type": "date", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"usage/usage_readers": {
+"parameters": {},
+"fields": {
+"reader": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"report": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"days_read": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"first_opened": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]},
+"last_opened": {"type": "date", "visible": true, "filterable": true, "rows": false, "columns": false, "grains": [], "measures": ["count", "count_distinct"]}
+},
+"view": null
+},
+"usage/usage_readings": {
+"parameters": {},
+"fields": {
+"day": {"type": "date", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": ["week", "month", "day"], "measures": ["count", "count_distinct"]},
+"report": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"opened_in": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"dashboard": {"type": "string", "visible": true, "filterable": true, "rows": true, "columns": true, "grains": [], "measures": ["count", "count_distinct"]},
+"reader_day": {"type": "string", "visible": false, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count_distinct"]},
+"reader_number": {"type": "integer", "visible": false, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["count_distinct"]},
+"results": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"from_cache": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]},
+"queries": {"type": "integer", "visible": true, "filterable": false, "rows": false, "columns": false, "grains": [], "measures": ["sum"]}
+},
+"view": null
+}
+}

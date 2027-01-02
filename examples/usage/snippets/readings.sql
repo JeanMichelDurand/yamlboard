@@ -1,4 +1,5 @@
--- What people opened: the board's rows of runs.sql that belong to a report, these reports left out.
+-- What people opened: the board's rows of runs.sql that belong to a report, these reports left out. Those that are `prepared` were
+-- read ahead of everybody: they say how long a query takes, and are no reading.
 --   reader_day: one reader on one day, the unit of a reading. A click runs the page again and logs its results again, and the
 --   log has no session, so its lines are not openings. Without sign-in the reader is unknown: a day then counts once.
 --   reader_number: a number in place of the reader, for counting them

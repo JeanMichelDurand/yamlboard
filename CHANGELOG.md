@@ -1,5 +1,77 @@
 # Changelog
 
+## 1.18.0 (2027-01-02)
+
+### Added
+- **The cache follows the data.** `version` in `datasources.yml`, or in a report, is a small query whose answer changes when the data does. The board asks it every
+  few seconds, and reads a report again when the answer changes, not when a time is over. The page says how old the data is. Lists that are searched follow it too. If the query fails, the
+  reports are kept by time, as before. Reports without a `version` do not change. In a report that joins several datasources, each source can have its own. Tried on
+  DuckDB, PostgreSQL and MariaDB. **Update every board before you write it in `datasources.yml`**: older versions refuse the file. On a page whose
+  report has a version, a period that ends now (*last hour*) ends at the same minute for 10 minutes, and the page shows which. See `docs/how-to/cache.md`.
+- **The job that loads the data can tell the board to look now.** `yamlboard run --hints 9465` opens a port of its own, off by default and on this machine only,
+  where a call with a token makes the board ask for the version at once. It carries no data. See `docs/how-to/cache.md`.
+- **Chosen pages ready before anybody opens them.** `prepare` in `board.yml` lists dashboards and reports that the board reads when it starts and as soon as
+  new data is there. They then open with no query. The readers' queries go first, those of reports that join several datasources too. Not yet for reports that use a reader's values, nor for a report that joins several
+  datasources when one of its sources has no version. In the run log, `prepared=yes` marks these queries, and the usage pack does not count them as readings.
+  `YAMLBOARD_RESULTS_MB` sets the memory of the results kept under a version, 64 by default. See `docs/how-to/cache.md`.
+- **A report that runs on request.** `run: on_request` in its YAML: it opens without a query, with its parameters and filters, and a *Run* button, for a query
+  that is slow or billed. *Cancel* stops it on PostgreSQL, DuckDB and SQLite. A change of a parameter, the period or a filter brings the button back. On a dashboard, its chart has its
+  own *Run*, and the others do not wait for it. A `run` of an older report that holds something else is still ignored, and `validate` warns. See `docs/how-to/run-on-request.md`.
+- **A query that nobody waits for any more is stopped** on PostgreSQL, DuckDB and SQLite: about 2 seconds after its reader asks for something else, or closes the tab.
+  Until now it went on to its end. One that another reader waits for goes on. Such a query is `cancelled` in `yamlboard log`, in the metrics' `outcome`, and as a reason of the audit trail's `read` `failed`: **an alert
+  on `outcome!="ok"` should leave it out**.
+- **A filter on a long list is searched as the reader types.** `choices` on a field: a few letters find its values among millions, by a name or
+  by the start of an id, with other columns beside. The search runs in the database, with the reader's row rights. It starts on Enter on Streamlit
+  before 1.64 and in yamlboard lite. Someone who types fast costs the database up to
+  3.6 searches a word. The metrics count these searches apart, in `yamlboard_searches_total`. `validate`, `check`, `test` and `yamlboard mcp` check the list, and `yamlboard changes` tells it as something people
+  can read. See `docs/how-to/search-a-long-list.md`, which has the indexes to create on PostgreSQL.
+- **A parameter's value is searched in the same way**, for a query that needs it, with `choices` and a `sql` of its own. `multiple: true` takes several:
+  the SQL writes `IN (:name)`, each value is bound apart, and the parameter is `required`. What is ticked applies with *Run*. In an address and with
+  `-p`, several are a JSON list.
+- A `choices` of an older report that holds something else is still ignored, and so is a `multiple` without `choices`; `validate` warns. An empty one, `choices: {}`, on a field that is `filterable`, a
+  text or a whole number, is the new key: its filter now has the search box.
+
+### Changed
+- **On a dashboard, the charts on screen are drawn first.** With the results in the cache, the page sends the charts of one screen, leaves the browser
+  80 ms to draw them, and goes on with those below. From the click that changes dashboard to the last chart **on screen**: 194 ms in place of 383 with
+  10 charts of 5 series (95 openings in 100 within 214 ms, 434 before; the aim was 200), 355 in place of 823 with 10 charts of 100 series; the last one below comes at the same time with 10 charts, 34 ms later with
+  20 (709 ms, 675 before). Only an opening goes so: on a dashboard that is open, a click or a change draws all the charts together, wherever its reader is on
+  the page, and takes no longer than before. As soon as a result has to be waited for, all the charts are started at once, as before. The page asks the
+  browser for the size of its window, and keeps it for the session. Medians of 7 to 100 openings, Chromium and the board on one machine (4 CPUs, Intel Xeon), one reader, Vega-Lite. How many
+  readers one server holds on dashboards is now measured: `docs/reference/load.md`.
+- **A dashboard's charts cost the server less**: 110 ms of its CPU in place of 180 to open one of 10 charts, with the results in the cache. The rows of a chart with its
+  empty cells filled are kept as finished charts are, in the same 32 MB of memory, and found by the same: their content, the report and the
+  settings; a period that ends now is filled again every quarter of an hour, or every minute in a chart by minute. What is not kept yet is filled in half the time. The figures are the same.
+  Same machine, medians of 15 openings.
+- **A chart split into more than eight values names the eight largest, and draws the others in grey.** With a hundred, the legend took nearly all the height, and each colour
+  served a dozen values. Largest is by the sum of the absolute values shown. Every value given a colour, by the report or by a reader, keeps it and is named, past eight too; those
+  that a reader sees named stay, each in its colour, while they are still shown. The figures do not change, and every name is in the tooltip and in the *Table*. With both
+  chart engines, and in the HTML pages, which name the same as the screen, and the PDFs printed from them. To name another value, give it a colour.
+- **Plotly's charts are kept too**, as Vega-Lite's are since 1.17.0, in the same 32 MB. To open a dashboard of 10 charts the server takes 110 ms of its CPU in
+  place of 280, and 150 in place of 1,630 with 100 series a chart. That is the server's time: a reader sees these charts no sooner, as the browser still has Plotly
+  to run. With 100 series, the last chart on screen comes after 2.9 s, where Vega-Lite takes 0.4. Medians of 8 openings, 4 before.
+- **A first visit in a new browser is faster**, on a local connection: 724 ms in place of 1,416 to the first chart of a dashboard of
+  one, and 1,068 in place of 1,765 with ten. Streamlit's server held back the end of each small file, for 44 ms: `yamlboard run` and
+  `yamlboard dev` now send it at once (`TCP_NODELAY`). They also turn off Streamlit's magic, which rewrote our pages for a use they do not
+  make of it; `--runner.magicEnabled=true`, its variable or Streamlit's `config.toml` turns it on again. Medians of 9 visits, 7 and 5 before, Chromium and
+  the board on one machine (4 CPUs, Intel Xeon, Linux), Streamlit 1.64. Not measured over a real network, on Windows or on macOS. A board started with
+  `streamlit run` keeps Streamlit's ways. See `docs/reference/load.md`.
+- **Streamlit's scripts and styles are sent compressed**: a first visit loads 1.8 MiB in place of 5.25. On a network simulated at 20 Mbit/s with 40 ms of delay, it
+  takes 1.8 s in place of 2.9. `yamlboard run` and `yamlboard dev` compress each file once and keep it in memory; a proxy that compresses leaves them as they
+  are (tried with nginx).
+- **The first reader after a start no longer waits for the board to load its libraries.** `yamlboard run` and `yamlboard dev` load them before they
+  answer: that first visit, which also finds no file compressed yet, takes 0.9 s in place of 2.2, and the board answers, its health check too, after 1.2 s in place of 0.5. A board nobody
+  has opened yet takes about 240 to 260 MiB in place of 70: see to a memory limit set close to that. Same machine, medians of 3 starts.
+
+### Fixed
+- A number of hundreds of digits in an address or a filter is refused like any wrong value. It gave an error page.
+- `validate` says when the `cache` of a report that joins several datasources has no effect.
+- A value or a name of the data is shown as it is written where it was replaced: `:material/delete:`, `:smile:`,
+  `->` or `--` made a picture or another sign. A copied `->`, `--` or `>=` that stands between spaces holds a character that does not show, as a web address did already.
+- PostgreSQL: a `prepare_threshold` in a datasource's address made every query fail. It is read now.
+- **Changing page at once after the board opened could show an error in place of the page** (`st.session_state has no key "yb:local"`), when the browser's
+  answer about the settings it keeps came after the change. Reloading the page was the way out.
+
 ## 1.17.0 (2027-01-02)
 
 ### Changed

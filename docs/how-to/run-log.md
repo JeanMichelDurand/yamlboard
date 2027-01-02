@@ -24,7 +24,8 @@ them, as the local time of the machine reading them.
 Each run's lines carry, in brackets after `yamlboard`, the report and the view it was run for: `view` is `Chart`,
 `Pivot`, `Chart+Pivot`, `Map`, `Graph`, `Gantt` or `Detail`, or `Dashboard` with `dashboard=<its name>` (and
 `dashboard_id` for one the board's storage keeps). A run with no view (the
-columns' probe, a filter's values) has only the report. On a board with [sign-in](../concepts/sign-in.md) they also
+columns' probe, a filter's values) has only the report. One for a [list that is searched](search-a-long-list.md) has `searched=<the field>`,
+and in place of the text typed its length: `<searched: 6 characters>`. On a board with [sign-in](../concepts/sign-in.md) they also
 carry the reader:
 
 - `sub`: the ID token's subject, the reader's stable id with that provider;
@@ -38,12 +39,15 @@ too, with the reader who saw it and the id of the run that produced it. Values a
 2026-12-02T10:05:00.000+00:00 INFO yamlboard [sub=Ab3x… tid=0a1b… email=bob@example.com report=sales view=Chart] run 1293ca53-… served from the cache
 ```
 
+A run marked `prepared=yes` was made by the board before anybody opened the page (see
+[`prepare`](cache.md#pages-ready-before-anybody-opens-them)): it has no reader, and `yamlboard log` writes `(prepared)` in that column.
+
 To record sign-ins, refusals and exports for a security team, see the [audit trail](audit-trail.md).
 
 ## Read it back: `yamlboard log`
 
 `yamlboard log` reads the log, its rotated files included, and lists one line per run, oldest first: time, reader (the
-email, else the subject), tenant, report, view, dashboard, outcome (`ok`, `failed`, `dropped`, `cached`, `unfinished`),
+email, else the subject), tenant, report, view, dashboard, outcome (`ok`, `failed`, `cancelled`, `dropped`, `cached`, `unfinished`),
 rows, seconds and run id.
 
 ```bash

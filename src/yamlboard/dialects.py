@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Sequence
 from contextlib import closing
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -218,8 +218,8 @@ class Dialect:
         them by itself. The log keeps them, never the error's text: nothing in them may come from a value."""
         return []
 
-    def connect_args(self, options: Mapping[str, Any]) -> dict[str, Any]:
-        """What to give the driver from the URL's ``options`` that its SQLAlchemy dialect does not read."""
+    def connect_args(self, url: Any) -> dict[str, Any]:
+        """What to give the driver besides what its SQLAlchemy dialect reads in ``url``."""
         return {}
 
     def other_errors(self) -> tuple[type[Exception], ...]:
@@ -245,8 +245,14 @@ class Dialect:
     # (``limit_connection``), or each transaction (``limit_transaction``), or, with ``interrupts``, a timer calls the
     # connection's ``interrupt()``.
     interrupts = False
+    stops = False  # whether ``canceller`` knows how to stop a statement
     # What the error of a statement so stopped holds: one of these codes. Empty: not known, the time it took tells.
     timeout_codes: tuple[str, ...] = ()
+
+    def canceller(self, connection: Any) -> Callable[[], Any] | None:
+        """What stops the statement that runs on a driver connection, called from another thread; None: not known for this
+        database or this driver, and the statement goes on."""
+        return connection.interrupt if self.interrupts else None
 
     def limit_connection(self, connection: Any, seconds: int) -> None:
         """Limit every statement of a new driver connection to ``seconds``."""
@@ -262,6 +268,10 @@ class Dialect:
     def contains(self, col: str, pattern: str) -> str:
         """``col`` matches the LIKE ``pattern``, ignoring case; ``\\`` escapes its wildcards."""
         return f"lower(CAST({col} AS VARCHAR)) LIKE lower({pattern}) ESCAPE '\\'"
+
+    def starts(self, col: str, pattern: str) -> str:
+        """The same for a pattern that holds the start of a value: written so that an index on that start can serve."""
+        return self.contains(col, pattern)
 
     def limit(self, limit: int, offset: int = 0, ordered: bool = False) -> str:
         """The row limit closing a statement; ``ordered``: the statement has its ORDER BY (SQL Server needs one)."""
@@ -307,7 +317,7 @@ class DuckDB(Dialect):
     first_days = True
     zones = True
     has_functions = True  # an aggregate macro; names ignore case, quoted or not
-    interrupts = True
+    interrupts = stops = True
     reserved = frozenset(_DUCKDB_WORDS.split())
 
     def instants(self, driver_type: Any) -> bool | None:
@@ -325,6 +335,7 @@ class DuckDB(Dialect):
 
 class Postgres(Dialect):
     name = "postgresql"
+    stops = True
     first_days = True
     zones = True
     has_functions = True
@@ -342,6 +353,21 @@ class Postgres(Dialect):
     def instants(self, driver_type: Any) -> bool | None:
         return {1184: True, 1114: False}.get(driver_type)  # timestamptz, timestamp
 
+    def connect_args(self, url: Any) -> dict[str, Any]:
+        # psycopg prepares a statement after five runs, and PostgreSQL may then plan it without looking at its values: a search
+        # of 1 ms took 1.4 s from the eleventh run on (2 million rows, PostgreSQL 16, 2027-01-02). psycopg forgets what it
+        # prepared at each ROLLBACK, and so after each of the board's statements: this says it, rather than count on that.
+        if url.get_driver_name() != "psycopg":  # psycopg2 never prepares, and refuses the option
+            return {}
+        asked = str(url.query.get("prepare_threshold", "none"))  # the author's wins; the driver would compare a text with a number
+        return {"prepare_threshold": int(asked) if asked.isdecimal() else None}
+
+    def canceller(self, connection: Any) -> Callable[[], Any] | None:
+        # It opens a connection of its own to send it. psycopg's `cancel_safe` (3.2 on) keeps the address' TLS and gives up in time.
+        if safe := getattr(connection, "cancel_safe", None):
+            return lambda: safe(timeout=5)
+        return getattr(connection, "cancel", None)
+
     def limit_transaction(self, seconds: int) -> str:
         # Not on the session: behind PgBouncer in transaction mode, it would limit other clients' statements.
         # A lower limit of the account, the database or the URL stays (0: none, which `least` leaves out as NULL).
@@ -351,6 +377,10 @@ class Postgres(Dialect):
 
     def contains(self, col: str, pattern: str) -> str:
         return f"CAST({col} AS VARCHAR) ILIKE {pattern} ESCAPE '\\'"
+
+    def starts(self, col: str, pattern: str) -> str:
+        # An index on lower(id) text_pattern_ops serves it, and never an ILIKE: 0.2 ms, and 319 ms (2 million rows, 2027-01-03).
+        return f"lower(CAST({col} AS VARCHAR)) LIKE lower({pattern}) ESCAPE '\\'"
 
 
 # What Redshift's driver sends as it is: a literal, a quoted name, a comment.
@@ -798,7 +828,7 @@ class SQLite(Dialect):
     name = "sqlite"
     first_days = True
     zones = True
-    interrupts = True
+    interrupts = stops = True
     system_schemas = ()
 
     def other_errors(self) -> tuple[type[Exception], ...]:
@@ -1010,9 +1040,9 @@ class Trino(Dialect):
     timeout_codes = ("EXCEEDED_TIME_LIMIT",)
     system_schemas = ("information_schema",)
 
-    def connect_args(self, options: Mapping[str, Any]) -> dict[str, Any]:
+    def connect_args(self, url: Any) -> dict[str, Any]:
         # Without it, the driver speaks HTTPS on port 443 only, and no URL can say otherwise.
-        return {"http_scheme": options["http_scheme"]} if "http_scheme" in options else {}
+        return {"http_scheme": url.query["http_scheme"]} if "http_scheme" in url.query else {}
 
     def other_errors(self) -> tuple[type[Exception], ...]:
         from trino.exceptions import HttpError  # a refused login, a proxy's answer

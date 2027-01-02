@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests.conftest import EXAMPLES
-from yamlboard import charts, dashboards, settings
+from yamlboard import charts, dashboards, first_screen, settings
 from yamlboard import query as q
 from yamlboard.dashboard_editor import Card
 from yamlboard.dashboards import Cell, DashboardError, Settings, Variable
@@ -201,6 +201,40 @@ def test_a_cell_opens_its_view_on_the_reports_page(board):
     board.button(key="dashboard:1:open").click().run()
     assert board.session_state["report"] == "sales"
     assert board.session_state["sales:chart"] is ChartType.DONUT
+
+
+def test_a_click_low_on_an_open_dashboard_waits_for_no_screen_above(board, monkeypatch):
+    """*Open on the Reports page* of the last of 20 charts took 1 s in place of 0.15: the screens above it were drawn first."""
+    drawn = []
+    in_order = first_screen.in_order
+    monkeypatch.setattr(first_screen, "in_order", lambda parts, start, **kw: drawn.append(len(parts)) or in_order(parts, start, **kw))
+    board.session_state[first_screen.WINDOW] = (300, False)
+    board.run()
+    assert drawn[0] > 1
+    board.run()
+    assert drawn[1:] == [1]
+    board.button(key="dashboard:1:open").click().run()
+    assert board.session_state["report"] == "sales"
+    board.switch_page("board_pages/dashboard.py").run()
+    assert drawn[-1] == drawn[0]  # it opens again, at its top
+
+
+def test_reset_colours_where_a_legend_names_a_few(board, monkeypatch):
+    """Of a dashboard being edited: the chart's own colour comes back, and no other stays."""
+    from tests.test_app import legend_colours
+
+    monkeypatch.setattr(charts, "NAMED", 2)
+    board.run()
+    board.button(key="dashboard:edit").click().run()
+    before = legend_colours(board)
+    other = next(v for v in ("South", "East", "West") if v not in before)
+    d = next(d for d in dashboards.load_dir(DASHBOARDS)[0] if d.name == "Overview")
+    prefix = f"dash:{d.label}:{d.sig}:"
+    board.session_state[prefix + "colors"] = {"region": {other: "#123456"}}
+    board.run()
+    assert legend_colours(board)[other] == "#123456" and "North" in before
+    board.button(key=prefix + "color_reset").click().run()
+    assert legend_colours(board) == before and not board.exception
 
 
 def test_no_dashboard_says_how_to_make_one(board, monkeypatch, tmp_path):

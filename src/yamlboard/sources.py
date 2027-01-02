@@ -35,9 +35,10 @@ from duckdb_engine import ConnectionWrapper
 from sqlalchemy import Connection, Engine, TextClause, create_engine
 from sqlalchemy.pool import QueuePool
 
-from yamlboard import metrics, rest
+from yamlboard import metrics, rest, running
 from yamlboard.dialects import Dialect, for_name
 from yamlboard.engine import (
+    Cancelled,
     SourceError,
     SourceSetupError,
     _remember_secrets,
@@ -90,20 +91,26 @@ def engine_at(place: Place) -> Engine:
     of the same statements and values is still fresh: until its cache's slot ends, and for ``SERVES`` seconds at least,
     or a load slower than what is left of the slot would be made again for each statement of a page. Past its slot it
     serves only if nobody refreshed since it began: they have seen newer rows. Threads that ask for the same one wait
-    for a single load, and share its failure (``SourceError``)."""
+    for a single load, and share its failure (``SourceError``). ``place.under``: the versions of the data, in place of the slot; the
+    loads of an older one are let go."""
     if isinstance(place, str):
         return engine_for(place)
     check_wanted("a load of sources")
-    seconds, slot, refreshed = place.slot or (0, 0, 0)
-    # An API's `identity` counts its variables already.
-    key = (seconds, refreshed, *place.key, *(_address(s.url) for s in place.sources if isinstance(s, SourceQuery)))
+    under = place.under
+    seconds, slot, refreshed = (under.seconds, 0, 0) if under else place.slot or (0, 0, 0)
+    key = (seconds, refreshed, *named(place), under and (under.numbers, under.from_ready, under.day))
     with _LOCK:
-        load, now = _LOADS.pop(key, None), time.time()
-        stale = load is not None and ((load.engine is not None and load.until <= now)
-                                      or (load.slot < slot and load.began < _refreshed))
+        now = time.time()
+        late = under is not None and _moved(dict(under.numbers), now)
+        load = _LOADS.pop(key, None)
+        # One that is being made has one more who waits for it, unless all had left: it is being stopped, and is made again.
+        left = load is not None and not load.done.is_set() and not running.wait_for(load.question)
+        stale = load is not None and (left or (load.engine is not None and load.until <= now)
+                                      or (load.slot < slot and load.began < _refreshed) or (under and load.began < under.after / 1e9))
         mine = load is None or stale
         if mine:
-            load = _Load(slot, now)
+            load = _Load(slot, now, question=running.part(), numbers=dict(under.numbers) if under else {})
+            running.wait_for(load.question)
         load.asked = now
         _LOADS[key] = load  # the last asked for is the last evicted
         freed = _drop() or stale
@@ -116,11 +123,12 @@ def engine_at(place: Place) -> Engine:
         return load.engine
     try:
         # Not dropped half way when the page is gone: a rerun of the page asks for the same rows.
-        with abandoned_when(threading.Event()):
+        with abandoned_when(threading.Event()), running.making(load.question):
             engine, load.size = _load(place)
-        read_at(engine, load.began)
         load.asked = time.time()
-        load.until = max((slot + 1) * seconds, load.asked + SERVES)
+        read_at(engine, load.began, load.asked)
+        ends = (slot + 1) * seconds if under is None else 0 if late else (load.asked if under.from_ready else load.began) + seconds
+        load.until = max(ends, load.asked + SERVES)
         load.engine = engine
         return engine
     except Exception as e:
@@ -134,6 +142,24 @@ def engine_at(place: Place) -> Engine:
         load.done.set()
         if freed:
             gc.collect()
+
+
+def named(place: Joined) -> tuple[Any, ...]:
+    """What tells its rows from any others: every statement with its values, and where each is asked. An API's ``identity``, in the first,
+    counts its variables already."""
+    return *place.key, *(_address(s.url) for s in place.sources if isinstance(s, SourceQuery))
+
+
+def _moved(numbers: dict[Any, int], now: float) -> bool:
+    """Newer ``numbers`` are known: the loads under an older one serve the pages that use them, and no longer. Whether these are older
+    themselves. Under ``_LOCK``."""
+    for v, n in numbers.items():
+        if n > _latest.get(v, 0):
+            _latest[v] = n
+            for load in _LOADS.values():
+                if load.numbers.get(v, n) < n and load.engine is not None:
+                    load.until = min(load.until, max(now, load.asked + SERVES))
+    return any(n < _latest[v] for v, n in numbers.items())
 
 
 def _again(error: Exception | None) -> Exception:
@@ -168,11 +194,17 @@ def _address(url: str) -> bytes:
     return hashlib.blake2b(full.encode(), key=_SALT, digest_size=32).digest()
 
 
+def address_of(url: str) -> bytes:
+    """One datasource's, for who keeps what it said: the same for the same database, whatever its ``timeout``."""
+    return _address(str(url))
+
+
 def forget() -> None:
     """Drop every load, and the last refresh. For tests."""
     global _refreshed
     with _LOCK:
         _LOADS.clear()
+        _latest.clear()
         _refreshed = 0.0
     gc.collect()
 
@@ -187,10 +219,13 @@ class _Load:
     error: Exception | None = None
     size: int = 0  # bytes, as Arrow counts them
     until: float = 0.0
+    question: Any = None  # who waits for it while it is made (``running.part``)
+    numbers: dict[Any, int] = field(default_factory=dict)  # ``query.Under``'s
 
 
 _LOADS: dict[tuple[Any, ...], _Load] = {}  # by exact value, never by hash alone; the oldest asked for first
 _LOCK = threading.Lock()
+_latest: dict[Any, int] = {}  # the last number known of each version (``query.Under``)
 _refreshed = 0.0  # when any reader last asked for new rows
 _sweep: threading.Timer | None = None
 
@@ -240,6 +275,8 @@ def _load(place: Joined) -> tuple[Engine, int]:
     root = duckdb.connect(":memory:")
     size, runs, notes = 0, [], []
     for s in place.sources:
+        if running.unwanted():
+            raise Cancelled
         table, run_id = _load_source(s, notes)
         size += table.nbytes
         if size > REPORT_BYTES:
@@ -321,6 +358,8 @@ def _load_source(s: SourceQuery | ApiQuery, notes: list[str]) -> tuple[pa.Table,
         limit = dialect_of(engine).limit(s.max_rows + 1)
         with metrics.source(s.datasource):
             return execute(engine, Statement(f"SELECT * FROM (\n{s.sql}\n) yb_src {limit}", dict(s.binds)), read)
+    except Cancelled:
+        raise
     except Exception as e:  # noqa: BLE001 — a driver raises its own: all reach the reader as this source's error
         text = str(e) if isinstance(e, BadRows) else error_text(e)
         raise fail(text, e) from None

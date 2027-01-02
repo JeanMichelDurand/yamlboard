@@ -29,7 +29,7 @@ PATH = "/metrics"
 CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 HERE = "127.0.0.1"
 BUCKETS = (0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0, 300.0)  # seconds, from a cached index to a warehouse's scan
-OK, ERROR, TIMEOUT = OUTCOMES = ("ok", "error", "timeout")
+OK, ERROR, TIMEOUT, CANCELLED = OUTCOMES = ("ok", "error", "timeout", "cancelled")
 OTHER = "(other)"  # a run outside the folder's reports
 JOINED = "(joined)"  # the DuckDB that joins a report's sources, each of which counts under its own datasource
 
@@ -43,6 +43,7 @@ class _Series:
     buckets: list[int] = field(default_factory=lambda: [0] * (len(BUCKETS) + 1))
     seconds: float = 0.0
     hits: int = 0
+    searches: dict[str, int] = field(default_factory=lambda: dict.fromkeys(OUTCOMES, 0))
 
 
 _on = False
@@ -81,6 +82,9 @@ def ran(seconds: float, outcome: str = OK) -> None:
         return
     with _LOCK:
         s = _series()
+        if logs.current().get("searched"):  # of a list, as a reader types: short of its 5 seconds, it is no report that fails
+            s.searches[outcome] += 1
+            return
         s.outcomes[outcome] += 1
         s.buckets[bisect_left(BUCKETS, seconds)] += 1
         s.seconds += seconds
@@ -131,7 +135,7 @@ def render(sessions: Callable[[], int | None] = _sessions) -> str:
     if (count := sessions()) is not None:
         metric("yamlboard_active_sessions", "gauge", "Browser tabs connected to this board.",
                [f"yamlboard_active_sessions {count}"])
-    queries, durations, hits = [], [], []
+    queries, durations, hits, searches = [], [], [], []
     with _LOCK:
         for (report, datasource), s in sorted(_SERIES.items()):
             of = {"report": report, "datasource": datasource}
@@ -142,11 +146,26 @@ def render(sessions: Callable[[], int | None] = _sessions) -> str:
                 durations.append(f"yamlboard_query_duration_seconds_bucket{_labels(**of, le=bound)} {total}")
             durations += [f"yamlboard_query_duration_seconds_sum{_labels(**of)} {s.seconds:.6f}",
                           f"yamlboard_query_duration_seconds_count{_labels(**of)} {total}"]
+            searches += [f"yamlboard_searches_total{_labels(**of, outcome=o)} {n}" for o, n in s.searches.items()]
             hits.append(f"yamlboard_cache_hits_total{_labels(**of)} {s.hits}")
     metric("yamlboard_queries_total", "counter", "Queries run on a datasource, by how they ended.", queries)
     metric("yamlboard_query_duration_seconds", "histogram", "Time a query took on its datasource, failed ones included.",
            durations)
     metric("yamlboard_cache_hits_total", "counter", "Results served from the cache, without a query.", hits)
+    metric("yamlboard_searches_total", "counter", "Searches in a list to choose from, by how they ended. Not among the queries.", searches)
+    if (called := getattr(sys.modules.get("yamlboard.hints"), "counts", lambda: None)()) is not None:
+        metric("yamlboard_hints_total", "counter", "Calls to `--hints`: accepted, refused for their token, or not a call to it.",
+               [f"yamlboard_hints_total{_labels(outcome=o)} {n}" for o, n in called.items()])
+    if (looked := getattr(sys.modules.get("yamlboard.versions"), "known", lambda: None)()) is not None and (found := sorted(looked.figures().items())):
+        metric("yamlboard_version_looks_total", "counter", "Looks at a version of the data, by how they ended.",
+               [f"yamlboard_version_looks_total{_labels(version=name, outcome=o)} {n}" for name, (looks, failed, _) in found
+                for o, n in ((OK, looks - failed), (ERROR, failed))])
+        metric("yamlboard_version_known", "gauge", "0: no recent look says the version, and its reports are cached by time.",
+               [f"yamlboard_version_known{_labels(version=name)} {int(known)}" for name, (*_, known) in found])
+    if (rounds := getattr(sys.modules.get("yamlboard.board"), "PREPARING", None)) is not None and (done := sorted(rounds.figures().items())):
+        metric("yamlboard_prepare_rounds_total", "counter", "Rounds of `prepare`; not_ready: one that ended with a page not ready.",
+               [f"yamlboard_prepare_rounds_total{_labels(datasource=name, outcome=o)} {n}" for name, (every, unready) in done
+                for o, n in ((OK, every - unready), ("not_ready", unready))])
     return "\n".join(out) + "\n"
 
 
@@ -164,8 +183,8 @@ def address(text: str) -> tuple[str, int]:
     return (m["host"] or HERE).strip("[]"), int(m["port"])
 
 
-def url(host: str, port: int) -> str:
-    return f"http://{f'[{host}]' if ':' in host else host}:{port}{PATH}"
+def url(host: str, port: int, path: str = PATH) -> str:
+    return f"http://{f'[{host}]' if ':' in host else host}:{port}{path}"
 
 
 def serve(host: str, port: int) -> Callable[[], None]:

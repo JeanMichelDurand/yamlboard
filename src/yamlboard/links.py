@@ -144,6 +144,10 @@ def _box(p: Parameter, v: Any) -> Any:
     return times.wall(v, p.zone) if isinstance(v, datetime) else v
 
 
+def _one_of(p: Parameter, v: Any) -> Any:
+    return (v,) if p.multiple else v
+
+
 def _filter(field: FieldDef, v: Any) -> q.Filter:
     if field.type is FieldType.TIMESTAMP and times.is_day(v):  # a day: all of it
         return q.Filter(field.name, "between", (v, v))
@@ -176,7 +180,7 @@ def href(report: Report, link: LinkDef, target: Report, row: Mapping[str, Any], 
     try:
         mine = [_filter(fields[name], _across(at := report.field_map[source], fields[name], _own(at, row[source])))
                 for name, source in link.filters.items()]
-        values = {name: _parameter(params[name].type, _box(p := params[name], _across(at := report.field_map[source], p, _own(at, row[source]))))
+        values = {name: _one_of(p := params[name], _parameter(p.type, _box(p, _across(at := report.field_map[source], p, _own(at, row[source])))))
                   for name, source in link.parameters.items()}
     except (_NoLinkError, KeyError, ValueError, TypeError, OverflowError):  # a KeyError: what `problems` refuses
         return None

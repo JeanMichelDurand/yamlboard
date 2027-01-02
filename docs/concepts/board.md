@@ -19,16 +19,23 @@ With `--edit`, reports are [changed from their own page](../how-to/edit-reports.
 
 ## What a reader gets
 
+A report runs as it opens, unless its author has it [run on request](../how-to/run-on-request.md).
+
 - **Parameters.** A range is a *period ending now* (*Last hour* to *Last 12 months*), a period of the calendar (*Yesterday*, *This month*,
   *This year*, whole) or *Custom dates*. The dates it covers are written under it, in the board's [time zone](../how-to/time-zone.md). A period is kept
   by its name and turned into two bounds on every run, so it never goes stale. Only the periods the report's rules
   allow are offered.
 - **Filters.** On a date field, *Filters* offers the same periods, then *Custom dates*; no setting is needed in the
   report beyond `filterable: true`. *Edit* changes the values of a filter where it is; *Apply* runs the report on them.
+  A list too long to show can be [searched](../how-to/search-a-long-list.md).
 - **Group by**, **Split by**, **Measures**, and a date step for each date (see
   [Dates, times and grains](time.md)).
 - **Views.** *Chart*, *Map*, *Graph*, *Gantt* where the report has them, and *Detail*; *Pivot* in advanced mode. Several can be
   stacked. When *Detail* is under another view, *See the rows* beside the views goes to it.
+- **A split into more than eight values names eight.** The largest in what is shown, by the sum of their absolute values, have a colour and a place in
+  the legend; the others are grey, and their name is in the tooltip and in the *Table*. Every value given a colour (*Colours*, or `colors` in the
+  report) is named too, past eight if there are more. Those named stay while they are still shown. The HTML page names the same as the screen; an email, and a
+  browser-only site made with `yamlboard lite`, name the largest of what they show.
 - **A click on the chart filters the whole report**: a bar, a stacked segment, a slice, a line or a legend entry.
   Only when every field the chart can pick is filterable.
 - **Detail** pages the rows. A click on a column header sorts every row in the database by it; Shift+click adds a
@@ -70,6 +77,9 @@ With `--edit`, reports are [changed from their own page](../how-to/edit-reports.
   `yamlboard run` and `yamlboard dev` turn that off, and Python collects when it needs to. `--runner.postScriptGC=true`,
   `STREAMLIT_RUNNER_POST_SCRIPT_GC=true` or Streamlit's `config.toml` turns it on again. Try it if the memory of a board with
   very large results grows.
+- **Streamlit's magic.** Streamlit can show an expression written alone on a line of a page, and rewrites each page for it. yamlboard's pages
+  have none, so `yamlboard run` and `yamlboard dev` turn it off. `--runner.magicEnabled=true`, `STREAMLIT_RUNNER_MAGIC_ENABLED=true` or
+  Streamlit's `config.toml` turns it on again.
 - **Everything runs in the database.** Only an aggregated result or one page of rows comes back to the server.
 - **Connect with a read-only account.** The report SQL comes from the YAML file and runs as written. yamlboard opens a transaction and rolls
   it back, except on ClickHouse and Trino, but only the account's rights protect the data. On DuckDB, SQL can also

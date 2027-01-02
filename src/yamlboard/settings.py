@@ -337,6 +337,13 @@ def format_keys(report: Report) -> dict[str, Any]:
     return keys
 
 
+def opens_on(report: Report) -> str:
+    """The view that the Reports page opens on: ``Chart``, else the report's ``Gantt``, ``Graph`` or ``Map``."""
+    if report.view.chart.cards or report.view.rows:
+        return "Chart"
+    return "Gantt" if report.gantt else "Graph" if report.graph else "Map" if report.map else "Chart"
+
+
 def view_filters(report: Report) -> list[Filter]:
     """The filters ``report``'s view opens with, their values of the field's type."""
     fields = report.field_map

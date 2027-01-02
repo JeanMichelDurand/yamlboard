@@ -32,6 +32,13 @@ refuses, with the same exit code, and its message says where the limit is set. A
 its channels were last told stays as it is. The [run log](run-log.md) has the
 query, under its run id, and what the database said.
 
+Without a limit too, a query that nobody waits for any more is stopped on PostgreSQL, DuckDB and SQLite: about 2 seconds after its reader asked
+for something else or closed the tab. On the other databases it goes on to its end, or to the limit.
+The board reads this from Streamlit, tried with 1.61, 1.64 and 1.69. On a version that does not say it, the run log has one line about it, and queries go on to their end. So do they
+with Streamlit's option `runner.fastReruns` off, when the page is asked for something else.
+If a database does not answer when it is told to stop a query, the other stops for the same database and account wait, and their queries go on to their
+limit: one more reason to set a `timeout`.
+
 ## What each database does
 
 | Database | How the query is stopped | Tried on a server |

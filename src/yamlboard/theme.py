@@ -847,6 +847,45 @@ def series() -> list[str]:
     return current().series(mode())
 
 
+OTHERS = "#8C8C8C"  # the series of a chart that its legend does not name: 3.4:1 on the light page, 5.6:1 on the dark one
+
+
+def others() -> str:
+    """The grey of a chart's unnamed series, which reads on this reader's page (3:1): on a theme's own background, the nearest to
+    ``OTHERS`` that does."""
+    page = current().page(mode())["background"]
+    greys = sorted((f"#{v:02X}{v:02X}{v:02X}" for v in range(0, 256, 4)), key=lambda c: math.dist(_rgb(c), _rgb(OTHERS)))
+    return next(c for c in (OTHERS, *greys) if contrast(c, page) >= 3)  # there is one: black or white reads at 4.5 on any
+
+
+SPARE = {LIGHT: "#7A4A1E", DARK: "#5FD0E5"}  # brown, sky blue: 7.4:1 and 10.5:1 on our pages, told from the seven colours before and from the grey
+
+
+def _grey(color: str) -> bool:
+    """Whether a colour has too little of one to be told from a grey on a thin line or bar."""
+    rgb = _rgb(color)
+    return max(rgb) - min(rgb) < 40
+
+
+def few(side: str | None = None) -> list[str]:
+    """``series`` for a chart whose other values are grey (``others``): its greys last, and in their place ``SPARE``, or the
+    colours furthest from the rest. ``side``: this reader's, unless given."""
+    own = current().series(side or mode())
+    coloured = [c for c in own if not _grey(c)]
+    if len(coloured) == len(own):
+        return own
+    page, spare = current().page(side or mode())["background"], SPARE[side or mode()]
+    if contrast(spare, page) >= 3 and apart([OTHERS, *coloured], [spare, page]) == spare:
+        coloured.append(spare)
+    filled = _filled((OTHERS, *coloured), page, len(own) + 1)[1:]
+    return [*filled, *(c for c in own if _grey(c))]
+
+
+def coloured_first(candidates: Sequence[str]) -> list[str]:
+    """The same colours, the greys last."""
+    return sorted(candidates, key=_grey)
+
+
 __all__ = [
     "DARK",
     "FAMILIES",

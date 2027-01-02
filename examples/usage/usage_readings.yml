@@ -12,6 +12,7 @@ sql: |
          case when outcome = 'cached' then 1 else 0 end as from_cache,
          case when outcome <> 'cached' then 1 else 0 end as queries
   from ({{ snippet('readings') }}) r
+  where not prepared
 result_columns:
   - {name: day, label: Day, type: date, filterable: true, groupable: true, grains: [week, month, day]}
   - {name: report, label: Report, filterable: true, groupable: true}

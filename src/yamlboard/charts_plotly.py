@@ -146,12 +146,15 @@ def _category(df: pd.DataFrame, report: Report, x: str, x_grain: Grain | None,
 def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure | Sequence[q.Measure],
           color: str | None = None, x_grain: Grain | None = None, color_grain: Grain | None = None,
           colors: Mapping[str, str] | None = None, fmt: ChartFormat | None = None,
-          measure_colors: Mapping[str, str] | None = None) -> go.Figure:
+          measure_colors: Mapping[str, str] | None = None, named: Mapping[str, str] | None = None) -> go.Figure:
     """``charts.build``'s chart as a Plotly figure. Each point's ``customdata`` starts with the row group and the
     split value a click on it picks (see ``clicked``; a pie's
     picks nothing)."""
     measures = charts._measures(measure)
     fmt = charts.with_money(report, kind, measures, color, fmt)
+    if named := named or charts.largest(df, kind, report, x, measures, color, x_grain, color_grain, colors):
+        _, values = charts.legend(df, kind, report, x, color, x_grain, color_grain)
+        colors = charts.few_hues(report, color, values, named, colors)
     if charts.keeps_split(kind, measures, color):
         figure = _split_combo(df, kind, report, x, measures, color, x_grain, color_grain, colors, measure_colors, fmt)
     elif charts.several(kind, measures):
@@ -167,12 +170,28 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
     figure.update_layout(height=HEIGHT, margin={"l": 0, "r": 0, "t": 30, "b": 0}, clickmode="event+select",
                          legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "x": 0, "title": None,
                                  "traceorder": "normal"})
+    if named:
+        _name_few(figure, [_escape(v) for v in values], [_escape(v) for v in named])
     if charts.keeps_split(kind, measures, color) and "xaxis2" in figure.layout:
         # The legend goes over the axis at the top, 45 pixels high: its place is a share of the bars' height.
         bars = df[x].nunique(dropna=False) * charts.BAR_PX
         figure.update_layout(legend={"y": 1 + 45 / min(max(bars, 140), HEIGHT)})
     _written(figure, report, x, color)
     return figure
+
+
+def _name_few(figure: go.Figure, values: list[str], named: list[str]) -> None:
+    """``charts._name_few``: the others out of the legend, their lines thinner and under those it names."""
+    others = {*values} - {*named}
+    # A measure or a share drawn over the split may have the name of a value: its points have no split value.
+    drawn = [t for t in figure.data if t.name in others and any(row[1] is not None for row in t.customdata)]
+    for trace in drawn:
+        trace.showlegend, trace.legendgroup = False, "others"  # in a group, a double click on a name hides them with the rest
+        if trace.type == "scatter" and trace.stackgroup is None:
+            trace.line.width = 1
+    if all(t.type == "scatter" and t.stackgroup is None for t in drawn):
+        figure.data = [*drawn, *(t for t in figure.data if not any(t is other for other in drawn))]
+    figure.update_layout(legend_title={"text": charts.few_title(len(named), len(values)), "side": "top", "font": {"color": theme.soft(), "size": 12}})
 
 
 def _written(figure: go.Figure, report: Report, x: str, color: str | None) -> None:
@@ -489,20 +508,36 @@ def clicked(points: Sequence[Mapping[str, Any]], fields: Sequence[str], x: str,
     return {charts.CLICK: out}
 
 
+class _Kept(go.Figure):
+    """A figure already made, as its ``to_dict`` was: Streamlit takes that as it is, where it would check a plain dictionary
+    again, trace by trace (29 ms for 100 series, 2027-01-02). Only ``to_dict`` may be read: a copy, ``data`` or ``layout`` raise."""
+
+    def __init__(self, made: dict[str, Any]) -> None:
+        object.__setattr__(self, "_made", made)
+
+    def to_dict(self) -> dict[str, Any]:
+        return self._made
+
+
 def show(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure | Sequence[q.Measure],
          color: str | None = None, x_grain: Grain | None = None, color_grain: Grain | None = None,
          colors: Mapping[str, str] | None = None, fmt: ChartFormat | None = None, *, key: str | None = None,
          on_pick: Callable[[Any], None] | None = None, height: int | str = "content", every_label: bool = False,
-         measure_colors: Mapping[str, str] | None = None) -> None:
-    """Draw it on the page; ``on_pick`` on a click (see ``chart_engine.show``)."""
+         measure_colors: Mapping[str, str] | None = None, named: Mapping[str, str] | None = None,
+         kept: Callable[[Callable[[], dict[str, Any]]], dict[str, Any]] = lambda make: make()) -> None:
+    """Draw it on the page; ``on_pick`` on a click (see ``chart_engine.show``). ``kept``: gives the figure made before for the same
+    chart, else what it is called with makes."""
     import streamlit as st
 
-    figure = build(df, kind, report, x, measure, color, x_grain, color_grain, colors, fmt, measure_colors)
-    ink = theme.soft()  # Streamlit's light grey has a contrast of 3.7 on white (1.64.0)
-    figure.update_xaxes(tickfont_color=ink, title_font_color=ink)
-    figure.update_yaxes(tickfont_color=ink, title_font_color=ink)
-    if every_label:  # Plotly leaves some out from about 10 px a bar
-        figure.update_yaxes(tickmode="linear", dtick=1)
+    def make() -> dict[str, Any]:
+        figure = build(df, kind, report, x, measure, color, x_grain, color_grain, colors, fmt, measure_colors, named)
+        ink = theme.soft()  # Streamlit's light grey has a contrast of 3.7 on white (1.64.0)
+        figure.update_xaxes(tickfont_color=ink, title_font_color=ink)
+        figure.update_yaxes(tickfont_color=ink, title_font_color=ink)
+        if every_label:  # Plotly leaves some out from about 10 px a bar
+            figure.update_yaxes(tickmode="linear", dtick=1)
+        return figure.to_dict()
+
     options: dict[str, Any] = {"height": height}
     if key:
         options["key"] = key
@@ -515,4 +550,4 @@ def show(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.M
             on_pick(clicked(st.session_state[key].selection["points"], fields, x, split, bool(drawn and split)))
 
         options |= {"on_select": pick, "selection_mode": "points"}
-    st.plotly_chart(figure, **options)
+    st.plotly_chart(_Kept(kept(make)), **options)

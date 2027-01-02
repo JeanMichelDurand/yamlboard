@@ -678,6 +678,7 @@ def with_grains(p: Plan, report: Report, params: Mapping[str, Any]) -> Plan:
 
 _OP_WORDS = {"not_in": mark("{field} not {values}"), "contains": mark("{field} contains {values}"),
              "not_contains": mark("{field} does not contain {values}")}
+VALUES_LIMIT = 500  # the values a variable offers, from each report that has its field
 MAX_FILTER_VALUES = 4  # a filter on a long list reads "A, B, C, D +7"
 
 

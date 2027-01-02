@@ -5,16 +5,19 @@ from __future__ import annotations
 import contextlib
 import functools
 import importlib.util
+import itertools
 import logging
 import os
 import threading
 import time
 import uuid
+from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any, NoReturn, TypeVar
 from urllib.parse import urlsplit
@@ -22,7 +25,7 @@ from urllib.parse import urlsplit
 import pandas as pd
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
-from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
+from streamlit.runtime.scriptrunner import StopException, add_script_run_ctx, get_script_run_ctx
 
 from yamlboard import (
     access,
@@ -39,23 +42,49 @@ from yamlboard import (
     logs,
     mailings,
     metrics,
+    on_request,
+    prepare,
     reader_alerts,
     region,
+    results,
+    running,
+    settings,
     snippets,
     store,
     theme,
+    times,
     ui,
     uploads,
     url_state,
+    versions,
 )
 from yamlboard import query as q
-from yamlboard.engine import DB_ERRORS, Workspace, columns_for, every_row, reader_text, run
+from yamlboard.dialects import Dialect
+from yamlboard.engine import (
+    DB_ERRORS,
+    Cancelled,
+    LimitedUrl,
+    TimeLimit,
+    VersionQuery,
+    Workspace,
+    all_watched,
+    at_most,
+    check_wanted,
+    columns_for,
+    every_row,
+    reader_text,
+    run,
+    urls_of,
+    watched_by,
+)
 from yamlboard.i18n import known, language, later, mark, tr, trn
-from yamlboard.names import RULED_VAR
+from yamlboard.names import RESULTS_VAR, RULED_VAR, megabytes
 from yamlboard.plain_text import without_links
+from yamlboard.rest import ApiSource
 from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report, ReportError, shared_sources
 from yamlboard.source import Source
-from yamlboard.sources import dialect_at, engine_at, refreshed_at
+from yamlboard.sources import address_of, dialect_at, engine_at, named, refreshed_at
+from yamlboard.version_query import LIMIT, look, look_failure
 
 REPORT_PAGE = "board_pages/report.py"  # for st.switch_page, relative to app.py
 
@@ -181,13 +210,17 @@ def _latest(folder: str) -> _Folder:
 def settle() -> None:
     """First in each run of the page: the folder as all of this run shows it, on a deployed copy that of one version. A part that
     reruns alone keeps it (``recheck``)."""
+    _say_memory()
+    _look_again()
     if deployed.on():
         _settle_version()
     folder = reports_dir()
     if folder is None:
         st.session_state.pop(READ, None)
     else:
-        st.session_state[READ] = (str(folder), _latest(str(folder)))
+        st.session_state[READ] = (str(folder), latest := _latest(str(folder)))
+        if PREPARING is None and isinstance(latest.board, region.Board) and latest.board.prepared and not can_import() and cache_ttl():
+            start_preparing()  # the board did not start with a list (``cli``): it has one now
 
 
 def _shown(folder: str) -> _Folder:
@@ -277,6 +310,7 @@ RIGHTS = "yb:rights"  # the signed-in reader's rights, or ``access.REFUSED``; ab
 RIGHTS_OF = "yb:rights_of"  # in a frame, the reader they were read for (``Identity.key``)
 PERSON = "yb:person"  # who signed in, for the storage (store.Person); absent: nobody
 VISITED = "yb:visited"  # the storage knows that this session's reader came
+ASKED_BY = "yb:asked_by"  # who signed in last in this session, for what it has run
 GATED = "yb:gated"  # in the session of a page that ``gate`` guards: ``recheck`` checks it
 READER = "yb:reader"  # the signed-in reader's values (access.yml `reader`), name -> tuple; absent: nobody signed in
 
@@ -619,7 +653,7 @@ def whole(report: Report, place: q.Place, rows: q.EveryRow, announced: int, ttl:
                             fields=", ".join(report.field_map[f].title for f in unsorted)))
         return ui.Noted(content, " ".join(notes)) if notes else content
 
-    build = later(read)
+    build = later(times.still(read))
 
     def built() -> Any:
         with ThreadPoolExecutor(1, thread_name_prefix="yamlboard-file") as thread:  # not Streamlit's, which would keep the session
@@ -853,6 +887,10 @@ def _let_in(rules: access.Access, who: access.Reader, signed: Mapping[str, Any])
     """What ``access.yml`` gives this reader now, into the session. In a frame they are a plain reader, whatever their
     email holds elsewhere: a profile is not the application's to give."""
     frame = embedding.identity()
+    by = (str(signed.get("iss") or ""), str(signed.get("sub") or ""))
+    if st.session_state.get(ASKED_BY, by) != by:  # the same tab: what the one before ran is not theirs
+        on_request.forget()
+    st.session_state[ASKED_BY] = by
     st.session_state[RIGHTS] = rules.rights_of(who)
     st.session_state[RIGHTS_OF] = frame.key if frame else None
     st.session_state[READER] = rules.reader_values(who)
@@ -1057,6 +1095,7 @@ def recheck(report: Report | None) -> None:
     """For a fragment, which reruns without ``gate``: rerun the whole page, so that ``gate`` decides, when it would no
     longer give this reader what the page was drawn with (their rights, their values), or when ``report``, as the page
     was given it, was changed or taken from them (None: a fragment on no report in particular). It looks at the folder as it is now (``_latest``), a minute old at most. Nothing on a page ``gate`` does not guard (the dev app)."""
+    _look_again()  # drawn with the version of the data as it is now
     if not _unchanged(report):
         st.rerun(scope="app")
 
@@ -1176,6 +1215,12 @@ def import_folder() -> None:
 
 
 MAX_CACHE_TTL = 86400
+# Of the results kept under a version. One of 60 rows of a text, a time and a number is 3 kB as it is kept, one of 10,000 rows, the
+# most of a chart, 309 kB (measured 2027-01-02, pandas on Python 3.13): this is some 200 of the largest.
+RESULTS_MB = 64  # of memory, unless $YAMLBOARD_RESULTS_MB says another
+CLICKED = "yb:refresh:clicked"  # in the session: when the button last did (ns)
+LOOKED = "yb:versions"  # in the session: the versions of the data this run of the page has read, so that its charts agree
+STANDS = "yb:now"  # in the session: what stands for now on this run of the page, by the versions (``stands_at``)
 REFRESH = "yb:refresh"  # in the session: when auto-refresh or the refresh button last asked for new rows (ns); 0: never
 
 
@@ -1209,6 +1254,8 @@ def refresh(every: float | None = None) -> None:
         at = max(now // step * step, last)  # not before what the button found
     else:
         at = max(now, last + 1)
+        st.session_state[CLICKED] = at
+        VERSIONS.called(again=False)
     st.session_state[REFRESH] = at
     refreshed_at(at)
 
@@ -1222,8 +1269,102 @@ def _now(place: q.Place, ttl: int, slot: tuple[int, int] | None) -> q.Place:
     return replace(place, slot=(ttl if slot else 0, number, refreshed))
 
 
+class _Readers:
+    """The queries that run for readers, by datasource: what is read ahead of them lets them go first."""
+
+    def __init__(self) -> None:
+        self._changed, self._running = threading.Condition(), Counter[Any]()
+
+    @contextlib.contextmanager
+    def asking(self, place: q.Place) -> Iterator[None]:
+        where = _databases(place)
+        with self._changed:
+            self._running.update(where)
+            self._changed.notify_all()  # for ``joined``
+        try:
+            yield
+        finally:
+            with self._changed:
+                self._running.subtract(where)
+                self._changed.notify_all()
+
+    def first(self, place: q.Place, most: float, joined: Callable[[], bool] = lambda: False) -> None:
+        """Wait until none runs there, or until one of them is the one to read (``joined``), ``most`` seconds at most: a board that is always
+        read must not stop the preparing."""
+        where = _databases(place)
+        with self._changed:
+            self._changed.wait_for(lambda: not any(self._running[w] > 0 for w in where) or joined(), most)
+
+
+def _databases(place: Where) -> frozenset[bytes]:
+    """What tells each database read there from another."""
+    return frozenset(address_of(url) for url in urls_of(place) if isinstance(url, str))
+
+
+class _Turns:
+    """One query read ahead at a time on a database, also when a report joins several: it takes them all at once, and holds none while it
+    waits. Who asked first goes first. One that has to wait for another database is passed by those who need not, ``PASSED`` times; then they
+    wait for it, unless a database it waits for has been held for ``PATIENT`` seconds: one that hangs must not stop another one's pages.
+    But a report that has its turn and hangs on one of its databases holds the others until that one's time limit."""
+
+    PASSED, PATIENT = 3, 10.0
+
+    def __init__(self) -> None:
+        self._changed = threading.Condition()
+        self._taken: dict[bytes, float] = {}  # and since when
+        self._waiting: list[_Turn] = []  # the first who asked first
+
+    def _first(self, turn: _Turn) -> bool:
+        """Whether it goes now."""
+        if not self._taken.keys().isdisjoint(turn.where):
+            return False
+        now = time.monotonic()
+        for before in self._waiting:
+            if before is turn:
+                return True
+            if turn.where.isdisjoint(before.where):
+                continue
+            held = [now - since for where, since in self._taken.items() if where in before.where]
+            if not held or (before.passed >= self.PASSED and max(held) < self.PATIENT):
+                return False
+        return True
+
+    @contextlib.contextmanager
+    def on(self, place: q.Place) -> Iterator[None]:
+        turn = _Turn(_databases(place))
+        with self._changed:
+            self._waiting.append(turn)
+            try:
+                while not self._first(turn):
+                    self._changed.wait(1)  # and not only when told: a database becomes one that hangs by the time alone
+                for before in self._waiting[:self._waiting.index(turn)]:
+                    before.passed += not turn.where.isdisjoint(before.where)
+                self._taken |= dict.fromkeys(turn.where, time.monotonic())
+            finally:
+                self._waiting.remove(turn)
+                self._changed.notify_all()
+        try:
+            yield
+        finally:
+            with self._changed:
+                for where in turn.where:
+                    del self._taken[where]
+                self._changed.notify_all()
+
+
+@dataclass(eq=False)
+class _Turn:
+    where: frozenset[bytes]
+    passed: int = 0  # by who asked later
+
+
+READERS, AHEAD = _Readers(), _Turns()
+AFTER_READERS = 10.0  # seconds that one query read ahead waits for those of the readers
+
+
 def _query(place: q.Place, sql: str, binds: dict[str, Any]) -> pd.DataFrame:
-    return run(engine_at(place), q.Statement(sql, binds))
+    with READERS.asking(place):
+        return run(engine_at(place), q.Statement(sql, binds))
 
 
 @functools.cache
@@ -1243,18 +1384,278 @@ def _fetch(place: q.Place, sql: str, binds: dict[str, Any], slot: tuple[int, int
     return _query(place, sql, binds)  # `slot` only keys the cache: not `_slot`, which st.cache_data would not hash
 
 
-def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = None) -> pd.DataFrame:
+Where = q.Place | Mapping[str, str | ApiSource]  # where a report reads (``Workspace.url``), or one of its statements (``query.place``)
+VERSIONS = versions.shared(look_failure)
+
+
+KEPT = results.Results((megabytes(os.environ.get(RESULTS_VAR, "")) or RESULTS_MB) * 2**20)
+
+
+@functools.cache
+def _say_memory() -> None:
+    """Once, when there is a log: ``yamlboard run`` refuses a wrong value, a board started another way takes the default."""
+    if (text := os.environ.get(RESULTS_VAR, "").strip()) and megabytes(text) is None:
+        log = logging.getLogger(logs.LOGGER)
+        log.warning("%s: not a number of megabytes from 1: %d is used", RESULTS_VAR, RESULTS_MB)
+
+
+def _versions(place: q.Place, ttl: int) -> dict[Any, versions.Known] | None:
+    """The versions of the data that the results on ``place`` depend on, read before any of their queries; None: it has none, or one
+    is not known, and its results are kept by time. ``ttl`` 0: no cache, so nobody looks."""
+    return _looked(place, st.session_state.setdefault(LOOKED, {}), (0, LIMIT)) if ttl and watched_by(place) else None
+
+
+def _looked(place: Where, read: dict[Any, versions.Known | None], waits: tuple[float, ...]) -> dict[Any, versions.Known] | None:
+    """``read``: what was found already, which stays. ``waits``: the seconds for a look, each time they are asked for."""
+    watched, out = [(_version_key(url, v), url, v) for url, v in watched_by(place)], {}
+    for wait in waits:  # all are asked for, then waited for
+        for key, url, (name, sql, every) in watched:
+            if key not in read:
+                found = VERSIONS.now(key[0], name, sql, functools.partial(look, url, sql), every, wait)
+                if found or wait == waits[-1]:
+                    read.setdefault(key, found)  # the charts are in threads: the first one's for all
+    for key, _, _ in watched:
+        if (known := read[key]) is None:
+            return None
+        out[key] = known
+    return out
+
+
+def _version_key(url: str, v: VersionQuery) -> tuple[bytes, str]:
+    return address_of(url), v.sql
+
+
+def _zone(place: Where) -> str | None:
+    """The board's, which comes with the versions."""
+    return next((zone for url in urls_of(place) if (zone := getattr(url, "zone", None))), None)
+
+
+def _look_again() -> None:
+    """A run of the page starts: what the one before read of the versions is of then."""
+    st.session_state.pop(LOOKED, None)
+    st.session_state.pop(STANDS, None)
+
+
+def stands_at(place: Where, own: int | None) -> datetime | None:
+    """What stands for now in the periods of a report on ``place``, whose ``cache`` is ``own``, the same for all of a page run: their
+    statement would else change every minute, and nothing read ahead would be found. None: no version is known, or something read there has none: now is now."""
+    if not all_watched(place) or not (known := _versions(place, cache_ttl(own=own))):
+        return None
+    read, key = st.session_state.setdefault(STANDS, {}), tuple(known)
+    if key not in read:
+        read.setdefault(key, _stands(place, known))
+    return read[key]
+
+
+def _stands(place: Where, known: Mapping[Any, versions.Known]) -> datetime | None:
+    at = VERSIONS.stands_at(known.values())
+    return at and max(at, times.day_start(times.today(_zone(place)), _zone(place)))  # never of the day before
+
+
+def _where(place: q.Place) -> Any:
+    """``place`` in the name of a result."""
+    return place if isinstance(place, str) else named(place)
+
+
+def _numbers_by_source(place: q.Place, numbers: Mapping[Any, int]) -> list[list[int]]:
+    """The versions that a result was made under, by what it reads."""
+    return [[numbers[_version_key(url, v)] for v in url.watched] for url in urls_of(place)]
+
+
+def _result_key(by_time: Callable[..., Any], place: q.Place, *args: Any) -> str | None:
+    """What names a result in ``KEPT``, whoever asks for it: a reader, or the board ahead of them."""
+    return results.key(by_time.__name__, _where(place), *args, *_day(place))
+
+
+def _day(place: q.Place) -> tuple[Any, ...]:
+    """Today, for the page and for a database in UTC: SQL can read either."""
+    return times.today(_zone(place)), time.gmtime()[:3]
+
+
+def _under(place: q.Place, numbers: Mapping[Any, int], seconds: int, after: int, from_ready: bool = False) -> q.Place:
+    """``place`` as a result under these versions asks for it: a joined report's rows are loaded under them as well."""
+    return place if isinstance(place, str) else replace(place, under=q.Under(tuple(numbers.items()), seconds, after, from_ready, _day(place)))
+
+
+def _age(made: Any) -> float:
+    """How old the rows are that a result was made from: a joined report's are loaded once for many."""
+    return _since(made, "read_at")
+
+
+def _ready(made: Any) -> float:
+    """The same, from when they were all there: for a report on request, whose time begins then. The load can be another statement's, as the
+    columns'."""
+    return _since(made, "ready_at")
+
+
+def _since(made: Any, when: str) -> float:
+    return max(0.0, time.time() - made.attrs.get(when, time.time())) if isinstance(made, pd.DataFrame) else 0.0
+
+
+def _reused(fn: Callable[..., T], by_time: Callable[..., T], place: q.Place, own: int | None, *args: Any) -> T:
+    """``fn(place, *args)``, kept for the report's ``cache`` (``own``): under the versions of the data when they are known, else by time,
+    with ``by_time``, the same with the slot that keys it."""
+    known, short = _versions(place, cache_ttl(own=own)), own if own is None else min(own, cache_ttl())
+    if known:
+        check_wanted("a query")
+        numbers, after = {v: k.number for v, k in known.items()}, int(st.session_state.get(CLICKED, 0))
+        seconds = cache_ttl(own=own if all_watched(place) else short)  # what has no version goes by time, and the whole with it
+        key, at = _result_key(by_time, place, *args), _under(place, numbers, seconds, after)
+        if key is None:
+            with running.asking(None):
+                made = fn(at, *args)
+        else:  # it asks by itself
+            made = KEPT.get(key, numbers, seconds, after, lambda: fn(at, *args), getattr(place, "timeout", None),
+                            **({} if isinstance(place, str) else {"age": _age}))
+        _check_let_in()  # it can have waited for the query of another reader
+        if isinstance(made, pd.DataFrame) and all_watched(place):
+            made.attrs["versions"] = _numbers_by_source(place, numbers)
+        return made
+    if watched_by(place) or getattr(place, "brief", False):
+        own = short  # a longer one was written for the version's sake
+    slot = cache_key(own=own)
+    place = _now(place, cache_ttl(own=own), slot)
+    with running.asking(None if slot is None else (by_time.__name__, place, args, slot)):
+        return fn(place, *args) if slot is None else cached(by_time, cache_ttl(own=own))(place, *args, slot)
+
+
+def _on_request(fn: Callable[..., T], by_time: Callable[..., T], place: q.Place, own: int | None, ask: on_request.Ask, *args: Any) -> T:
+    """``_reused`` for a report that runs on request, all in ``KEPT``, which can be asked without running. A version is in the name of its result:
+    new data does not take away what a reader has on screen. A refresh of another page does not count here. ``NotRun`` when nothing is there and
+    ``ask`` does not run it, or when this request had it already: a slow query is sent twice for no one who did not press *Run* twice."""
+    known = _versions(place, cache_ttl(own=own))
+    whole = bool(known) and all_watched(place)
+    if own is not None and not whole and (watched_by(place) or getattr(place, "brief", False)):
+        own = min(own, cache_ttl())  # as in ``_reused``
+    ttl, found, numbers = cache_ttl(own=own), ask.found, {v: k.number for v, k in (known or {}).items()}
+    seconds = ttl or CACHE_TTL  # with no cache, the time that this request alone keeps what it ran
+    name = results.key(by_time.__name__, _where(place), *args)
+    asked = name or repr((by_time.__name__, args))
+    key = _result_key(by_time, place, *args, sorted(numbers.values()) if known else None, None if ttl else ask.request) if name else None
+    if key:
+        for kept in dict.fromkeys((found.get(asked, key), key)):
+            if (made := KEPT.held(kept, seconds)) is not None:
+                found[asked] = kept
+                return made
+    if ask.only or asked in found:
+        raise on_request.NotRun(asked in found, bool(found.get(asked)))
+
+    def make() -> T:
+        made = fn(_under(place, numbers, ttl, 0, True) if ttl else _now(place, 0, None), *args)
+        if whole and isinstance(made, pd.DataFrame):
+            made.attrs["versions"] = _numbers_by_source(place, numbers)
+        return made
+
+    check_wanted("a query")
+    try:
+        if key:
+            made = KEPT.get(key, {}, seconds, 0, make, getattr(place, "timeout", None), from_end=True,
+                            **({} if isinstance(place, str) else {"age": _ready}))
+        else:
+            with running.asking(None):
+                made = make()
+    except Cancelled:  # it was not had
+        raise
+    except Exception:
+        found[asked] = ""
+        raise
+    found[asked] = key or asked  # never found under this one
+    if (not key or KEPT.lost(key, {}, seconds) == results.ROOM) and isinstance(made, pd.DataFrame):
+        made.attrs[on_request.TOO_LARGE] = True
+        _too_large(logs.current().get("report", ""))
+    _check_let_in()  # as in ``_reused``
+    return made
+
+
+@functools.lru_cache(maxsize=10_000)
+def _too_large(report: str) -> None:
+    """Once a report."""
+    log = logging.getLogger(logs.LOGGER)
+    log.warning("report %s: a result is too large to keep, so its reader has it until the next click: see %s", report, RESULTS_VAR)
+
+
+def newer(df: pd.DataFrame) -> bool:
+    """Whether the board knows of newer data than this result's."""
+    return any(s is not None and s.newer for of_one in df.attrs.get("versions") or () for s in map(VERSIONS.standing, of_one))
+
+
+def as_of(df: pd.DataFrame, zone: str | None = None) -> str:
+    """When the result was read, and what is known of its data since: by its own versions, as they are when this is asked."""
+    read, numbers = df.attrs.get("read_at"), df.attrs.get("versions")
+    each = [[VERSIONS.standing(n) for n in of_one] for of_one in numbers or ()]  # by what it reads
+    found = [s for of_one in each for s in of_one]
+    if not found or None in found:
+        return times.as_of(read, zone)
+    ages = [next((s.data_at for s in reversed(of_one) if s.data_at), None) for of_one in each]  # the report's own first
+    return times.checked(read, None if None in ages else times.oldest(ages, zone), None if any(s.newer for s in found) else min(s.at for s in found), zone)
+
+
+STAYS = 2.0  # seconds a statement goes on after its page is rerun, a choice: the new run may ask for the same rows, and then waits for them too
+
+
+@functools.cache
+def _unreadable() -> None:
+    """Once."""
+    log = logging.getLogger(logs.LOGGER)
+    log.warning("this version of Streamlit (%s) does not say when a page is left: its queries go on to their end", st.__version__)
+
+
+def _left(ctx: Any, replaced: bool) -> float | None:
+    """For ``running.watched``: the seconds after which nobody waits for what this run of a page asks; None: its reader does. Streamlit asks a
+    run to stop when the page is rerun, and when the tab is closed. ``replaced``: as soon as the same fragment is to run again, which waits
+    for this run to end."""
+    requests = ctx.script_requests
+    if not (hasattr(requests, "_state") and hasattr(requests, "_rerun_data")):
+        _unreadable()
+        return None
+    state = requests._state.name
+    if state == "STOP":
+        return STAYS
+    if replaced and state == "RERUN" and set(ctx.fragment_ids_this_run or ()) & set(requests._rerun_data.fragment_id_queue):
+        return 0
+    return None
+
+
+_WAITS = itertools.count()
+
+
+def cancel(place: str) -> None:
+    """*Cancel*: what this session waits for in ``place`` (``on_request.Ask.place``) is waited for no more."""
+    here = (get_script_run_ctx().session_id, place)
+    running.cancel_all(lambda name: isinstance(name, tuple) and name[:2] == here)
+
+
+@contextlib.contextmanager
+def waited(replaced: bool = False, place: str = "") -> Iterator[None]:
+    """What is asked of a database in the block is for this run of the page, and is stopped once nobody waits for it. The run then ends there:
+    its reader has another one, or none. ``place``: what ``cancel`` names."""
+    ctx = get_script_run_ctx(suppress_warning=True)
+    if ctx is None or ctx.script_requests is None:
+        yield
+        return
+    try:
+        with running.watched((ctx.session_id, place, next(_WAITS)), lambda: _left(ctx, replaced)):
+            yield
+    except Cancelled:
+        if _ASKER.get() is None and _left(ctx, replaced) is not None:  # not in a dashboard's thread: its page has ended
+            raise StopException from None  # not `st.stop`, which would forget the run that is asked for
+        raise
+
+
+def _why(e: BaseException) -> str:
+    """The audit trail's reason for a query that gave nothing."""
+    return "cancelled" if isinstance(e, Cancelled) else "database"
+
+
+def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = None, ask: on_request.Ask | None = None) -> pd.DataFrame:
     """The result on ``place`` (``query.place``), its run logged with the signed-in reader; a result the cache serves
     is logged too. ``ttl``: the report's ``cache``, None to use the board's. Every result a reader sees comes through
-    here, dashboards included: the audit trail records it before it is returned."""
-    slot = cache_key(own=ttl)
-    place = _now(place, cache_ttl(own=ttl), slot)
-    with logged_reader(), logs.watch_runs() as fresh:
+    here, dashboards included: the audit trail records it before it is returned. ``ask``: of a report that runs on request."""
+    with waited(place=ask.place if ask else ""), logged_reader(), logs.watch_runs() as fresh:
         try:
-            df = (_query(place, sql, binds) if slot is None
-                  else cached(_fetch, cache_ttl(own=ttl))(place, sql, binds, slot))
+            df = _on_request(_query, _fetch, place, ttl, ask, sql, binds) if ask else _reused(_query, _fetch, place, ttl, sql, binds)
         except DB_ERRORS as e:
-            audited("read", "failed", reason="database", run_id=getattr(e, "run_id", None))
+            audited("read", "failed", reason=_why(e), run_id=getattr(e, "run_id", None))
             raise
         run_id = df.attrs.get("run_id")
         from_cache = logs.served(run_id, fresh)
@@ -1264,8 +1665,50 @@ def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = Non
     return df
 
 
+SEARCH_SECONDS = 5  # the most a search of a list may take, unless its datasource's `timeout` is shorter: a choice, past which nobody waits
+
+
+def _searched(place: q.Place, sql: str, binds: dict[str, Any], slot: tuple[int, int]) -> pd.DataFrame:
+    """Of its own name, so a cache of its own by time: searches do not push the reports' results out. Under a version, they share the
+    memory of ``KEPT`` with them: 2 KB a search of 21 choices, and 30 pages read ahead went after some 32,000 others (2027-01-02)."""
+    return _search(place, sql, binds)
+
+
+def _search(place: q.Place, sql: str, binds: dict[str, Any]) -> pd.DataFrame:
+    if isinstance(place, q.Joined):
+        engine_at(place)  # its sources are loaded for the page as well: not in a search's time
+        with at_most(SEARCH_SECONDS):
+            return _query(place, sql, binds)
+    return _query(place, sql, binds)  # its URL has the limit
+
+
+def search(place: q.Place, sql: str, binds: dict[str, Any], about: str, ttl: int | None = None, datasource: str | None = None) -> pd.DataFrame:
+    """``fetch`` for a list searched as the reader types (``choice_box``), ``about`` the field it is for, on a ``datasource`` of its own or
+    the report's. The run log says so, with
+    the length of what is typed and no view: it is no reading. The audit trail has one line a tab for each list, not one a pause."""
+    if isinstance(place, str):
+        place = LimitedUrl.within(place, SEARCH_SECONDS)
+    with waited(replaced=True), logged_reader(), logs.context(searched=about), metrics.source(datasource) if datasource else contextlib.nullcontext(), logs.watch_runs() as fresh:
+        try:
+            df = _reused(_search, _searched, place, ttl, sql, binds)
+        except Cancelled:  # by what was typed since
+            raise
+        except DB_ERRORS as e:
+            audited("read", "failed", reason=_why(e), run_id=getattr(e, "run_id", None))
+            raise
+        logs.served(df.attrs.get("run_id"), fresh)
+        audited("read", key=("search", about))
+    return df
+
+
+def listed(report: Report, datasource: str) -> str | None:
+    """Where a list of ``report`` on this ``datasource``, not its own, is read."""
+    return workspace().list_url(report, datasource)
+
+
 def _columns(place: q.Place, definition: str, params: dict[str, Any]) -> dict[str, str]:
-    return columns_for(engine_at(place), Report.model_validate_json(definition), params)
+    with READERS.asking(place):
+        return columns_for(engine_at(place), Report.model_validate_json(definition), params)
 
 
 def _resolved_columns(place: q.Place, definition: str, params: dict[str, Any],
@@ -1273,20 +1716,147 @@ def _resolved_columns(place: q.Place, definition: str, params: dict[str, Any],
     return _columns(place, definition, params)
 
 
-def resolved_columns(place: q.Place, definition: str, params: dict[str, Any]) -> dict[str, str]:
+def resolved_columns(place: q.Place, definition: str, params: dict[str, Any], ask: on_request.Ask | None = None) -> dict[str, str]:
     """``definition``, the report as JSON, keys the cache on the report as it is now: the YAML reloads every
     minute, and the dev app's changes with each edit. Its ``cache`` sets how long."""
     own = Report.model_validate_json(definition).cache
-    slot = cache_key(own=own)
-    place = _now(place, cache_ttl(own=own), slot)
-    with logged_reader():
+    with waited(place=ask.place if ask else ""), logged_reader():
         try:
-            if slot is None:
-                return _columns(place, definition, params)
-            return cached(_resolved_columns, cache_ttl(own=own))(place, definition, params, slot)
+            if ask:  # once known, they stay as long as the request: gone before the figures, they would take these away
+                if (name := repr((definition, params))) not in ask.columns:
+                    found = dict(ask.found)
+                    try:
+                        ask.columns[name] = _on_request(_columns, _resolved_columns, place, own, replace(ask, found=found), definition, params)
+                    except Exception:
+                        ask.found.update(found)  # that it failed; else the figures alone say what the request has
+                        raise
+                return dict(ask.columns[name])
+            return _reused(_columns, _resolved_columns, place, own, definition, params)
         except DB_ERRORS as e:  # before any ``fetch``: a table that is gone, a database that is down
-            audited("read", "failed", reason="database", run_id=getattr(e, "run_id", None))
+            audited("read", "failed", reason=_why(e), run_id=getattr(e, "run_id", None))
             raise
+
+
+class _Ahead:
+    """What ``prepare`` reads with, under the versions ``known``: for no reader and in no session. The results are kept where
+    ``_reused`` finds them. They are in the run log, as prepared; the audit trail has them when a reader gets them."""
+
+    errors = ()  # a page shows a KPI card without the period before when that one fails; here it is not ready
+
+    def __init__(self, known: Mapping[Any, versions.Known], own: int | None) -> None:
+        self._numbers, self._own = {v: k.number for v, k in known.items()}, own
+        self._keys: list[str | None] = []
+
+    def _keep(self, by_time: Callable[..., T], place: q.Place, make: Callable[[q.Place], T], *args: Any) -> T:
+        seconds = cache_ttl(own=self._own)
+        at = _under(place, self._numbers, seconds, 0)
+        self._keys.append(key := _result_key(by_time, place, *args))
+        with AHEAD.on(place):
+            if key is None:
+                READERS.first(place, AFTER_READERS)
+                return make(at)
+            # Not when a reader's query is this very one: it is waited for with them, and goes on though they leave.
+            READERS.first(place, AFTER_READERS, lambda: KEPT.being_made(key, self._numbers))
+            return KEPT.get(key, self._numbers, seconds, 0, lambda: make(at), getattr(place, "timeout", None),
+                            **({} if isinstance(place, str) else {"age": _age}))
+
+    def lost(self) -> str:
+        """Why a page would not find now all that was read: ``Results.lost``."""
+        why = [results.OLD if key is None else KEPT.lost(key, self._numbers, cache_ttl(own=self._own)) for key in self._keys]
+        return results.ROOM if results.ROOM in why else next(filter(None, why), "")
+
+    def dialect(self, place: q.Place) -> Dialect:
+        return dialect_at(place)
+
+    def fetch(self, place: q.Place, sql: str, binds: dict[str, Any]) -> pd.DataFrame:
+        return self._keep(_fetch, place, lambda at: run(engine_at(at), q.Statement(sql, binds)), sql, binds)
+
+    def search(self, place: q.Place, sql: str, binds: dict[str, Any], about: str) -> pd.DataFrame:
+        with logs.context(searched=about):
+            return self._keep(_searched, place, lambda at: run(engine_at(at), q.Statement(sql, binds)), sql, binds)
+
+    def columns(self, place: q.Place, definition: str, params: dict[str, Any]) -> dict[str, str]:
+        return self._keep(_resolved_columns, place, lambda at: columns_for(engine_at(at), Report.model_validate_json(definition), params),
+                          definition, params)
+
+
+def versions_now(place: Where, wait: float = 0) -> dict[Any, versions.Known] | None:
+    """The versions that ``place`` depends on as they are now, for no page. None: one is not known."""
+    return _looked(place, {}, (0, wait) if wait else (0,))
+
+
+def read_ahead(one: prepare.Opening, place: Where, known: Mapping[Any, versions.Known]) -> Callable[[], str]:
+    """Read what a page asks when it opens, and keep it under the versions ``known``, read before. What tells later why it is not all
+    there any more (``_Ahead.lost``)."""
+    about = {"view": "Dashboard", "dashboard": one.dashboard.label} if one.dashboard else {"view": settings.opens_on(one.report)}
+    with logs.context(report=one.report.id, **about, prepared="yes"), times.holding(_stands(place, known)):
+        prepare.read(one, place, ahead := _Ahead(known, one.report.cache))
+    return ahead.lost
+
+
+class _Prepared:
+    """What ``prepare.Rounds`` needs of this board."""
+
+    def where(self, url: Where) -> Any:
+        return _databases(url)
+
+    def look(self, url: Where, wait: bool) -> prepare.Now | None:
+        """``wait``: a few seconds for a first look. Each is a use of the version: it is looked at though nobody reads."""
+        known = versions_now(url, LIMIT if wait else 0)
+        return known and prepare.Now(tuple(k.number for k in known.values()), known, (times.today(_zone(url)), time.gmtime()[:3]))
+
+    def read(self, one: prepare.Opening, url: Where, known: Any) -> Callable[[], str]:
+        with i18n.spoken(i18n.ENGLISH):  # no browser says another
+            return read_ahead(one, url, known)
+
+
+def pages_to_prepare(before: Any) -> tuple[Any, list[tuple[prepare.Opening, Where]]] | None:
+    """The list of ``board.yml`` with where each page reads, and what it was read from; None: that is ``before``. Read apart from the
+    sessions' (``_latest``), for no reader."""
+    copy = deployed.follower().current() if deployed.on() else None  # held by the caller as long as its list is in use
+    folder, datasources = copy.folder if copy else Path(os.environ["YAMLBOARD_REPORTS"]), os.environ.get("YAMLBOARD_DATASOURCES")
+    if (now := copy or prepare.files(folder, datasources)) == before:
+        return None
+    asked = region.load(folder).prepare
+    if not (asked.dashboards or asked.reports):
+        return now, []
+    ws = Workspace.open(folder, datasources)
+    pages, wrong = prepare.openings(asked, ws.reports, dashboards.load_dir(folder / "dashboards")[0])
+    for problem in wrong:  # a report that does not load is none: `validate` says why
+        logging.getLogger(logs.LOGGER).warning("%s", problem)
+    return now, [(one, url) for one in pages if prepare.why_not(one.report, url := ws.url(one.report), one) is None]
+
+
+PREPARING: prepare.Rounds | None = None
+_STARTING = threading.Lock()
+
+
+def start_preparing() -> None:
+    """Prepare the pages of ``board.yml`` from now on, in threads of their own; once."""
+    global PREPARING
+    _say_memory()
+    with _STARTING:
+        if PREPARING is None:
+            PREPARING = prepare.Rounds(_Prepared())
+            VERSIONS.moved = PREPARING.wake
+            threading.Thread(target=_follow_pages, args=(PREPARING,), name="yamlboard-pages", daemon=True).start()
+
+
+def _follow_pages(rounds: prepare.Rounds, stop: threading.Event | None = None) -> None:
+    seen, said, stop, log = None, "", stop or threading.Event(), logging.getLogger(logs.LOGGER)
+    while not stop.is_set():
+        try:
+            if found := pages_to_prepare(seen):
+                seen, pages = found
+                rounds.show(pages)
+            said = ""
+        except deployed.Closed:  # the board shows nothing either
+            pass
+        except Exception as e:  # noqa: BLE001 — a folder that does not load now may do later; its pages say why
+            if (why := type(e).__name__) != said:
+                log.warning("prepare: the reports folder does not load: %s", why)
+            said = why
+        stop.wait(prepare.TICK)
 
 
 def auto_refresh(key: str, every: float | None) -> None:
@@ -1316,7 +1886,8 @@ def db_error(e: Exception) -> None:
 
 SOURCE = Source(fetch, resolved_columns, dialect_at, DB_ERRORS, db_error, refresh, auto_refresh,
                 reader=reader_values, recheck=recheck, refused=refused_request, recorded=_recorded, whole=whole,
-                html=html_report.write)
+                html=html_report.write, as_of=as_of, stands_at=stands_at, search=search, listed=listed,
+                too_long=lambda e: isinstance(e, TimeLimit), kept=on_request.Kept(newer, cancel))
 
 
 def shown_errors() -> AbstractContextManager[None]:
