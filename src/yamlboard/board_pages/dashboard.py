@@ -1335,6 +1335,7 @@ def draw_result(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
     mine = plan.colors.get(dim or charts.SERIES)
     named = chart_engine.named(f"dashboard:{p.dashboard}:c{p.key}", df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain,
                                color and color.grain, mine)
+    on_screen[p.key] = named
     hues = charts.few_hues(report, dim, values, named, mine) if named else charts.palette(report, dim, values, mine)
     over = charts.over_palette(report, plan.shown[1:], hues.values(),
                                plan.colors.get(charts.MEASURE)) if plan.kept else {}
@@ -1409,7 +1410,7 @@ def as_page(read: dict[int | str, tuple[Pending, tuple[pd.DataFrame, dict]]]) ->
             return html_dashboard.told(title[key], dashboard_figures.only_there(p.plan.mode),
                                        dashboards.chart_title(p.plan, p.report))
         spans = dict(extra)
-        got = html_report.Read(df, spans.pop("totals", None), was=spans.pop("was", None), spans=spans)
+        got = html_report.Read(df, spans.pop("totals", None), was=spans.pop("was", None), spans=spans, named=on_screen.get(key))
         try:
             return html_dashboard.drawn(title[key], p.report, p.plan, p.params, got)
         except q.ColumnMismatch:  # its own, as on the page: the others are drawn
@@ -1428,6 +1429,7 @@ def as_page(read: dict[int | str, tuple[Pending, tuple[pd.DataFrame, dict]]]) ->
 
 
 pending: list[Pending] = []
+on_screen: dict[int | str, dict[str, str] | None] = {}  # by chart: the values its legend names, where it names a few
 hues = palette()
 shown = layout()
 columns = state[P + "columns"]

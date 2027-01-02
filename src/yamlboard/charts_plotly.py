@@ -183,13 +183,14 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
 def _name_few(figure: go.Figure, values: list[str], named: list[str]) -> None:
     """``charts._name_few``: the others out of the legend, their lines thinner and under those it names."""
     others = {*values} - {*named}
-    drawn = [t for t in figure.data if t.name in others]
+    # A measure or a share drawn over the split may have the name of a value: its points have no split value.
+    drawn = [t for t in figure.data if t.name in others and any(row[1] is not None for row in t.customdata)]
     for trace in drawn:
-        trace.showlegend = False
+        trace.showlegend, trace.legendgroup = False, "others"  # in a group, a double click on a name hides them with the rest
         if trace.type == "scatter" and trace.stackgroup is None:
             trace.line.width = 1
     if all(t.type == "scatter" and t.stackgroup is None for t in drawn):
-        figure.data = [*drawn, *(t for t in figure.data if t.name not in others)]
+        figure.data = [*drawn, *(t for t in figure.data if not any(t is other for other in drawn))]
     figure.update_layout(legend_title={"text": charts.few_title(len(named), len(values)), "side": "top", "font": {"color": theme.soft(), "size": 12}})
 
 
