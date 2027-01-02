@@ -34,7 +34,7 @@
 ### Changed
 - **On a dashboard, the charts on screen are drawn first.** With the results in the cache, the page sends the charts of one screen, leaves the browser
   80 ms to draw them, and goes on with those below. From the click that changes dashboard to the last chart **on screen**: 194 ms in place of 383 with
-  10 charts of 5 series (95 openings in 100 within 214 ms, 434 before), 197 in place of 526 with 20, 355 in place of 823 with 10 charts of 100 series; the last one below comes at the same time with 10 charts, 34 ms later with
+  10 charts of 5 series (95 openings in 100 within 214 ms, 434 before; the aim was 200), 355 in place of 823 with 10 charts of 100 series; the last one below comes at the same time with 10 charts, 34 ms later with
   20 (709 ms, 675 before). Only an opening goes so: on a dashboard that is open, a click or a change draws all the charts together, wherever its reader is on
   the page, and takes no longer than before. As soon as a result has to be waited for, all the charts are started at once, as before. The page asks the
   browser for the size of its window, and keeps it for the session. Medians of 7 to 100 openings, Chromium and the board on one machine (4 CPUs, Intel Xeon), one reader, Vega-Lite. How many

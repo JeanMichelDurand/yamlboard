@@ -282,14 +282,15 @@ report pack is built first, because it is part of the proof:
 ## 1.18: fresh data, at once
 
 The target, from the click to the last chart on screen: under 200 ms for 95 openings in 100 when the data is ready, and never
-more than a second.
+more than a second. Measured with ten charts: 214 ms on a server with CPU to spare, 270 ms for the slowest of 100; on one CPU, 0.27 to
+0.32 s. [The figures](docs/reference/load.md#dashboards).
 
 | Feature | Why | Priority | Size | Status |
 |---|---|---|---|---|
 | The cache follows the data: a small query per datasource says which version of the data is there, or the job that publishes it tells the board | A result is kept for a duration today. Data loaded every ten minutes is shown late, or asked again for nothing | P1 | M | Merged |
 | Chosen reports and dashboards prepared as soon as new data is there | The first reader no longer waits for the others | P1 | M | Merged |
 | The charts on screen drawn first | Past ten charts, most of the time left is the browser's | P1 | M | Merged |
-| How many readers one server holds within the target, measured and published | A promise of speed needs its conditions | P1 | S | Merged |
+| How many readers one server holds within the target, measured and published | A promise of speed needs its conditions | P1 | S | Merged: on one CPU, none within 200 ms, 60 within 0.44 s |
 | A first visit in a new browser within a second | It took 1.4 s with a single chart, and 2.2 s after a start: the page itself has to load | P1 | M | Merged: 0.7 s and 0.9 s on a local connection |
 | A parameter and a filter whose values are searched as the reader types | A list of a million customers or devices cannot be loaded whole | P1 | M | Merged |
 | A report that runs on request: not when the page opens, with a visible wait | A slow query on old data should not hold up a dashboard, nor count as a slow page | P1 | S | Merged |

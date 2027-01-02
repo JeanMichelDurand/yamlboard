@@ -184,10 +184,10 @@ uv run python tests/load/load.py --readers 30 60 100 150 --cpus 1 --duration 120
 ```
 
 `--think` sets the seconds between two changes, `--rows` the size of the table, `--cache-ttl 0` turns the cache off.
+`STREAMLIT_RUNNER_POST_SCRIPT_GC=true` before the command measures with Streamlit's own setting.
 
 Dashboards, with Chromium:
 
 ```bash
 uv run --group browser python tests/load/dashboards.py --readers 1 30 60 --cpus 1 --duration 60
 ```
-`STREAMLIT_RUNNER_POST_SCRIPT_GC=true` before the command measures with Streamlit's own setting.
