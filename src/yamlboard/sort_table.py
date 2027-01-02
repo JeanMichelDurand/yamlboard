@@ -106,7 +106,7 @@ export default function (component) {
   // A click sorts by this column alone; with Shift (or Ctrl, Cmd) it adds the column to the sort.
   const sort = (e, name, desc) => {
     e.stopPropagation()
-    setTriggerValue("clicked", { field: name, desc: desc, add: e.shiftKey || e.ctrlKey || e.metaKey })
+    if (data.sorts) setTriggerValue("clicked", { field: name, desc: desc, add: e.shiftKey || e.ctrlKey || e.metaKey })
   }
   // A sort draws the headers again: the keyboard stays on the one it was on.
   const held = [...head.querySelectorAll("button")].indexOf(parentElement.querySelector("thead button:focus"))
@@ -114,6 +114,13 @@ export default function (component) {
   for (const col of data.columns) {
     const th = document.createElement("th")
     th.scope = "col"
+    if (!data.sorts) {  // rows in an order of their own
+      th.textContent = col.title
+      th.style.cursor = "default"
+      if (col.numeric) th.className = "num"
+      row.appendChild(th)
+      continue
+    }
     const name = document.createElement("button")
     name.type = "button"
     name.className = "name"
@@ -267,7 +274,7 @@ DEFAULT_NUMBER = NumberFormat()  # frozen: one shared default is safe
 
 
 def sort_table(df: pd.DataFrame, titles: Mapping[str, str], order: Order, *, key: str,
-               on_sort: Callable[[Order], None], number: NumberFormat = DEFAULT_NUMBER,
+               on_sort: Callable[[Order], None] | None, number: NumberFormat = DEFAULT_NUMBER,
                integers: Collection[str] = (), searches: Mapping[str, str] | None = None,
                on_search: Callable[[str, str], None] | None = None, height: str = "560px",
                links: Mapping[str, tuple[str, Sequence[str | None]]] | None = None, fm: Formats = PLAIN,
@@ -276,6 +283,7 @@ def sort_table(df: pd.DataFrame, titles: Mapping[str, str], order: Order, *, key
     as ``number`` writes them (see ``cells``); at most ``height`` high (a CSS length), then it scrolls.
 
     A header click calls ``on_sort(order)`` with the next sort (see ``next_order``), before the rerun.
+    None: the rows have an order of their own, and no header sorts them.
     ``searches``: the columns with a search icon, each with the hint of its text box; Enter there calls
     ``on_search(field, text)``. ``links``: the columns whose values are links, each with what they say when pointed at
     and the address of each row (None: that value is no link). ``signs``: the columns that are amounts of a currency.
@@ -284,7 +292,7 @@ def sort_table(df: pd.DataFrame, titles: Mapping[str, str], order: Order, *, key
 
     def clicked() -> None:
         said = st.session_state.get(key)  # None: its reader had changed page meanwhile
-        if said and (click := said.clicked):
+        if said and on_sort and (click := said.clicked):
             on_sort(next_order(list(order), click["field"], click["desc"], bool(click.get("add"))))
 
     def searched() -> None:
@@ -299,5 +307,5 @@ def sort_table(df: pd.DataFrame, titles: Mapping[str, str], order: Order, *, key
     table = st.components.v2.component("yamlboard_sort_table", html=HTML, css=CSS, js=JS)
     linked = [{"title": links[c][0], "hrefs": list(links[c][1])} if links and c in links else None for c in df.columns]
     table(data={"columns": columns, "links": linked, "rows": cells(df, number, integers, fm, signs), "order": [list(o) for o in order],
-                "height": height, "words": words(JS)}, key=key,
+                "height": height, "sorts": on_sort is not None, "words": words(JS)}, key=key,
            on_clicked_change=clicked, on_search_change=searched)

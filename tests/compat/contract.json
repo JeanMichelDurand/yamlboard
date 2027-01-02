@@ -1,4 +1,4 @@
-{"version": "1.18.0",
+{"version": "1.19.0",
 "keys": {
 "Report": {
 "Report": {
@@ -27,6 +27,7 @@
 "view": {"types": ["View"], "default": {"rows": [], "columns": [], "measures": [{"aggregation": "count", "axis": "primary", "chart": null, "field": "*", "good": null}], "split_first": false, "chart": "column", "grains": {}, "color": null, "filters": [], "hide_partial": false, "empty": "gaps", "trim_empty": false, "sort_by_value": false, "axes": {}, "share": null, "kpi": {"compare": "previous"}, "parts_add_up": false}},
 "map": {"types": ["MapDef", "null"], "default": null},
 "graph": {"types": ["GraphDef", "null"], "default": null},
+"explore": {"types": ["ExploreDef", "null"], "default": null},
 "gantt": {"types": ["GanttDef", "null"], "default": null},
 "rights": {"types": ["array", "items:string"], "default": []},
 "formats": {"types": ["array", "items:string"], "default": []},
@@ -131,6 +132,15 @@
 "reader": {"types": ["AsReader", "null"], "default": null}
 },
 "Empty": ["connect", "gaps", "zero"],
+"ExploreDef": {
+"time": {"types": ["string"], "required": true},
+"key": {"types": ["string"], "required": true},
+"search": {"types": ["array", "items:string"], "default": []},
+"longest": {"types": ["integer"], "required": true},
+"longest_for": {"types": ["additionalProperties:integer", "object"], "default": {}},
+"opens_on": {"types": ["string"], "default": "last_hour"},
+"timeout": {"types": ["integer"], "default": 10}
+},
 "FieldDef": {
 "name": {"types": ["string"], "required": true},
 "type": {"types": ["FieldType"], "default": "string"},

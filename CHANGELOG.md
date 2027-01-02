@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 1.19.0 (2027-01-02)
+
+### Added
+- **A page to look for rows in a large table: a log, the steps of an order.** With `explore` in a report, a reader chooses a period to the minute, types a text, and sees how many rows there are in time, then
+  the rows, the newest first, 100 at a time. Nobody writes SQL, and each query is stopped after 10 seconds, unless the report says another time. To keep a value, to open a row in full and to share the
+  search in the address are not there yet. `validate` and `check` test such a report: `check` runs its queries, and refuses one whose `sql` does not limit its rows to the period. See `docs/how-to/explore.md`.
+- An `explore` that an older report holds for its own use is still ignored, and `validate` warns, unless it has a `time`, a `key` or a `longest`: it is then read as the new one, and refused if it does not fit.
+- **An example with a hierarchy table**, where each row holds the id of the row above it: a company's units, drawn as a tree by the Graph view, each with the
+  people of its whole branch. It runs anywhere: `examples/reports/organization.yml`.
 
 ### Fixed
 - **The chart you pick is the chart you get.** Since 1.12, a stacked, 100% or area chart, a pie or a donut of an average, a distinct
@@ -9,6 +17,7 @@
 - A stacked or 100% chart picked with no split looked as if nothing had happened: the page says to pick a field in *Split by*. It
   also says when the split has only one value.
 - A log scale on stacked columns or bars, or on an area, gave an empty chart. They are drawn on a linear scale, and the page says so.
+- Two measures with long names left a column, line or area chart no height: a flat line, and nothing else. The title of their axis is now cut to half the chart's height.
 - A pie or a 100% chart of numbers below zero has a warning: a share of them means nothing.
 - In a stack of more than eight values, those drawn in grey are together at its end. They were scattered between the coloured ones.
 

@@ -39,7 +39,7 @@ def test_legacy_keys_load_unchanged():
 
 
 def test_examples_load(ws):
-    assert set(ws.reports) == {"ash-activity", "sales", "pg-activity", "app-log", "duckdb-catalog", "places", "planning"} and not ws.errors
+    assert set(ws.reports) == {"ash-activity", "sales", "pg-activity", "app-log", "duckdb-catalog", "organization", "places", "planning"} and not ws.errors
 
 
 def test_groupable_shortcut_and_measures():

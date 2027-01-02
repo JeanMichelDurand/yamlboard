@@ -130,6 +130,7 @@ PLACES = {
     "CursorPaging": (lambda n: _asking({"paging": n}), {"type": "cursor", "cursor": "a"}),
     "FieldDef": (lambda n: {**BASE, "result_columns": [n]}, {"name": "a"}),
     "LinkDef": (lambda n: {**BASE, "result_columns": [{"name": "a", "link": n}]}, {"report": "b", "filters": {"x": "a"}}),
+    "ExploreDef": (lambda n: {**BASE, "explore": n}, {"time": "a", "key": "a", "longest": "7d"}),
     "Parameter": (lambda n: {**BASE, "parameters": [n]}, {"name": "a"}),
     "ChoicesDef": (lambda n: {**BASE, "result_columns": [{"name": "a", "filterable": True, "choices": n}]}, {}),
     "ParamRange": (lambda n: {**BASE, "ranges": [n]}, {"start": "a", "end": "a"}),
@@ -190,6 +191,8 @@ def _tolerated(key, value) -> bool:
         return value not in ("on_open", "on_request")
     if key == "multiple":  # the same
         return value is not True
+    if key == "explore":  # the same, before 1.19
+        return not isinstance(value, dict) or not set(value) & {"time", "key", "longest"}
     if key == "choices":
         return not isinstance(value, dict) or not set(value) & set(ChoicesDef.model_fields)
     if key in ("rights", "right"):

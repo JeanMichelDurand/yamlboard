@@ -1,0 +1,39 @@
+id: app-log
+title: Application log
+description: A made-up log of a shop's services, to look for rows in
+tags: [example, logs]
+datasource: logs
+sql: |
+  -- One line every 20 seconds since 40 days ago, up to now. The period limits the lines before they are made.
+  with lines as (
+    select i, to_timestamp(i * 20)::timestamp as created_at, (hash(i) % 1000000)::bigint as h
+    from range(epoch(cast(:since as timestamp))::bigint // 20, epoch(cast(:until as timestamp))::bigint // 20 + 1) t(i)
+    where to_timestamp(i * 20) between now() - interval 40 day and now()
+  )
+  select created_at, i as id,
+         case when h % 50 = 0 then 'error' when h % 10 = 0 then 'warning' else 'info' end as level,
+         ['orders', 'payments', 'mail', 'stock'][h % 4 + 1] as service,
+         4800 + i // 7 % 900 as order_id,
+         case when h % 50 = 0 then 'timeout after 30000 ms calling the payment gateway'
+              when h % 10 = 0 then 'the answer took ' || (h % 900 + 1000) || ' ms'
+              else 'GET /orders/' || (4800 + i // 7 % 900) || ' answered 200 in ' || h % 300 || ' ms' end as message
+  from lines
+  where created_at >= :since and created_at < :until
+parameters:
+  - {name: since, type: timestamp}
+  - {name: until, type: timestamp}
+ranges:
+  - {start: since, end: until}
+explore:
+  time: created_at
+  key: id
+  search: [message]
+  longest: 7d
+  longest_for: {order_id: 30d}
+result_columns:
+  - {name: created_at, label: Time, type: timestamp}
+  - {name: id, type: integer}
+  - {name: level}
+  - {name: service}
+  - {name: order_id, label: Order, type: integer}
+  - {name: message, filterable: false}

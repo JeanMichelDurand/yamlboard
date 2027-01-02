@@ -171,6 +171,8 @@ def _draw(args: tuple[Any, ...], key: str | None, on_pick: Callable[[Any], None]
         _, kind, report, x, measure, color, x_grain, color_grain = (*args, None, None, None)[:8]
         what = charts.title(report, measure, x, x_grain, None if kind.one_dimension else color, color_grain)
         chart = _named(chart, tr("{kind} chart: {what}", kind=charts.chart_name(kind), what=what))
+        if len(charts._measures(measure)) > 1:  # "Average of … and average of …", upright: a long one left the marks no height
+            chart = chart.configure_axisY(titleLimit=(PAGE_HEIGHT if height == "content" else height) // 2)
         if every_label:  # Vega drops every other one from about 19 px a bar (Chromium, 2026-12-30)
             chart = chart.configure_axisYBand(labelOverlap=False, labelFlush=False, labelBound=False)  # nor moves the first
         return chart.properties(height=height) if own_height else chart

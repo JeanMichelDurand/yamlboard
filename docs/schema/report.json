@@ -1142,6 +1142,92 @@
       "description": "How a chart shows an empty cell: a period with no rows, a split value missing at a row group (Excel's\n*Hidden and empty cells*).",
       "title": "Empty"
     },
+    "ExploreDef": {
+      "additionalProperties": false,
+      "description": "Lets readers look for rows: a stretch of time, a text, a value kept or left out, the newest rows first. Every visible column\nof `result_columns` can be filtered there, in any combination, unless it says `filterable: false`. The report's other pages do not change.",
+      "properties": {
+        "time": {
+          "description": "The timestamp column that puts the rows in order",
+          "title": "Time",
+          "type": "string"
+        },
+        "key": {
+          "description": "The column that tells apart two rows of the same instant: a text or an integer, never empty, and never twice in the same millisecond, or rows are missed from one page to the next: an id that comes once is best",
+          "title": "Key",
+          "type": "string"
+        },
+        "search": {
+          "default": [],
+          "description": "The text columns of the search box. None: no box",
+          "items": {
+            "type": "string"
+          },
+          "title": "Search",
+          "type": "array"
+        },
+        "longest": {
+          "description": "The longest period a reader may ask for: `24h`, `7d`; 366 days at most. The report's `sql` must limit its rows to that period itself, with the two parameters of its range. A `max_days` or `max_hours` of `rules` still applies: the shorter wins",
+          "pattern": "^\\s*0*[1-9]\\d{0,8}\\s*[mhd]\\s*$",
+          "patternErrorMessage": "Write the length of a period (15m, 24h, 7d)",
+          "title": "Longest",
+          "type": "string"
+        },
+        "longest_for": {
+          "additionalProperties": {
+            "pattern": "^\\s*0*[1-9]\\d{0,8}\\s*[mhd]\\s*$",
+            "patternErrorMessage": "Write the length of a period (15m, 24h, 7d)",
+            "type": "string"
+          },
+          "default": {},
+          "description": "Columns that allow a longer period to a query that keeps one value of the column: `{order_id: 30d}`. For a column that has an index in the database, which yamlboard cannot check",
+          "title": "Longest For",
+          "type": "object"
+        },
+        "opens_on": {
+          "default": "last_hour",
+          "description": "The period it opens on, by its name: `last_hour`, `last_day`, `last_7_days`…",
+          "enum": [
+            "last_hour",
+            "yesterday",
+            "last_day",
+            "last_7_days",
+            "this_month",
+            "last_month",
+            "last_3_months",
+            "this_year",
+            "last_year"
+          ],
+          "title": "Opens On"
+        },
+        "timeout": {
+          "anyOf": [
+            {
+              "not": {
+                "pattern": "^\\s*(0+\\s*[a-z]?|[oO]\\S*|[fF]\\S*|[nN]\\S*)\\s*$"
+              },
+              "pattern": "^\\s*(0*([0-7]?\\d{1,4}|8[0-5]\\d{3}|86[0-3]\\d\\d|86400)\\s*s?|0*(\\d{1,3}|1[0-3]\\d\\d|14[0-3]\\d|1440)\\s*m|0*(1?\\d|2[0-4])\\s*h|0*[01]\\s*d|[Oo][Ff][Ff]|[Ff][Aa][Ll][Ss][Ee]|[Nn][Oo])\\s*$",
+              "patternErrorMessage": "Write a duration from a second to a day (10s, 1m)",
+              "type": "string"
+            },
+            {
+              "maximum": 86400,
+              "minimum": 1,
+              "type": "integer"
+            }
+          ],
+          "default": 10,
+          "description": "A query is stopped after this time, `10s` by default. Never more than the datasource's `timeout`",
+          "title": "Timeout"
+        }
+      },
+      "required": [
+        "time",
+        "key",
+        "longest"
+      ],
+      "title": "ExploreDef",
+      "type": "object"
+    },
     "FieldDef": {
       "allOf": [
         {
@@ -4577,6 +4663,18 @@
       ],
       "default": null,
       "description": "The fields that link two nodes: offers the Graph view"
+    },
+    "explore": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/ExploreDef"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Lets readers look for rows of a large table, such as a log, on a page of its own"
     },
     "gantt": {
       "anyOf": [

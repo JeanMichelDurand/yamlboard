@@ -100,6 +100,21 @@ def test_each_chart_type_with_two_measures(folder, names, split):
         seen[shape] = kind
 
 
+@pytest.mark.parametrize("more", [{}, {"split_first": True}])
+def test_the_title_of_an_axis_of_two_measures_leaves_the_chart_its_height(folder, more):
+    """Upright, a long one was higher than the chart: Vega then gave the marks a height of zero."""
+    write(folder, True, [{"field": f, "aggregation": "sum"} for f in "nm"])
+    doc = yaml.safe_load((folder / "r.yml").read_text())
+    doc["view"].update(more)
+    (folder / "r.yml").write_text(yaml.safe_dump(doc))
+    (folder / "dashboards").mkdir()
+    (folder / "dashboards" / "d.json").write_text(json.dumps({"yamlboard_dashboard": 1, "name": "D", "grid": {"height": 400}, "cells": [{"report": "r"}]}))
+    at = AppTest.from_file(str(APP), default_timeout=60).run()
+    assert [s["config"]["axisY"]["titleLimit"] for s in drawn(at)] == [150]
+    at.switch_page("board_pages/dashboard.py").run()
+    assert not at.exception and all(0 < s["config"]["axisY"]["titleLimit"] <= 200 for s in drawn(at)) and drawn(at)
+
+
 @pytest.mark.parametrize("name", ["sum", "avg", "count_distinct", "median"])
 def test_each_chart_type_on_a_dashboard(folder, name):
     write(folder, True, [{"field": "n", "aggregation": name}])

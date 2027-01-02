@@ -491,6 +491,15 @@ def still(fn: Callable[..., Any]) -> Callable[..., Any]:
     return run
 
 
+def since_the_minute() -> timedelta:
+    """What ``now`` leaves out: the seconds since its minute began, rounded up. None when the clock is set."""
+    if frozen() or held():
+        return timedelta()
+    late = datetime.now(timezone.utc).replace(tzinfo=None) - now()
+    whole = timedelta(seconds=late // timedelta(seconds=1) + 1)
+    return whole if timedelta() < whole <= timedelta(minutes=1) else timedelta()
+
+
 def period_now(zone: str | None = None) -> datetime:
     """``now``, or the instant that stands for it (``holding``): where a period ends."""
     return held() or now(zone)

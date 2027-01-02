@@ -1,1 +1,1 @@
-yamlboard==1.18.0
+yamlboard==1.19.0

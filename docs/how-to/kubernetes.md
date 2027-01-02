@@ -56,7 +56,7 @@ List your files in `kustomization.yaml`: they become a ConfigMap, and a changed 
 1 MiB at most, and no subfolders. For more, build an image of your own and remove the `reports` volume and its mount:
 
 ```dockerfile
-FROM ghcr.io/jeanmicheldurand/yamlboard:1.18.0
+FROM ghcr.io/jeanmicheldurand/yamlboard:1.19.0
 COPY reports /reports
 ```
 

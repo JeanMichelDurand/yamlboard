@@ -91,7 +91,7 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::123456789012:role/deploy-reports
           aws-region: eu-west-1
-      - uses: JeanMichelDurand/yamlboard@v1.18.0
+      - uses: JeanMichelDurand/yamlboard@v1.19.0
         with:
           reports: reports
           extras: auth,s3
@@ -114,7 +114,7 @@ deploy-reports:
   variables:
     GIT_DEPTH: 0                     # the whole history
   script:
-    - python -m pip install "yamlboard[auth,s3]==1.18.0"
+    - python -m pip install "yamlboard[auth,s3]==1.19.0"
     - yamlboard deploy reports s3://acme-boards/sales.zip
 ```
 
