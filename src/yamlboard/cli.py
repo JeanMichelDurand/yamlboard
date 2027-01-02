@@ -190,6 +190,12 @@ def _validate(args: argparse.Namespace) -> int:
     errors += [(r.path, p) for r in ws.reports.values() for p in _link_problems(r, ws.reports)]
     for found, say in zip(_datasource_versions(ws.datasources), (errors, warnings), strict=True):
         say += [(str(ws.datasources_file), p) for p in found]
+    if board_file and (weeks.prepare.dashboards or weeks.prepare.reports):
+        from yamlboard import dashboards, prepare
+
+        for found, say in zip(prepare.problems(weeks.prepare, ws.reports, dashboards.load_dir(Path(args.reports) / "dashboards")[0],
+                                               {k: ws.url(r) for k, r in ws.reports.items()}), (errors, warnings), strict=True):
+            say += [(str(board_file), p) for p in found]
     _validate_alerts(ws, args, errors, warnings)
     if args.strict:
         from yamlboard import strict

@@ -564,6 +564,16 @@ What `board.yml` holds.
 | `dates` | `2026-12-31` or `31/12/2026` or `31.12.2026` or `31-12-2026` or `12/31/2026` or `2026/12/31` | none | How a day is written, by example. Default: the region's, else the language's |
 | `money` | `€1` or `€ 1` or `1 €` | none | Where the sign of a currency goes, by example, whatever the currency (a field's `currency`). Default: the region's, else the language's |
 | `time_zone` | text | none | Where the board counts its days, hours and "today", by its name in the IANA list: `Europe/Paris`, `America/New_York`. Default: UTC |
+| `prepare` | [prepare](#prepare) | its keys' defaults | The pages whose results are read as soon as new data is there, before anybody opens them: the dashboards first, each list in its order. Their reports need a `version`. See [Cache query results](../how-to/cache.md) |
+
+## prepare {#prepare}
+
+The pages that the board reads ahead (`prepare`).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `dashboards` | list of text | none | Dashboards of the folder, by name, as the board lists them |
+| `reports` | list of text | none | Reports, by `id` |
 
 ## access.yml {#accessyml}
 

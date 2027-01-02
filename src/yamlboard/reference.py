@@ -64,6 +64,7 @@ MODELS: tuple[tuple[type[BaseModel], str, str], ...] = (
     (rest.Basic, "NAME.auth, type: basic", "auth-basic"),
     (rest.OAuth2, "NAME.auth, type: oauth2", "auth-oauth2"),
     (region.Board, "board.yml", "boardyml"),
+    (region.Prepare, "prepare", "prepare"),
     (access.Access, "access.yml", "accessyml"),
     (access.Embed, "embed[]", "embed"),
     (access.Who, "Who: allow and each right", "who"),
