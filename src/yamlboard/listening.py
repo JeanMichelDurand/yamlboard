@@ -10,6 +10,8 @@ import socket
 import sys
 from typing import Any
 
+from yamlboard.compressed import Compressed
+
 PAGES = ("yamlboard.board", "yamlboard.report_page", "yamlboard.dashboards")
 
 
@@ -21,8 +23,8 @@ def load() -> None:
             importlib.import_module(name)
 
 
-def no_delay() -> None:
-    """Send small answers at once (``TCP_NODELAY``), on every connection of Streamlit's server.
+def set_up_server() -> None:
+    """Send small answers at once (``TCP_NODELAY``), on every connection of Streamlit's server, and its files compressed.
 
     Streamlit 1.61 to 1.69 makes its listening socket without naming TCP, and asyncio then leaves the option off: the system
     holds back the end of each answer until the browser has acknowledged its start. A file of a few bytes took 44 ms in
@@ -37,19 +39,22 @@ def no_delay() -> None:
 
         startup: Any = Server.startup
         fits = inspect.iscoroutinefunction(startup) and "sockets" in inspect.signature(startup).parameters
-    except (ImportError, AttributeError):
+    except (ImportError, AttributeError, TypeError, ValueError):
         fits = False
     if not fits:
-        print("yamlboard: this version of Streamlit's server is not known: the first visit may be slower (TCP_NODELAY not set)",
+        print("yamlboard: this version of Streamlit's server is not known: the first visit may be slower (TCP_NODELAY not set, files not compressed)",
               file=sys.stderr)
         return
 
     @functools.wraps(startup)
-    async def with_no_delay(self: Any, sockets: list[socket.socket] | None = None) -> None:
+    async def set_up(self: Any, sockets: list[socket.socket] | None = None) -> None:
         for s in sockets or ():  # none: uvicorn opens its own, and names TCP
             if s.family in (socket.AF_INET, socket.AF_INET6):  # else a Unix socket, which has no such option
                 with contextlib.suppress(OSError):  # the board serves without it too
                     s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        config = getattr(self, "config", None)
+        if app := getattr(config, "loaded_app", None):  # what each connection is given; else the files go as they are
+            config.loaded_app = Compressed(app)
         await startup(self, sockets=sockets)
 
-    Server.startup = with_no_delay  # type: ignore[method-assign]
+    Server.startup = set_up  # type: ignore[method-assign]

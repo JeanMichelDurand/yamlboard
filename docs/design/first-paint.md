@@ -1,6 +1,6 @@
 # The charts on screen first, and a first visit within a second
 
-Status: measured and designed on 2027-01-02, for yamlboard 1.18. Patches 1 to 4 are built, and Plotly's charts are kept; the figures of this page are those of the trials.
+Status: measured and designed on 2027-01-02, for yamlboard 1.18. Patches 1 to 4 and 6 are built, and Plotly's charts are kept; the figures of this page are those of the trials.
 
 The target, from the click to the last chart **on screen**: under 200 ms for 95 openings in 100 when the data is ready, never
 more than a second.

@@ -22,8 +22,11 @@
   make of it; `--runner.magicEnabled=true`, its variable or Streamlit's `config.toml` turns it on again. Medians of 7 and 5 visits, Chromium and
   the board on one machine (4 CPUs, Intel Xeon, Linux), Streamlit 1.64. Not measured over a real network, on Windows or on macOS. A board started with
   `streamlit run` keeps Streamlit's ways. See `docs/reference/load.md`.
+- **Streamlit's scripts and styles are sent compressed**: a first visit loads 1.8 MiB in place of 5.25. On a network simulated at 20 Mbit/s with 40 ms of delay, it
+  takes 1.8 s in place of 2.9. `yamlboard run` and `yamlboard dev` compress each file once and keep it in memory; a proxy that compresses leaves them as they
+  are (tried with nginx).
 - **The first reader after a start no longer waits for the board to load its libraries.** `yamlboard run` and `yamlboard dev` load them before they
-  answer: that first visit takes 780 ms in place of 1,471, and the board answers, its health check too, after 1.2 s in place of 0.5. A board nobody
+  answer: that first visit, which also finds no file compressed yet, takes 854 ms in place of 1,471, and the board answers, its health check too, after 1.2 s in place of 0.5. A board nobody
   has opened yet takes 238 MiB in place of 70. Same machine, medians of 3 starts.
 
 ## 1.17.0 (2027-01-02)

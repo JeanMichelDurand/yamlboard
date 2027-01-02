@@ -70,5 +70,4 @@ volumes:
 - Several containers behind a load balancer: see [Run several replicas on Kubernetes](kubernetes.md).
 - Put the board behind a TLS proxy for sign-in: the `redirect_uri` of `secrets.toml` is the public address plus
   `/oauth2callback`.
-- Let that proxy compress JavaScript and CSS, which the board sends as they are: a first visit then loads 1.8 MiB in place of 5.25. On a network
-  simulated at 20 Mbit/s, it took 1.8 s in place of 2.9 ([A first visit](../reference/load.md#a-first-visit)).
+- That proxy need not compress Streamlit's JavaScript and CSS: the board does ([A first visit](../reference/load.md#a-first-visit)).

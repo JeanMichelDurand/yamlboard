@@ -3,6 +3,7 @@
 import ast
 import asyncio
 import contextlib
+import gzip
 import os
 import socket
 import ssl
@@ -16,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import streamlit
 
 from tests.conftest import EXAMPLES
 from yamlboard import cli, listening
@@ -47,6 +49,19 @@ def asked(address: str, port: int, secure: bool, then: Callable[[socket.socket],
         s.sendall(b"GET /_stcore/health HTTP/1.1\r\nHost: localhost\r\n\r\n")
         assert s.recv(100).startswith(b"HTTP/1.1 200")
         return then(s)
+
+
+LARGEST = max((Path(streamlit.__file__).parent / "static" / "static" / "js").glob("*.js"), key=lambda p: p.stat().st_size)
+
+
+def script(address: str, port: int, secure: bool, coding: str) -> bytes:
+    """One of Streamlit's files as the board sends it, which must be compressed for who takes it, and for them alone."""
+    with (socket.create_connection((address, port), timeout=30) as plain,
+          ssl._create_unverified_context().wrap_socket(plain) if secure else contextlib.nullcontext(plain) as s):
+        s.sendall(f"GET /static/js/{LARGEST.name} HTTP/1.1\r\nHost: localhost\r\nAccept-Encoding: {coding}\r\nConnection: close\r\n\r\n".encode())
+        head, _, body = b"".join(iter(lambda: s.recv(65536), b"")).partition(b"\r\n\r\n")
+    assert (b"content-encoding: gzip" in head.lower()) is (coding == "gzip")
+    return gzip.decompress(body) if coding == "gzip" else body
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="seen on Linux only: an accepted connection takes the listening socket's option")
@@ -88,6 +103,7 @@ def test_every_connection_sends_small_answers_at_once(monkeypatch, tmp_path, com
                 return said.split()[1]
 
             assert int(asked(address, port, secure, no_delay))
+            assert script(address, port, secure, "gzip") == script(address, port, secure, "identity") == LARGEST.read_bytes()
         finally:
             process.kill()
     assert "not known" not in (tmp_path / "err.txt").read_text("utf-8")
@@ -116,7 +132,7 @@ def test_a_server_that_changed_is_left_as_it_is(monkeypatch, capsys):
         """Without its sockets."""
 
     monkeypatch.setattr(Server, "startup", startup)
-    listening.no_delay()
+    listening.set_up_server()
     assert Server.startup is startup
     assert capsys.readouterr().err.count("TCP_NODELAY not set") == 1
 
@@ -130,7 +146,7 @@ def test_a_socket_that_is_not_tcp_and_none_are_passed_on(monkeypatch):
         seen.append(sockets)
 
     monkeypatch.setattr(Server, "startup", startup)
-    listening.no_delay()
+    listening.set_up_server()
     a, b = socket.socketpair()
     with a, b:
         asyncio.run(Server.startup(None, sockets=[a]))

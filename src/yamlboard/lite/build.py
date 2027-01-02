@@ -29,7 +29,7 @@ SERVER_ONLY = {"__main__.py", "access.py", "answers.py", "app.py", "audit.py", "
                "dashboard_figures.py", "dashboard_mail.py", "send_cmd.py", "reader_alerts.py", "reader_alerts_pg.py",
                "reader_alerts_form.py", "reader_alerts_run.py", "theme_check.py", "history.py", "history_dialog.py", "forge.py",
                "propose.py", "propose_dialog.py", "changes.py", "comment.py", "unsaved.py", "connections.py",
-               "datasource_form.py", "bundle.py", "places.py", "deployed.py", "deploy.py", "listening.py", "first_screen.py"}
+               "datasource_form.py", "bundle.py", "places.py", "deployed.py", "deploy.py", "listening.py", "first_screen.py", "compressed.py"}
 
 
 def streamlit_config() -> dict[str, str]:
