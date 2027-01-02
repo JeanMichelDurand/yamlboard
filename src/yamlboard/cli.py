@@ -680,7 +680,10 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]], o
             continue
         failed += _choices_errors(report, ws, values, probe_only=args.probe_only)
         if report.explore and not args.probe_only:
-            wrong, unclear = _explore_errors(report, ws, values, cmap)
+            try:
+                wrong, unclear = _explore_errors(report, ws, values, cmap)
+            except Exception as e:  # noqa: BLE001 — the page's own failure, reported with the others
+                wrong, unclear = [Said(f"explore: {(said := _failure(e, _plain(redact(str(e))), 'explore'))}", ("explore",), bare=f"explore: {said.bare}")], []
             failed += wrong
             warnings += [(report.path, under(f"report {report.id!r}: ", n)) for n in unclear]
         if failed:

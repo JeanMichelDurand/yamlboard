@@ -87,7 +87,7 @@ def test_the_sql_takes_the_period_itself():
         read(parameters=[{"name": "since", "type": "date"}, {"name": "until", "type": "timestamp"}])
 
 
-@pytest.mark.parametrize("value", ["yes", True, ["at"], {"colour": "red"}, {}])
+@pytest.mark.parametrize("value", ["yes", True, ["at"], {"colour": "red"}, {}, {"search": True}, {"timeout": "never"}])
 def test_an_explore_of_an_older_report_stays_ignored_and_is_said(value, tmp_path, capsys):
     assert read(explore=value).explore is None
     main(["validate", folder(tmp_path, "duckdb:///x.duckdb", explore=value)])
@@ -189,13 +189,13 @@ def test_each_statement_holds_the_reader_s_rights_and_the_period_and_no_value(na
     typed = "O'Hara 50%"
     chosen = [q.Filter("service", "in", ("pay'ments",)), q.Filter("customer", "not_in", (4812,))]
     v = look(r, d, filters=chosen, search=typed, params={"reader_regions": q.ReaderValues(("no'rth", "south"))})
-    past = explore.Place(DAY.replace(hour=5, microsecond=123456), "k'ey", ("k'ey", "other'"))
+    past = explore.Place(DAY.replace(hour=5, microsecond=123456), "k'ey")
     for s in (explore.bars(v).statement, explore.rows(v), explore.rows(v, past), explore.rows(v, past, older=False), explore.not_told_apart(v)):
         assert "logged >= :since and logged < :until and region in (:yb_r_regions_0, :yb_r_regions_1)" in s.sql
         assert [s.binds[f"yb_r_regions_{i}"] for i in (0, 1)] == ["no'rth", "south"]
         col = d.column(d.ref("logged"))
         assert re.search(rf"\n\) yb_base\nWHERE {re.escape(col)} >= (:yb_\d+)\n  AND {re.escape(col)} < (:yb_\d+)\n", s.sql)
-        assert not re.search("Hara|ments|4812|north|k'ey|other|05:00|2026", s.sql)
+        assert not re.search("Hara|ments|4812|north|k'ey|05:00|2026", s.sql)
         assert {"pay'ments", 4812} <= set(s.binds.values())
         assert all(k.startswith(q.SEARCH_BIND) for k, x in s.binds.items() if "Hara" in str(x)) and any("Hara" in str(x) for x in s.binds.values())
         assert not re.search("offset [1-9]", s.sql, re.IGNORECASE)
@@ -211,11 +211,11 @@ def test_the_rows_after_one_are_bounded_by_the_time_alone_first():
     assert "AND logged >= :yb_0\n" in s.sql and "(logged > :yb_1 OR id > :yb_2 OR id IS NULL)" in s.sql and "ORDER BY logged ASC, id ASC" in s.sql
 
 
-def test_oracle_s_instants_keep_their_fractions():
-    past = explore.Place(DAY.replace(microsecond=123456), 5)
-    s = explore.rows(look(read(), "oracle"), past)
-    assert s.sql.count("""TO_TIMESTAMP(:yb_""") == 2 and s.binds["yb_0"] == "2026-12-01T00.00.00.123456"
-    assert "TO_TIMESTAMP" not in explore.rows(look(read(), "oracle"), explore.Place(DAY, 5)).sql  # an index on a DATE column serves it
+def test_oracle_s_instants_keep_their_fractions_and_an_index_on_a_date_serves():
+    """A date column has no fractions: beside the exact bounds, those of the whole seconds around are bound as they are."""
+    s = explore.rows(look(read(), "oracle"), explore.Place(DAY.replace(microsecond=123456), 5))
+    assert (s.binds["yb_0"], s.binds["yb_1"]) == ("2026-12-01T00.00.00.123455", "2026-12-01T00.00.00.123457") and "TO_TIMESTAMP(:yb_0, " in s.sql
+    assert (s.binds["yb_2"], s.binds["yb_3"]) == (DAY, DAY + timedelta(seconds=1)) and "\n  AND logged <= :yb_3\n" in s.sql and "logged >= :yb_2 AND" in s.sql
 
 
 # --- run ---------------------------------------------------------------------------------------------------------------------
@@ -230,8 +230,7 @@ def every_page(r, engine, cmap, limit, filters=(), until=DAY + timedelta(days=1)
         got += page
         if len(df) <= limit:
             break
-        past = explore.place(v, got)
-        assert len(explore.rows(v, past).binds) < explore.BESIDE + 10
+        past = explore.place(v, page)
     newer = []
     if back:
         past = explore.place(v, got[-1:], older=False)
@@ -240,7 +239,7 @@ def every_page(r, engine, cmap, limit, filters=(), until=DAY + timedelta(days=1)
             newer += list(zip(df["logged"][:limit], df["id"][:limit], strict=True))
             if len(df) <= limit:
                 break
-            past = explore.place(v, newer[::-1] + got[-1:], older=False)
+            past = explore.place(v, newer[::-1], older=False)
     return [k for _, k in got], [k for _, k in newer]
 
 
@@ -270,7 +269,7 @@ def server(request, tmp_path_factory):
 
 @pytest.mark.parametrize("limit", [7, 50, 129, 1000])
 def test_every_row_once_whatever_the_page(server, limit):
-    """130 rows of one instant are more than are left out one by one, and a page can end among them."""
+    """130 rows of one instant: a page can end among them."""
     r = read(SQL.replace("app_log", "yb_explore_rows") + " or logged is null")  # a row without a time is in no period, whatever the SQL says
     engine = engine_for(server)
     cmap = columns_for(engine, r, {"since": DAY, "until": DAY + timedelta(days=1)})
@@ -338,6 +337,24 @@ def test_rows_100_ns_apart_are_all_read(duck):
     engine, r = engine_for(duck("timestamp_ns", rows)), read()
     cmap = columns_for(engine, r, {"since": DAY, "until": DAY + timedelta(days=1)})
     assert every_page(r, engine, cmap, 7)[0] == [i for _, i in reversed(rows)]
+
+
+DRIVERS = {"as it is": (timedelta(microseconds=1), 1), "as SQL Server's": (timedelta(milliseconds=1), 1000)}
+
+
+@pytest.mark.parametrize("driver", DRIVERS)
+@pytest.mark.parametrize("apart, limit", [(3, 50), (5000, 50), (5000, 7), (0, 50)])
+def test_hundreds_of_rows_that_python_sees_at_one_time(duck, monkeypatch, driver, apart, limit):
+    """``apart`` nanoseconds. A driver that gives milliseconds, as SQL Server's does of a `datetime`, is simulated, rounding up too."""
+    rows = [(f"2026-12-01 05:00:00.{n * apart:09d}", (n * 37) % 300) for n in range(300)]
+    engine, r = engine_for(duck("timestamp_ns", rows)), read()
+    blur, step = DRIVERS[driver]
+    monkeypatch.setattr(type(dialect_of(engine)), "blur", blur)
+    real = explore._read
+    monkeypatch.setattr(explore, "_read", lambda at: real(at) if step == 1 else DAY + timedelta(milliseconds=round((real(at) - DAY) / timedelta(milliseconds=1))))
+    cmap = columns_for(engine, r, {"since": DAY, "until": DAY + timedelta(days=1)})
+    got, newer = every_page(r, engine, cmap, limit)
+    assert got == ([i for _, i in reversed(rows)] if apart else list(range(299, -1, -1))) and newer == got[:-1][::-1]
 
 
 @pytest.mark.parametrize("rows", [[(DAY, i if i % 3 else None) for i in range(30)], [(DAY, i if i != 50 else None) for i in range(400)]])
@@ -448,6 +465,20 @@ def test_check_says_what_it_did_not_prove(duck, tmp_path, capsys):
     main(["check", where, *WHEN])
     said = capsys.readouterr()
     assert "a reader without values, who has no row" in said.out + said.err
+
+
+@pytest.mark.parametrize("more, options, said", [
+    ({"rules": [{"param": "since", "rule": "min", "value": "2020-01-01"}]}, [], None), ({"rules": [{"param": "until", "rule": "max", "value": "2030-01-01"}]}, [], None),
+    ({}, ["-p", "since=2026-01-01T00:00:00Z"], "explore: the period is longer than 7d"),
+    ({"sql": "select cast(logged as varchar) as logged, id, customer, service, message, secret from app_log where logged >= :since and logged < :until"}, [], "explore: ")])
+def test_check_goes_on_to_the_next_report(duck, tmp_path, capsys, more, options, said):
+    """A rule of the report is not for the two years that ``check`` tries; what the page would refuse is the report's error."""
+    where = folder(tmp_path, duck("timestamp", logged()), **more)
+    (tmp_path / "other.yml").write_text(text(id="zz_other"))
+    code = main(["check", where, *WHEN, *(x.replace("since=", "app_log:since=") for x in options)])
+    got = capsys.readouterr()
+    assert "ok     zz_other" in got.out and "Traceback" not in got.out + got.err
+    assert (code, "ok     app_log" in got.out) == ((1, False) if said else (0, True)) and (said or "") in got.err
 
 
 def test_check_stops_a_query_at_explore_s_own_limit(duck, tmp_path, capsys):

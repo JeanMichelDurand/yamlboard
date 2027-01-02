@@ -25,7 +25,6 @@ from yamlboard.schema import Aggregation, ExploreDef, FieldDef, Grain, Match, Pa
 
 MAX_BARS = 120  # and one more where the period begins inside the first
 PAGE, MAX_ROWS = 100, 1000
-BESIDE = 100  # the rows of one instant that are left out one by one; with more of them, those after the last one by the key
 _MINUTE, _HOUR, _DAY = timedelta(minutes=1), timedelta(hours=1), timedelta(days=1)
 STEPS = (*(n * _MINUTE for n in (1, 2, 5, 10, 15, 30)), *(n * _HOUR for n in (1, 2, 3, 6, 12)), _DAY, 7 * _DAY)
 
@@ -208,22 +207,18 @@ def bars(look: Look) -> Bars:
 
 @dataclass(frozen=True)
 class Place:
-    """A row, by its time and its key, to read on from. ``beside``: the keys of the rows already shown that have the same time or nearly (``place``)."""
+    """A row, by its time and its key, to read on from."""
 
-    at: datetime
+    at: datetime  # as Python has it: the database's can be a little off it (``Dialect.blur``)
     key: Any
-    beside: tuple[Any, ...] = ()
 
 
 def place(look: Look, shown: Sequence[tuple[Any, Any]], older: bool = True) -> Place:
-    """Where to read on from after the rows ``shown``, their (time, key), the newest first: all those of the page, or one of them that is missing
-    here and has the time of the last one would come again."""
+    """Where to read on from after the rows ``shown``, a page's (time, key), the newest first."""
     if any(pd.isna(k) for _, k in shown):
         raise NotAllowed(f"explore.key: a row has no {_explored(look.report).key!r}, so the rows after it cannot be told from those before")
     at, key = shown[-1 if older else 0]
-    at = _read(at)
-    near = [k for t, k in shown if abs(_read(t) - at) <= look.dialect.blur]
-    return Place(at, key, tuple(near) if len(near) <= BESIDE else ())
+    return Place(_read(at), key)
 
 
 def columns(report: Report) -> list[str]:
@@ -244,13 +239,18 @@ def rows(look: Look, past: Place | None = None, older: bool = True, limit: int =
     more = []
     if past:
         # The bound on the time alone is what an index or a partition serves: with the OR by itself, PostgreSQL reads the whole period.
-        lo, hi = _bind(b, past.at), _bind(b, past.at + d.blur)
-        keyed = b.report.field_map[e.key]
-        if past.beside:
-            rest = b._in(keyed, past.beside, negate=True)
-        else:
-            rest = f"{key} {'<' if older else '>'} {b.bind(b._value(keyed, past.key))} OR {key} IS NULL"  # shown, and then refused (``place``), not missed
-        more = [f"{at} <= {hi}", f"({at} < {lo} OR {rest})"] if older else [f"{at} >= {lo}", f"({at} > {hi} OR {rest})"]
+        start, end = past.at - d.blur, past.at + d.blur
+        lo, hi = _bind(b, start), _bind(b, end)
+        from_, to = [f"{at} >= {lo}"], [f"{at} <= {hi}"]
+        if d.binds_seconds:  # Oracle: an index on a DATE column serves a time without fractions alone
+            from_.append(f"{at} >= {b.bind(start.replace(microsecond=0))}")
+            to.append(f"{at} <= {b.bind(end.replace(microsecond=0) + timedelta(seconds=1))}")
+        own, before = b.bind(b._value(b.report.field_map[e.key], past.key)), "<" if older else ">"
+        after = f"{key} {before} {own} OR {key} IS NULL"  # without a key: shown, and then refused (``place``), not missed
+        if d.blur:  # the time of that row as the database has it, which Python has lost
+            exact = f"(SELECT min({at}) {b.source()}\nWHERE {key} = {own} AND {' AND '.join([*from_, *to])})"
+            after = f"{at} {before} {exact} OR ({at} = {exact} AND ({after}))"
+        more = [*(to if older else from_), f"({at} {before} {lo if older else hi} OR {after})"]
     cols = ", ".join(f"{b.col(name)} AS {d.quote(name)}" for name in columns(look.report))
     way = "DESC" if older else "ASC"
     sql = [f"SELECT {cols}", b.source(), look._where(b, field, since, until, more), f"ORDER BY {at} {way}, {key} {way}", d.limit(limit + 1, ordered=True)]
@@ -268,7 +268,7 @@ def outside(report: Report, dialect: Dialect, params: Mapping[str, Any], at: dat
     the period on that side. With nothing around it, so that it is the SQL that answers."""
     r = period_of(report)
     given = {n: report.param_map[n].typed(at + late) for n, late in ((r.start, timedelta(0)), (r.end, _HOUR))}
-    b = _Builder(report, dialect, {**params, **given}, None)
+    b = _Builder(report.model_copy(update={"rules": ()}), dialect, {**params, **given}, None)  # which could refuse these years
     return Statement(f"SELECT 1 AS {dialect.quote('n')}\n{b.source()}\n{dialect.limit(1)}", b.binds)
 
 

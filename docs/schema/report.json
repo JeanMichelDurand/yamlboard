@@ -1152,7 +1152,7 @@
           "type": "string"
         },
         "key": {
-          "description": "The column that tells apart two rows of the same instant: a text or an integer, never empty, and never twice in one instant, or rows are missed from one page to the next",
+          "description": "The column that tells apart two rows of the same instant: a text or an integer, never empty, and never twice in the same millisecond, or rows are missed from one page to the next: an id that comes once is best",
           "title": "Key",
           "type": "string"
         },

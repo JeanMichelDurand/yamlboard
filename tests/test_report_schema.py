@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from yamlboard import report_schema
 from yamlboard.cli import main
-from yamlboard.schema import ChoicesDef, ExploreDef, Report, ReportError, parse_report
+from yamlboard.schema import ChoicesDef, Report, ReportError, parse_report
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLISHED = ROOT / "docs" / "schema" / "report.json"
@@ -192,7 +192,7 @@ def _tolerated(key, value) -> bool:
     if key == "multiple":  # the same
         return value is not True
     if key == "explore":  # the same, before 1.19
-        return not isinstance(value, dict) or not set(value) & set(ExploreDef.model_fields)
+        return not isinstance(value, dict) or not set(value) & {"time", "key", "longest"}
     if key == "choices":
         return not isinstance(value, dict) or not set(value) & set(ChoicesDef.model_fields)
     if key in ("rights", "right"):

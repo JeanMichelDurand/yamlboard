@@ -140,11 +140,10 @@ What these limits do not do:
   A row in the first answer: `at < :until` is missing. In the second: `at >= :since` is. Such a report is refused. A table with no row in the period, or a report with `:reader_…`, proves nothing, and `check` says so.
 - **The period is also around the `sql`**, in every statement. It costs nothing more, and a row outside the period, or without a time, is never shown or counted, whatever the `sql` does.
 - **No new way to cut time.** The database counts by minute, hour or day, as for any chart, in the board's time zone, and the page adds them up into bars of 15 minutes or 6 hours. At most some 3,600 rows come back. So no bar is shorter than a minute.
-- **The next page** reads `at <= :at and (at < :at or …)`. The first part alone is what an index serves. The second leaves out, by their key, the rows already shown that have the time of the last one; when there are more than
-  100 of them, it takes those with a smaller key.
-- **Some clocks are finer than Python's**, which stops at the microsecond: Snowflake's, ClickHouse's, Trino's, SQL Server's, DuckDB's `TIMESTAMP_NS`. The bound is then moved by as much, or rows written in one batch would be lost
-  between two pages. Tried on DuckDB: rows 100 ns apart, seven to a page, are all read. In SQLite a time is a text, which can be written in several ways for the same instant: the same answer.
-- **The `key` is never empty, and never twice in one instant.** `check` looks for both. A page that shows a row without a key refuses to go on, and says why, rather than miss some. Two rows of one instant with the same key cannot be told
+- **The next page** reads `at <= :at and (at < :at or …)`. The first part alone is what an index serves. The second leaves out, by their key, the rows of the same instant that came before it.
+- **Some clocks are finer than Python's**, which stops at the microsecond: Snowflake's, ClickHouse's, Trino's, SQL Server's, DuckDB's `TIMESTAMP_NS`. Python's time of the last row is then a little off,
+  and rows written in one batch would be lost between two pages. So the statement asks the database for that row's own time, by its key, in the microsecond around it, and compares with that. Tried on DuckDB: rows 100 ns apart, seven to a page, are all read. In SQLite a time is a text, which can be written in several ways for the same instant: the same answer.
+- **The `key` is never empty, and never twice in the same millisecond**, which is the most that a database's time can be off Python's. `check` looks for a row without one, and for two of exactly the same instant. A page that shows a row without a key refuses to go on, and says why, rather than miss some. Two rows of one instant with the same key cannot be told
   apart when the page is read: one of them can be missed.
 - **`last 7 days` in the week when the clocks go back** has an hour more. It is still 7 days.
 - Run on DuckDB, SQLite, PostgreSQL and MariaDB. Oracle's test runs in CI. For the other databases, the SQL was only read.

@@ -84,8 +84,8 @@ class Dialect:
     timed_dates = False  # whether a DATE column can hold a time of day
     binds_seconds = False  # whether a datetime loses its fractions of a second on its way to the database
 
-    # How far an instant of the database can be after the one its driver hands over: a column finer than Python's microsecond is cut to it.
-    # ``explore.rows`` reads on from an instant, and would miss lines without it.
+    # How far an instant of the database can be from the one its driver hands over: a column finer than Python's microsecond is cut to it. Zero:
+    # the same. ``explore.rows`` reads on from an instant, and asks the database for its own within that distance.
     blur = timedelta(0)
 
     def instant(self, value: datetime) -> tuple[str, Any]:
@@ -686,6 +686,8 @@ class Oracle(Dialect):
     def fold(self, ident: str) -> str:
         return ident.upper()
 
+    blur = timedelta(microseconds=1)  # TIMESTAMP(9)
+
     def instant(self, value: datetime) -> tuple[str, Any]:
         # Bound as it is, it loses its fractions (``binds_seconds``). Without any, it stays so: an index on a DATE column serves it.
         if not value.microsecond:
@@ -851,7 +853,7 @@ class SQLite(Dialect):
     blur = timedelta(microseconds=1)
 
     def instant(self, value: datetime) -> tuple[str, Any]:
-        # Texts of one instant: 05:00:00 and 05:00:00.000000. The shortest is not after the others, and with ``blur`` not before.
+        # One instant can be written 05:00:00 and 05:00:00.000000: the shortest is not after the others.
         return "{}", str(value).rstrip("0").rstrip(".") if value.microsecond else str(value)
 
     def other_errors(self) -> tuple[type[Exception], ...]:

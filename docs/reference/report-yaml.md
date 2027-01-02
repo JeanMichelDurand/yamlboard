@@ -301,7 +301,7 @@ Lets readers look for rows: a stretch of time, a text, a value kept or left out,
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `time` | text | required | The timestamp column that puts the rows in order |
-| `key` | text | required | The column that tells apart two rows of the same instant: a text or an integer, never empty, and never twice in one instant, or rows are missed from one page to the next |
+| `key` | text | required | The column that tells apart two rows of the same instant: a text or an integer, never empty, and never twice in the same millisecond, or rows are missed from one page to the next: an id that comes once is best |
 | `search` | list of text | none | The text columns of the search box. None: no box |
 | `longest` | integer | required | The longest period a reader may ask for: `24h`, `7d`; 366 days at most. The report's `sql` must limit its rows to that period itself, with the two parameters of its range. A `max_days` or `max_hours` of `rules` still applies: the shorter wins |
 | `longest_for` | mapping of text to integer | none | Columns that allow a longer period to a query that keeps one value of the column: `{order_id: 30d}`. For a column that has an index in the database, which yamlboard cannot check |

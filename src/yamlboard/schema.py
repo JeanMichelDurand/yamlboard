@@ -463,7 +463,7 @@ class ExploreDef(BaseModel):
 
     time: str = F(description="The timestamp column that puts the rows in order")
     key: str = F(description="The column that tells apart two rows of the same instant: a text or an integer, never empty, and never twice in "
-                        "one instant, or rows are missed from one page to the next")
+                        "the same millisecond, or rows are missed from one page to the next: an id that comes once is best")
     search: tuple[str, ...] = F((), description="The text columns of the search box. None: no box")
     longest: int = F(description="The longest period a reader may ask for: `24h`, `7d`; 366 days at most. The report's `sql` must limit its rows to "
                                  "that period itself, with the two parameters of its range. A `max_days` or `max_hours` of `rules` still applies: the shorter wins")
@@ -476,7 +476,7 @@ class ExploreDef(BaseModel):
     @classmethod
     def read(cls, v: Any) -> Any:
         """``v``, or None when it is not about this: before 1.19, the key was ignored, whatever it held."""
-        return v if isinstance(v, ExploreDef) or (isinstance(v, dict) and cls.model_fields.keys() & v.keys()) else None
+        return v if isinstance(v, ExploreDef) or (isinstance(v, dict) and v.keys() & {"time", "key", "longest"}) else None
 
     @field_validator("longest", mode="before")
     @classmethod

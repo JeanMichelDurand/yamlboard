@@ -69,7 +69,7 @@ runs as a reader with none (`IN (NULL)`, no rows), but its SQL and columns are c
 
 **A report with `explore` is asked more.** `validate` sees in the file that the `sql` uses the two parameters of the period, not that it limits its rows with them:
 `where :since is not null` uses one too. `check` proves it. It asks the `sql` for one hour of 1971 and one of 2100: a row in the answer means that a page would read the whole table, and the
-report is refused. It also runs the page's queries on the period that the page opens on, with the limit of time they have there, and looks for two rows that the `key` does not
+report is refused. So is an `sql` that always gives a row, as a fixed line in a `union all`, or an aggregate without `group by`. It also runs the page's queries on the period that the page opens on, with the limit of time they have there, and looks for two rows that the `key` does not
 tell apart. It warns when a query was stopped, and when nothing was proved: no row in the period, or a report that uses a reader's values, as `check` runs as a reader
 without any. Give a period that has rows, with `-p`.
 
