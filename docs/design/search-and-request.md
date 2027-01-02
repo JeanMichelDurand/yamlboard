@@ -194,6 +194,8 @@ So, for *Cancel*, no thread and no polling: a spinner that counts, a button, and
 - **A page that is rerun, and a closed tab** (patch 1b), say nothing to the thread that waits. But Streamlit asks the run of a page to stop in both cases, and the board reads that,
   twenty times a second while a query runs: one thread for all of them, which ends after a minute with nothing to watch. It costs 3 µs a result, cached or not. It is a private name of Streamlit, which a test reads on
   each version; a version without it would leave the queries to go on, as before.
+- **Each datasource sends its own stops**, two at a time, and one waits per statement at most. So a database that does not answer holds its own, and no other's: with several such
+  databases, two threads each, and that is the only limit.
 - **Two seconds, not at once.** The new run often asks for the same rows: it then waits for the query of the old one. Tried in Chromium on PostgreSQL: another grouping leaves one query after 2.0 s, a closed tab
   none after 2.1 s; of two readers on a dashboard, one leaves and the other's query goes on.
 - **What goes on all the same**: the query of a file being downloaded, and a detail's page when the next one is asked for, which waits for it.

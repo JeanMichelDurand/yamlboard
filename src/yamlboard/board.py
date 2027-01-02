@@ -1258,15 +1258,25 @@ def _fetch(place: q.Place, sql: str, binds: dict[str, Any], slot: tuple[int, int
 STAYS = 2.0  # seconds a statement goes on after its page is rerun, a choice: the new run may ask for the same rows, and then waits for them too
 
 
+@functools.cache
+def _unreadable() -> None:
+    """Once."""
+    log = logging.getLogger(logs.LOGGER)
+    log.warning("this version of Streamlit (%s) does not say when a page is left: its queries go on to their end", st.__version__)
+
+
 def _left(ctx: Any, replaced: bool) -> float | None:
     """For ``running.watched``: the seconds after which nobody waits for what this run of a page asks; None: its reader does. Streamlit asks a
     run to stop when the page is rerun, and when the tab is closed. ``replaced``: as soon as the same fragment is to run again, which waits
     for this run to end."""
     requests = ctx.script_requests
-    state = getattr(getattr(requests, "_state", None), "name", "")
+    if not (hasattr(requests, "_state") and hasattr(requests, "_rerun_data")):
+        _unreadable()
+        return None
+    state = requests._state.name
     if state == "STOP":
         return STAYS
-    if replaced and state == "RERUN" and set(ctx.fragment_ids_this_run or ()) & set(getattr(getattr(requests, "_rerun_data", None), "fragment_id_queue", ())):
+    if replaced and state == "RERUN" and set(ctx.fragment_ids_this_run or ()) & set(requests._rerun_data.fragment_id_queue):
         return 0
     return None
 

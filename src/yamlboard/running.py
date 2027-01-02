@@ -21,8 +21,8 @@ import itertools
 import logging
 import threading
 import time
+from collections import deque
 from collections.abc import Callable, Hashable, Iterator
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
@@ -32,7 +32,7 @@ log = logging.getLogger("yamlboard")
 AGAIN = (0.1, 0.5, 2, 5, 15)  # the seconds before a stop is sent again: six in about 23 s, then the time limit remains
 EVERY = 0.05  # seconds between two looks at the pages, while a statement runs or a stop waits: a reader who types on waits for it
 IDLE = 60  # seconds without anything to watch, after which the thread ends
-SENDERS = 4  # stops sent at once, whatever the number of statements: PostgreSQL's opens a connection, for 5 s at most
+SENDERS = 2  # stops sent at once to one datasource, whatever the number of statements: PostgreSQL's opens a connection, for 5 s at most
 _LOCK = threading.Lock()  # of all that is below, and of the questions' sets; never held while a database is called
 _OPEN: dict[bytes, _Question] = {}
 _SLOTS: dict[Hashable, _Asker] = {}
@@ -45,9 +45,12 @@ class Handle:
     connection is someone else's, and no stop reaches it. So one that ends while its stop is on the way is held until that is sent: 5 s at most
     on PostgreSQL."""
 
-    def __init__(self, stop: Callable[[], Any]) -> None:
+    def __init__(self, stop: Callable[[], Any], where: Hashable = None) -> None:
+        """``where``: the datasource, whose stops wait for one another."""
         self._stop, self._lock, self._ended, self.sent = stop, threading.Lock(), threading.Event(), False
-        self.queued = False  # a stop waits for a sender
+        self.where = where
+        self.queued = False  # a stop waits to be sent, or is on its way
+        self.times = 0  # it was sent again
 
     def stop(self) -> None:
         with self._lock:
@@ -109,15 +112,21 @@ def _leave(asker: object, question: _Question) -> list[Handle]:
 
 _WAKE = threading.Condition()  # of what is below; never held while a database, a page or ``_LOCK`` is asked
 _WATCHED: dict[Hashable, _Watch] = {}
-_AGAIN: list[tuple[float, int, Handle, int]] = []  # a heap: when a stop is sent again, and how many times it was
+_AGAIN: list[tuple[float, int, Handle]] = []  # a heap: when a stop is sent again. One line a statement at most
 _COUNT = itertools.count()
-_senders: ThreadPoolExecutor | None = None
+_LANES: dict[Hashable, _Lane] = {}  # of each datasource that has stops to send
 _looking = False  # whether the thread is there
+
+
+class _Lane:
+    def __init__(self) -> None:
+        self.waiting: deque[Handle] = deque()
+        self.threads = 0
 
 
 class _Watch:
     def __init__(self, left: Callable[[], float | None]) -> None:
-        self.left = left
+        self.left, self.told = left, False
         self.since: float | None = None
 
     def over(self, now: float) -> bool:
@@ -125,7 +134,9 @@ class _Watch:
         try:
             grace = self.left()
         except Exception as e:  # noqa: BLE001 — a page that cannot be asked keeps its statement
-            log.info("a page could not be asked whether it waits: %s", type(e).__name__)
+            if not self.told:  # not at each look
+                self.told = True
+                log.info("a page could not be asked whether it waits: %s", type(e).__name__)
             return False
         if grace is None:
             self.since = None
@@ -135,21 +146,41 @@ class _Watch:
 
 
 def _send(handle: Handle) -> None:
-    global _senders
+    """Queue a stop of ``handle``, unless one is queued or on its way. Each datasource has a queue and threads of its own, which end with
+    it: one that does not answer holds its own stops, and no other's."""
     with _WAKE:
-        if handle.queued:  # the database takes its time: one more would only wait behind
+        if handle.queued or handle.ended:
             return
+        lane = _LANES.setdefault(handle.where, _Lane())
+        if lane.threads < SENDERS:
+            try:
+                threading.Thread(target=_send_all, args=(handle.where, lane), name="yamlboard-cancel", daemon=True).start()
+                lane.threads += 1
+            except RuntimeError:  # the machine gives no more threads
+                if not lane.threads:
+                    del _LANES[handle.where]
+                    log.warning("a statement could not be cancelled: no thread to send it")
+                    return
         handle.queued = True
-        if _senders is None:
-            _senders = ThreadPoolExecutor(SENDERS, thread_name_prefix="yamlboard-cancel")
-    _senders.submit(_sent, handle)
+        lane.waiting.append(handle)
 
 
-def _sent(handle: Handle) -> None:
-    try:
+def _send_all(where: Hashable, lane: _Lane) -> None:
+    while True:
+        with _WAKE:
+            if not lane.waiting:
+                lane.threads -= 1
+                if not lane.threads:
+                    _LANES.pop(where, None)
+                return
+            handle = lane.waiting.popleft()
         handle.stop()
-    finally:
-        handle.queued = False
+        with _WAKE:
+            handle.queued = False
+            if not handle.ended and handle.times < len(AGAIN):
+                heapq.heappush(_AGAIN, (time.monotonic() + AGAIN[handle.times], next(_COUNT), handle))
+                handle.times += 1
+                _look()
 
 
 def _stop(handles: list[Handle]) -> None:
@@ -157,49 +188,55 @@ def _stop(handles: list[Handle]) -> None:
     1.5: the query then goes on)."""
     for h in handles:
         _send(h)
-    if handles:
-        with _WAKE:
-            for h in handles:
-                heapq.heappush(_AGAIN, (time.monotonic() + AGAIN[0], next(_COUNT), h, 0))
-            _look()
 
 
 def _look() -> None:
     """The thread is there, and awake. Under ``_WAKE``."""
     global _looking
     if not _looking:
-        _looking = True
         threading.Thread(target=_keep_looking, name="yamlboard-watch", daemon=True).start()
+        _looking = True
     _WAKE.notify()
 
 
 def _keep_looking() -> None:
     global _looking
     while True:
-        with _WAKE:
-            if not _WAKE.wait_for(lambda: _WATCHED or _AGAIN, IDLE):
-                _looking = False
+        try:
+            if not _look_once():
                 return
-            now, due = time.monotonic(), []
-            while _AGAIN and _AGAIN[0][0] <= now:
-                due.append(heapq.heappop(_AGAIN))
-            due = [(h, n) for _, _, h, n in due if not h.ended]
-            for h, n in due:
-                if n + 1 < len(AGAIN):
-                    heapq.heappush(_AGAIN, (now + AGAIN[n + 1], next(_COUNT), h, n + 1))
-            watches = list(_WATCHED.items())
-        for h, _ in due:
-            _send(h)
-        for name, watch in watches:
-            if watch.over(now):
-                cancel(name)
+        except Exception as e:  # noqa: BLE001 — whatever one page or one stop raises, the others are still looked at
+            log.warning("the pages that are left could not be looked at: %s", type(e).__name__)
+        except BaseException:
+            with _WAKE:
+                _looking = False  # the next one who waits starts another
+            raise
         time.sleep(EVERY)
+
+
+def _look_once() -> bool:
+    """False: there has been nothing to look at for a while, and the thread ends."""
+    global _looking
+    with _WAKE:
+        if not _WAKE.wait_for(lambda: _WATCHED or _AGAIN, IDLE):
+            _looking = False
+            return False
+        now, due = time.monotonic(), []
+        while _AGAIN and _AGAIN[0][0] <= now:
+            due.append(heapq.heappop(_AGAIN)[-1])
+        watches = list(_WATCHED.items())
+    for h in due:
+        _send(h)
+    for name, watch in watches:
+        if watch.over(now):
+            cancel(name)
+    return True
 
 
 @contextmanager
 def watched(name: Hashable, left: Callable[[], float | None]) -> Iterator[None]:
     """``slot(name)``, left once its page is gone: ``left`` gives the seconds to wait before, None while the page is there. It is called by
-    another thread, several times a second."""
+    another thread, twenty times a second, and must never wait: no other page is looked at meanwhile."""
     with slot(name):
         with _WAKE:
             _WATCHED[name] = _Watch(left)
