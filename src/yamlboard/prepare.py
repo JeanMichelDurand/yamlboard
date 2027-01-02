@@ -51,8 +51,9 @@ class Opening:
 NO_VERSION = "it has no `version`, nor has its datasource, so the board cannot know when its data changes"
 
 
-def why_not(report: Report, url: Any) -> str | None:
-    """Why the results of ``report``, which reads at ``url`` (``Workspace.url``), are not prepared; None: they are."""
+def why_not(report: Report, url: Any, one: Opening | None = None) -> str | None:
+    """Why the results of ``report``, which reads at ``url`` (``Workspace.url``), are not prepared as ``one`` asks for them, its own
+    page by default; None: they are."""
     if report.sources:
         return "it joins several datasources, which is not prepared yet"
     if not getattr(url, "watched", ()):
@@ -62,10 +63,19 @@ def why_not(report: Report, url: Any) -> str | None:
     if report.cache == 0:
         return "its `cache` is off"
     try:
-        q.coerce_parameters(report, dashboards.plan(Cell(report.id), report).raw_params)
+        q.coerce_parameters(report, _plan(one or Opening(report.id, report)).raw_params)
     except q.InvalidParameters as e:
         return f"it shows nothing before a reader fills in its parameters ({'; '.join(e.problems)})"
     return None
+
+
+def _plan(one: Opening) -> Plan:
+    """The chart as it opens: a cell of a dashboard can give the report's parameters."""
+    if one.cell is None or one.dashboard is None:
+        return dashboards.plan(Cell(one.report.id), one.report)
+    if one.variable:  # its values are asked whatever the other variables hold
+        return dashboards.plan(one.cell, one.report, one.dashboard.settings)
+    return dashboards.plan(one.cell, one.report, one.cell.settings.over(one.dashboard.settings), one.dashboard.variables)
 
 
 BRIEF = "without a `cache`, on the report or its datasource, it is ready only for the board's `--cache-ttl`, 10 minutes by default"
@@ -107,17 +117,18 @@ def problems(asked: Prepare, reports: Mapping[str, Report], found: list[Dashboar
     notes: list[Said] = []
     for kind, names in (("dashboards", asked.dashboards), ("reports", asked.reports)):
         for i, name in enumerate(names):
-            of = [o.report for o in every if o.page == name and (o.dashboard is not None) == (kind == "dashboards")]
-            reasons = {r.id: why_not(r, urls[r.id]) for r in of}
+            of = [o for o in every if o.page == name and (o.dashboard is not None) == (kind == "dashboards")]
+            reasons = list(dict.fromkeys((o.report.id, why_not(o.report, urls[o.report.id], o)) for o in of))
+            ready = {rid for rid, why in reasons if not why}
             at = ("prepare", kind, i)
-            if reasons and set(reasons.values()) == {NO_VERSION}:
+            if reasons and {why for _, why in reasons} == {NO_VERSION}:
                 wrong.append(Said(f"prepare: {kind}: {name!r}: " + (NO_VERSION if kind == "reports" else
                                   "none of its reports has a `version`, nor have their datasources, so the board cannot know when its data changes"), at))
                 continue
             notes += [Said(f"prepare: {kind}: {name!r}: " + (f"report {rid!r} is not prepared: {why}" if kind == "dashboards" else
-                           f"not prepared: {why}"), at) for rid, why in reasons.items() if why]
+                           f"not prepared: {why}"), at) for rid, why in reasons if why]
             notes += [Said(f"prepare: {kind}: {name!r}: " + (f"report {rid!r}: " if kind == "dashboards" else "") + BRIEF, at)
-                      for rid in dict.fromkeys(r.id for r in of if r.cache is None) if not reasons[rid]]
+                      for rid in dict.fromkeys(o.report.id for o in of if o.report.cache is None) if rid in ready]
     return wrong, notes
 
 
@@ -208,10 +219,10 @@ def read(one: Opening, url: Any, asks: Asks) -> None:
         _report(report, url, asks)
         return
     if one.variable:
-        plan = dashboards.plan(one.cell, report, d.settings)
+        plan = _plan(one)
         _asked(report, url, plan, asks).values(one.variable, plan.period_filter)
         return
-    plan = dashboards.plan(one.cell, report, one.cell.settings.over(d.settings), d.variables)
+    plan = _plan(one)
     asked = _asked(report, url, plan, asks)
     plan = dashboards.with_grains(plan, report, asked.params)
     if plan.mode == "Map":
@@ -378,21 +389,14 @@ class Rounds:
         if line.ended is not None and began - line.ended < REST:
             return False
         first = self._due(line, wait=line.ended is None)
-        known = [(i, now) for i, now in first if now]
-        if not known:
+        if all(now is None or self._waits(line, i, now) for i, now in first):
             return False
-        if all(i in done and done[i][0] == now.key and i not in failed for i, now in known):  # the day alone is another
-            if line.holds is None:
-                line.holds = began + self._spread()
-            if began < line.holds:
-                return False
-        line.holds = None
         for due in (first, None):  # then once more, for what was read under what is not the last version any more
             for i, now in self._due(line) if due is None else due:
                 if pages is not line.pages:  # another list since: the next round reads it
                     break
                 now = now and self._board.look(pages[i][1], False)  # of now, not of when the round began
-                if now is None:
+                if now is None or self._waits(line, i, now):
                     continue
                 done[i] = now.key, now.day
                 read.add(i)
@@ -404,7 +408,10 @@ class Rounds:
                     times = failed[i][0] + 1 if i in failed else 1
                     failed[i] = times, self._clock() + min(REST * 2 ** min(times - 1, 10), RETRY)
         gone = {i: why for i, tell in lost.items() if (why := tell())}
-        left = {*failed, *gone, *(i for i, _ in self._due(line))} if pages is line.pages else set(range(len(pages)))
+        due = self._due(line)
+        if not any(self._a_day(line, i, now) for i, now in due):
+            line.holds = None  # the next day waits anew
+        left = {*failed, *gone, *(i for i, _ in due)} if pages is line.pages else set(range(len(pages)))
         with self._changed:
             line.ended, line.rounds, line.unready = self._clock(), line.rounds + 1, line.unready + bool(left)
         log.info("prepare: %d of %d ready on %s, %d read in %.1f s", len(pages) - len(left), len(pages), line.name, len(read), line.ended - began)
@@ -412,6 +419,19 @@ class Rounds:
             self._say(f"prepare: the results of the pages on {line.name} do not all fit in the memory for them: the first ones were dropped. Take "
                       f"pages out of the list, or raise {RESULTS_VAR}")
         return True
+
+    def _a_day(self, line: _Line, i: int, now: Now | None) -> bool:
+        """Whether the day alone is another for this page: no new data, and no failure to try again now."""
+        before, failed = line.done.get(i), line.failed.get(i)
+        return bool(now and before and before[0] == now.key and before[1] != now.day and not (failed and failed[1] <= self._clock()))
+
+    def _waits(self, line: _Line, i: int, now: Now | None) -> bool:
+        """Whether it is left for later: a new day waits a little, whatever the other pages do."""
+        if not self._a_day(line, i, now):
+            return False
+        if line.holds is None:
+            line.holds = self._clock() + self._spread()
+        return self._clock() < line.holds
 
     def _due(self, line: _Line, wait: bool = False) -> list[tuple[int, Now | None]]:
         """The pages that are not read under what is known now, and those that failed and are to be tried again, with that. None: nothing

@@ -172,12 +172,13 @@ Then a page opens with no query, but for its drawing. The list is best kept shor
   every few seconds would keep your database busy all the time: give it a longer `every`.
 - Set a [`timeout`](query-timeout.md): a query that never ends would stop the preparing of its datasource.
 - The results kept under a version take 64 MB of memory at most in all. Past that, those that were used the longest ago are dropped, the prepared ones too, and the log says it.
-  `YAMLBOARD_RESULTS_MB=256` in the board's environment gives them more.
+  `YAMLBOARD_RESULTS_MB=256` in the board's environment gives them more. That is for each replica, beside what the board itself uses, and nothing compares it with the
+  memory of the machine: a number that is too large can get the board stopped.
 - The log says after each round how many pages are ready: those whose results are all still there.
 - Each replica prepares for itself. In the [run log](run-log.md) these queries are marked `prepared=yes`, and the [metrics](metrics.md) count the rounds that left a page not ready.
 
 **Not prepared yet**: a report that uses a [reader's values](../concepts/row-level-security.md), one that joins several datasources, one with `cache: off`, one with a
-required parameter that has no default. `yamlboard validate` names them. It refuses
+required parameter that has no default, unless the chart of the dashboard gives it. `yamlboard validate` names them. It refuses
 a name that is not in the folder, and a page with no version at all.
 
 yamlboard 1.17 and older refuse a `board.yml` that has `prepare`: update every board first.

@@ -72,7 +72,7 @@ from yamlboard.engine import (
     run,
 )
 from yamlboard.i18n import known, language, later, mark, tr, trn
-from yamlboard.names import RESULTS_VAR, RULED_VAR
+from yamlboard.names import RESULTS_VAR, RULED_VAR, megabytes
 from yamlboard.plain_text import without_links
 from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report, ReportError, shared_sources
 from yamlboard.source import Source
@@ -1204,7 +1204,7 @@ def import_folder() -> None:
 MAX_CACHE_TTL = 86400
 # Of the results kept under a version. One of 60 rows of a text, a time and a number is 3 kB as it is kept, one of 10,000 rows, the
 # most of a chart, 309 kB (measured 2027-01-02, pandas on Python 3.13): this is some 200 of the largest.
-RESULTS_MB = 64  # of memory, unless $YAMLBOARD_RESULTS_MB says another (``cli`` checks it)
+RESULTS_MB = 64  # of memory, unless $YAMLBOARD_RESULTS_MB says another
 CLICKED = "yb:refresh:clicked"  # in the session: when the button last did (ns)
 LOOKED = "yb:versions"  # in the session: the versions of the data this run of the page has read, so that its charts agree
 STANDS = "yb:now"  # in the session: what stands for now on this run of the page, by the versions (``stands_at``)
@@ -1310,7 +1310,18 @@ def _fetch(place: q.Place, sql: str, binds: dict[str, Any], slot: tuple[int, int
 
 
 VERSIONS = versions.shared(look_failure)
-KEPT = results.Results(int(os.environ.get(RESULTS_VAR, "").strip() or RESULTS_MB) * 2**20)
+
+
+def _results_mb() -> int:
+    """The memory of ``KEPT``, in megabytes. ``yamlboard run`` refuses a wrong value; a board started another way takes the default."""
+    text = os.environ.get(RESULTS_VAR, "")
+    if (size := megabytes(text)) is None and text.strip():
+        log = logging.getLogger(logs.LOGGER)
+        log.warning("%s: not a number of megabytes from 1: %d is used", RESULTS_VAR, RESULTS_MB)
+    return size or RESULTS_MB
+
+
+KEPT = results.Results(_results_mb() * 2**20)
 
 
 def _versions(place: q.Place, ttl: int) -> dict[Any, versions.Known] | None:
@@ -1607,7 +1618,7 @@ def pages_to_prepare(before: Any) -> tuple[Any, list[tuple[prepare.Opening, q.Pl
     pages, wrong = prepare.openings(asked, ws.reports, dashboards.load_dir(folder / "dashboards")[0])
     for problem in wrong:  # a report that does not load is none: `validate` says why
         logging.getLogger(logs.LOGGER).warning("%s", problem)
-    return now, [(one, url) for one in pages if prepare.why_not(one.report, url := ws.url(one.report)) is None]
+    return now, [(one, url) for one in pages if prepare.why_not(one.report, url := ws.url(one.report), one) is None]
 
 
 PREPARING: prepare.Rounds | None = None

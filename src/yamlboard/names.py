@@ -22,6 +22,12 @@ PROPOSE_VAR = "YAMLBOARD_PROPOSE"  # set by `yamlboard run --propose` alone: whe
 EMBED_VAR = "YAMLBOARD_EMBED"  # set by `yamlboard run` when `access.yml` has `embed`: only then are there pages for a frame
 
 
+def megabytes(text: str) -> int | None:
+    """What ``RESULTS_VAR`` says; None: nothing, or no number from 1 to 999,999."""
+    text = text.strip()
+    return int(text) or None if text.isascii() and text.isdigit() and len(text) <= 6 else None
+
+
 class RegionError(ValueError):
     """A ``board.yml`` that does not load (region.py). Here, as every command answers it and `run` must not load what reads it."""
 

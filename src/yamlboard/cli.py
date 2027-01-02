@@ -58,6 +58,7 @@ from yamlboard.names import (
     THEME_FILES,
     THEME_VAR,
     RegionError,
+    megabytes,
 )
 
 # What a command alone needs, it imports itself: `run` and `dev` wait for the app they started, for as long as it runs,
@@ -1173,7 +1174,7 @@ def _theme_given(env: dict[str, str], extra: list[str]) -> set[str]:
 def _clock_and_cache(env: dict[str, str], args: argparse.Namespace) -> None:
     if args.cache_ttl is not None:
         env["YAMLBOARD_CACHE_TTL"] = str(args.cache_ttl)
-    if (size := env.get(RESULTS_VAR, "").strip()) and not re.fullmatch(r"[1-9][0-9]{0,5}", size):
+    if (size := env.get(RESULTS_VAR, "").strip()) and megabytes(size) is None:
         raise SystemExit(f"yamlboard: {RESULTS_VAR}={size!r}: a number of megabytes, from 1")
     if args.max_rows is not None:
         env[MAX_ROWS_VAR] = str(args.max_rows)
