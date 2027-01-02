@@ -1,6 +1,6 @@
 ---
 title: "Cache query results"
-description: "How long yamlboard reuses a query result: the board's --cache-ttl, a datasource's cache and a report's own cache setting, and why one reader never sees another reader's rows."
+description: "How long yamlboard reuses a query result: the board's --cache-ttl, a datasource's cache and a report's own cache setting, a version query that reads again when the data changes, and why one reader never sees another reader's rows."
 ---
 
 # Cache query results
@@ -39,12 +39,83 @@ counting for a datasource that sets none. The rows it loaded are kept as long as
 least, because one page runs several queries on them. So with `cache: off` or `--cache-ttl 0`, the report's own SQL runs
 every time, on rows loaded up to 10 seconds before. The refresh button always loads them again.
 
+## Read again when the data changes
+
+A duration is a guess: data loaded every hour is read again for nothing, and data loaded a minute ago is shown late. With `version`, you write a
+small query whose answer changes when the data does. The board asks it every few seconds while someone reads the reports, and reuses a result only
+while the answer is the same.
+
+```yaml
+# datasources.yml
+warehouse:
+  url: "postgresql+psycopg://reporting:${PGPASSWORD}@db:5432/dwh"
+  cache: 1d             # the longest a result is reused, whatever the version says
+  version:
+    sql: select max(finished_at) as data_at, count(*) as loads from ops.loads where status = 'done'
+    every: 10s          # between two looks: 10s by default, from 1s to 1d
+```
+
+- The query gives **one row**, and all of its columns together are the version. Name each column. One named `data_at`, a date or a time, is shown to
+  readers as the age of the data. It is the same for all of them, whatever rows they may see.
+- It takes no parameter and no reader value, and must be fast: it is stopped after 5 seconds.
+- **Write a longer `cache` beside it.** Without one, a result is still read again after 10 minutes, as before. Do it once you know that the version
+  sees every change.
+- `yamlboard validate` checks how it is written, and `yamlboard check` runs it once.
+
+**A report can have its own `version`**, for what its datasource's does not watch:
+
+```yaml
+# stock.yml: it also reads a table whose load writes nothing in ops.loads
+version:
+  sql: select max(batch_id) as batch from stock_batches
+```
+
+**It is added to the datasource's: a change of either one counts.** So `stock` is read again after a new batch, and at every load of the warehouse
+too. There is no way to keep only the report's own: `version: off` takes it out of both.
+
+### Which query to write
+
+| The query | What it sees |
+|---|---|
+| A table that the load writes in the same transaction as the data, or after it | Everything, a correction of the past too. The one to prefer |
+| `max(updated_at), count(*)` | New and changed rows, and most deletions. Not a row whose transaction began earlier and was committed later |
+| `max(day)` | New days only. **A correction of the past is missed** |
+
+- **The version must be written with the data, or after it.** Written before, the board would read the old rows and keep them as the new ones.
+- **It must come from the same server as the data.** If one address leads to several copies of a database, the version can come from one that is ahead,
+  and the rows from one that is late.
+- SQL that reads the clock (`now()`, `current_date`) gives another result with no new data. Keep a short `cache` there: `validate` says which reports.
+
+In each of these cases, `cache` is what ends the mistake.
+
+### When the version is not known
+
+If the query fails, is too slow, or gives no row, several rows or only empty values, its reports are kept by time, as without a version: for the board's `--cache-ttl`, or for their
+`cache` if it is shorter. The log says why, once. So a broken version query never shows old data for longer than a board without one.
+
+### What it costs
+
+- Each replica looks for itself. At `every: 10s`, that is at most 8,640 small queries a day, and none once nobody has read one of the reports
+  for 10 minutes.
+- **A warehouse that bills its running time** can be kept awake by a look every few seconds: write `every: 1h` there. What a look costs on Snowflake,
+  BigQuery or Databricks was not tried.
+- The looks are not in the run log. They are in the [metrics](metrics.md).
+
+Not yet: a report that [joins several datasources](join-datasources.md), an API and a DuckDB in memory are kept by time. An open page does not change by itself: the
+next click shows the new data, or the auto-refresh timer, which then runs the queries only if the data changed.
+
+**Update every board before you write `version` in `datasources.yml`**: yamlboard 1.17 and older refuse the file.
+
 ## When the result was read
 
 Each result says when the database was asked for it: *as of 14:32 UTC* beside its title, on a report's page and on each
 chart of a dashboard, with the day when that is not today. A result the cache serves keeps the time it was first read.
 For a report that joins several datasources, it is when the loading of its sources began. It is the time of the query,
 not of the data: a table loaded last night and read a minute ago says a minute ago.
+
+With a [version](#read-again-when-the-data-changes), the page also says until when the board knows that nothing newer was there: *as of 14:32 UTC, no newer data
+at 16:05*, or *data of 14:30 UTC* when the version has a `data_at`. The second time is when the board last asked.
+With two versions, it is the earlier of the two, and the page says that newer data is there if either changed.
 
 A download does not hold the time, and yamlboard lite does not show it.
 
@@ -55,8 +126,10 @@ its filters and, with [row-level security](../concepts/row-level-security.md), t
 (`:reader_<name>`). Two readers with different values never share a result. Two readers with the same values may:
 they would see the same rows anyway.
 
+With a [version](#read-again-when-the-data-changes), the version is part of what must be the same.
+
 The refresh button runs the queries again for that reader's session, until the current cache period ends: then the
-reader shares everybody's results again. The auto-refresh timer runs them again once per interval, for all the viewers
+reader shares everybody's results again. With a version, the other readers get what it found. The auto-refresh timer runs them again once per interval, for all the viewers
 of a report on that interval. A report edited on disk is read again within a minute, and its new SQL is a new key.
 
 ## In the run log

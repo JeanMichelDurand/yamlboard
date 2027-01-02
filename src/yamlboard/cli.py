@@ -187,6 +187,8 @@ def _validate(args: argparse.Namespace) -> int:
         errors += [(report.path, p) for p in wrong]
         warnings += [(report.path, n) for n in notes]
     errors += [(r.path, p) for r in ws.reports.values() for p in _link_problems(r, ws.reports)]
+    for found, say in zip(_datasource_versions(ws.datasources), (errors, warnings), strict=True):
+        say += [(str(ws.datasources_file), p) for p in found]
     _validate_alerts(ws, args, errors, warnings)
     if args.strict:
         from yamlboard import strict
@@ -239,6 +241,7 @@ def _report_problems(report: Report, datasources: Mapping[str, Any], rules: Acce
     if note := q.view_note(report):
         notes.append(Said(f"{whose}: {note}", ("view", "chart")))
     notes += [Said(f"{whose}: {note}", ("parameters",)) for note in q.clock_notes(report)]
+    _version_problems(report, datasources, text, wrong, notes)
     if text is not None:
         notes += [Said(f"{whose}: {note}", (note.partition(" ")[0],)) for note in region.misplaced(yaml_text.load(text), report.path)]
     if report.rights and rules is None and not broken:
@@ -249,6 +252,85 @@ def _report_problems(report: Report, datasources: Mapping[str, Any], rules: Acce
     elif report.reader_values and rules and (unknown := rules.undefined_values(report.reader_values)):
         wrong.append(Said(f"{whose}: reader values not defined in {ACCESS_FILE} `reader`: {', '.join(unknown)}", ("sql",)))
     return wrong, notes
+
+
+def _version_problems(report: Report, datasources: Mapping[str, Any], text: str | None, wrong: list[Said], notes: list[Said]) -> None:
+    """What is wrong in the report's ``version``, or to say of its SQL when it has one, its datasource's too."""
+    from yamlboard import one_statement, yaml_text
+    from yamlboard.engine import in_memory, url_dialect
+    from yamlboard.said import Said
+    from yamlboard.schema import NO_VERSION, reads_clock, version_of
+
+    whose = f"report {report.id!r}"
+    if text is None and Path(report.path).is_file():
+        text = Path(report.path).read_text(encoding="utf-8")
+    given = yaml_text.load(text) if text else None  # else a draft
+    written = given.get("version") if isinstance(given, dict) else None
+    if written is not None and version_of(written) is None:
+        notes.append(Said(f"{whose}: version: not used: write `sql:` under it, the query that says the version of the data", ("version",)))
+    if report.sources or report.version is NO_VERSION:
+        return
+    url = datasources[report.datasource]
+    if own := report.version or None:
+        dialect = url_dialect(url)
+        if in_memory(url):
+            wrong.append(Said(f"{whose}: version: {IN_MEMORY}", ("version",)))
+        elif why := one_statement.problem(own.sql, dialect.name if dialect else None):
+            (wrong if why.certain else notes).append(Said(f"{whose}: version.sql: {why}", ("version", "sql"), bare=str(why)))
+    if (own or getattr(url, "version", None)) and reads_clock(report.sql):
+        notes.append(Said(f"{whose}: sql reads the clock, so its result changes with no new data: a `cache` longer than that is too long",
+                          ("sql",)))
+
+
+IN_MEMORY = "a DuckDB in memory has none: each of its connections is a database of its own"
+
+
+def _datasource_versions(datasources: Mapping[str, Any]) -> tuple[list[Said], list[Said]]:
+    """What is wrong in the ``version`` of each datasource, and what cannot be told."""
+    from yamlboard import one_statement
+    from yamlboard.engine import in_memory, url_dialect
+    from yamlboard.said import Said
+
+    wrong, notes = [], []
+    for name, url in datasources.items():
+        if (version := getattr(url, "version", None)) is None:
+            continue
+        dialect = url_dialect(url)
+        if in_memory(url):
+            wrong.append(Said(f"datasource {name!r}: version: {IN_MEMORY}", (name, "version")))
+        elif why := one_statement.problem(version.sql, dialect.name if dialect else None):
+            (wrong if why.certain else notes).append(Said(f"datasource {name!r}: version.sql: {why}", (name, "version", "sql"), bare=str(why)))
+    return wrong, notes
+
+
+def _ask_versions(ws: Workspace, out: Output) -> list[Problem]:
+    """Run each version's query once, as the board will: what is wrong with its answer, never the answer."""
+    from yamlboard.engine import redact
+    from yamlboard.said import Said
+    from yamlboard.schema import NO_VERSION
+    from yamlboard.version_query import look, look_failure
+    from yamlboard.versions import NoVersion, read_row
+
+    asked: dict[tuple[str, str], tuple[str | None, str, tuple[str, ...]]] = {}
+    file = str(ws.datasources_file) if ws.datasources_file else None
+    for name, url in ws.datasources.items():
+        if version := getattr(url, "version", None):
+            asked[url, version.sql] = file, f"datasource {name!r}: version", (name, "version", "sql")
+    for report in ws.reports.values():
+        if report.version not in (None, NO_VERSION) and not report.sources:
+            asked.setdefault((ws.datasources[report.datasource], report.version.sql), (report.path, f"report {report.id!r}: version", ("version", "sql")))
+    errors: list[Problem] = []
+    for (url, sql), (where, what, at) in asked.items():
+        start = time.perf_counter()
+        try:
+            read_row(look(url, sql, lambda _: None))
+        except NoVersion as e:
+            errors.append((where, Said(f"{what}: {e}", at)))
+        except Exception as e:  # noqa: BLE001 — any failure is this version's
+            errors.append((where, _failure(e, f"{what}: {_plain(redact(str(e)))}", *at) if not isinstance(e, ValueError) else Said(f"{what}: {look_failure(e)}", at)))
+        else:
+            out.ok(f"{what} ({time.perf_counter() - start:.2f} s)", file=where)
+    return errors
 
 
 def _link_problems(report: Report, reports: Mapping[str, Report]) -> list[Said]:
@@ -512,6 +594,8 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]], o
     shared = str(Path(args.reports) / SOURCES), shared_sources_of(args.reports)
     unknown = set(params) - set(ws.reports) - set(ws.errors) - {None}
     errors += [(None, f"-p {rid}:...: no report {rid!r}") for rid in sorted(unknown)]
+    if only is None:
+        errors += _ask_versions(ws, out)
     for report in ws.reports.values() if only is None else [ws.reports[only]]:
         if stray := set(params.get(report.id, {})) - set(report.param_map):  # a typo would test the default
             errors.append((report.path, Said(f"report {report.id!r}: no parameter {', '.join(sorted(stray))}", ("parameters",),

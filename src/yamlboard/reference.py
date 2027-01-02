@@ -23,6 +23,7 @@ from yamlboard import access, query, region, rest, schema
 MODELS: tuple[tuple[type[BaseModel], str, str], ...] = (
     (schema.Report, "Report", "report"),
     (schema.SourceDef, "sources.NAME", "sources"),
+    (schema.VersionDef, "version", "version"),
     (rest.Request, "sources.NAME.request", "request"),
     (rest.Column, "sources.NAME.request.fields.NAME", "requestfields"),
     (rest.OffsetPaging, "request.paging, type: offset", "paging-offset"),

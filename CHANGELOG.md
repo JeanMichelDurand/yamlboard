@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **The cache follows the data.** `version` in `datasources.yml`, or in a report, is a small query whose answer changes when the data does. The board asks it every
+  few seconds, and reads a report again when the answer changes, not when a time is over. The page says how old the data is. If the query fails, the
+  reports are kept by time, as before. Reports without a `version` do not change. Not yet for reports that join several datasources. Tried on
+  DuckDB and PostgreSQL. **Update every board before you write it in `datasources.yml`**: older versions refuse the file. See `docs/how-to/cache.md`.
+
 ## 1.17.0 (2027-01-02)
 
 ### Changed

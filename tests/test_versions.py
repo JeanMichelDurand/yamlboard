@@ -32,7 +32,7 @@ class Base:
     def __init__(self, clock):
         self.clock, self.row, self.takes, self.error, self.looks = clock, [("v", 1)], 0.0, None, 0
 
-    def ask(self):
+    def ask(self, begun=None):
         self.looks += 1
         row = self.row
         self.clock.t += self.takes
@@ -159,7 +159,7 @@ def story(seed, before):
         if (under := number()) not in kept:
             return
         assert kept[under] >= seen[under], "rows older than the version they are kept under"
-        said = found.standing("d", Q, under)
+        said = found.standing(under)
         assert said and not said.newer
         there = max(r for at, r in loads if at <= said.at)
         assert kept[under] >= there, "said to be current when newer data was there"
@@ -310,7 +310,7 @@ def test_a_failure_gives_no_number_at_once_and_is_said_once(found, base, clock, 
     for _ in range(3):
         clock.t += 11
         found.turn()
-        assert get(found, base) is None and found.standing("d", Q, a.number) is None
+        assert get(found, base) is None and found.standing(a.number) is None
     base.error = None
     clock.t += 11
     found.turn()
@@ -322,7 +322,7 @@ def test_a_failure_gives_no_number_at_once_and_is_said_once(found, base, clock, 
 
 @pytest.mark.parametrize("rows", [[], [[("v", None)]], [[("v", 1)], [("v", 2)]], [[("v", object())]]])
 def test_an_answer_that_is_no_version(found, base, rows, caplog):
-    base.ask = lambda: rows
+    base.ask = lambda begun: rows
     assert first(found, base) is None and "cached by time" in caplog.text and "object at" not in caplog.text
 
 
@@ -378,7 +378,7 @@ def test_a_look_that_hangs_ends_the_number(found, base, clock):
     clock.t += 11
     got = []
 
-    def hangs():
+    def hangs(begun):
         for _ in range(3):
             got.append(get(found, base))
             clock.t += LIMIT / 2 + 0.1
@@ -393,7 +393,7 @@ def test_a_look_that_hangs_ends_the_number(found, base, clock):
 def test_a_version_is_never_looked_at_twice_at_once(found, base, clock):
     inside = []
 
-    def ask():
+    def ask(begun):
         found.called()
         clock.t += 2
         inside.append(found.turn())
@@ -421,7 +421,31 @@ def test_the_numbers_of_before_are_not_kept_for_ever(found, base, clock):
         numbers.append(first(found, base).number)
         clock.t += 11
     one = found._lookers["d"].versions[Q]
-    assert len(one.past) == versions._PAST and found.standing("d", Q, numbers[0]) is None and found.standing("d", Q, numbers[-2]).newer
+    assert len(one.past) == versions._PAST and found.standing(numbers[0]) is None and found.standing(numbers[-2]).newer
+
+
+def test_a_look_that_waits_for_its_turn_is_not_slow_and_begins_when_it_is_sent(found, base, clock):
+    a, got = first(found, base), []
+    clock.t += 11
+
+    def ask(begun):
+        begun(False)
+        got.append(get(found, base))
+        clock.t += 3
+        found.called()
+        clock.t += LIMIT + 2
+        got.append(get(found, base))  # a look is to follow the call, and none was sent
+        clock.t += 1
+        begun(True)
+        got.append(get(found, base))
+        clock.t += LIMIT - 1
+        return [[("v", 1)]]
+
+    base.ask = ask
+    get(found, base)
+    began = clock.wall() + 3 + LIMIT + 2 + 1
+    found.turn()
+    assert got[0] and got[1] is None and got[2] and get(found, base) == versions.Known(a.number, began, a.first)
 
 
 # --- a call ------------------------------------------------------------------------------------------------------------
@@ -437,6 +461,16 @@ def test_a_call_looks_now_and_again_a_little_later(found, base, clock):
             at.append(clock.t - start)
         clock.t += 1
     assert at == [0, 5, 30]
+
+
+def test_a_reader_who_refreshes_does_not_end_the_number_of_the_others(found, base, clock):
+    base.takes = 4
+    first(found, base)  # then it rests for 40 seconds
+    found.called(again=False)
+    clock.t += 30
+    assert get(found, base) and found.turn() == 0
+    clock.t += 11
+    assert found.turn() == 1
 
 
 def test_many_calls_are_one_look_a_second(found, base, clock):
@@ -478,12 +512,12 @@ def test_a_result_is_said_by_its_own_number(found, base, clock):
     clock.t += 11
     base.takes = 2
     found.turn()
-    assert found.standing("d", Q, a.number) == versions.Standing(began, False), "when the look began, not when it ended"
+    assert found.standing(a.number) == versions.Standing(began, False), "when the look began, not when it ended"
     base.row = [("v", 2)]
     clock.t += 30
     found.turn()
-    assert found.standing("d", Q, a.number) == versions.Standing(began, True)
-    assert found.standing("d", Q, 10**9) is None and found.standing("d", "other", a.number) is None
+    assert found.standing(a.number) == versions.Standing(began, True)
+    assert found.standing(10**9) is None
 
 
 # --- threads -----------------------------------------------------------------------------------------------------------
@@ -499,7 +533,7 @@ def until(what, seconds=5):
 def test_readers_at_once_wait_for_one_look():
     found, looks, go, got = Versions(), [], threading.Event(), []
 
-    def ask():
+    def ask(begun):
         looks.append(1)
         go.wait(5)
         return [[("v", 1)]]
@@ -520,7 +554,7 @@ def test_a_look_that_hangs_holds_nobody_and_no_other_datasource(monkeypatch):
     monkeypatch.setattr(versions, "LIMIT", 0.1)
     found, stop = Versions(), threading.Event()
 
-    def hangs():
+    def hangs(begun):
         stop.wait(10)
         return [[("v", 1)]]
 
@@ -528,7 +562,7 @@ def test_a_look_that_hangs_holds_nobody_and_no_other_datasource(monkeypatch):
         assert found.now("slow", "slow", Q, hangs, 60, wait=3) is None
         start = time.monotonic()
         assert found.now("slow", "slow", Q, hangs, 60, wait=3) is None and time.monotonic() - start < 1
-        assert found.now("other", "other", Q, lambda: [[("v", 1)]], 60, wait=3)
+        assert found.now("other", "other", Q, lambda begun: [[("v", 1)]], 60, wait=3)
     finally:
         stop.set()
     until(lambda: found._lookers["slow"].versions[Q].failures == 1)  # its late answer is dropped
@@ -538,7 +572,7 @@ def test_nobody_waits_for_a_version_whose_thread_is_held_by_another(monkeypatch)
     monkeypatch.setattr(versions, "LIMIT", 0.3)
     found, stop = Versions(), threading.Event()
 
-    def hangs():
+    def hangs(begun):
         stop.wait(10)
         return [[("v", 1)]]
 
@@ -549,7 +583,7 @@ def test_nobody_waits_for_a_version_whose_thread_is_held_by_another(monkeypatch)
 
     try:
         assert 0.2 < timed("one", hangs) < 2
-        assert [timed("two", lambda: [[("v", 2)]]) < 0.2 for _ in range(5)] == [True] * 5
+        assert [timed("two", lambda begun: [[("v", 2)]]) < 0.2 for _ in range(5)] == [True] * 5
     finally:
         stop.set()
     until(lambda: found._lookers["d"].versions["two"].known)
@@ -558,7 +592,7 @@ def test_nobody_waits_for_a_version_whose_thread_is_held_by_another(monkeypatch)
 def test_nobody_waits_after_a_failure(monkeypatch):
     found = Versions()
 
-    def fails():
+    def fails(begun):
         raise OSError
 
     assert found.now("d", "w", Q, fails, 2, wait=3) is None
@@ -569,18 +603,18 @@ def test_nobody_waits_after_a_failure(monkeypatch):
 def test_the_thread_ends_when_nobody_reads_and_starts_again(monkeypatch):
     monkeypatch.setattr(versions, "IDLE", 0.1)
     found = Versions()
-    a = found.now("d", "w", Q, lambda: [[("v", 1)]], 0.02)
+    a = found.now("d", "w", Q, lambda begun: [[("v", 1)]], 0.02)
     looker = found._lookers["d"]
     until(lambda: not looker._running)
-    assert found.now("d", "w", Q, lambda: [[("v", 1)]], 0.02).number == a.number
+    assert found.now("d", "w", Q, lambda begun: [[("v", 1)]], 0.02).number == a.number
 
 
 def test_new_data_gives_a_new_number_by_itself(monkeypatch):
     monkeypatch.setattr(versions, "GAP", 0.01)
     found, row = Versions(), [1]
-    a = found.now("d", "w", Q, lambda: [[("v", row[0])]], 0.02)
+    a = found.now("d", "w", Q, lambda begun: [[("v", row[0])]], 0.02)
     row[0] = 2
-    until(lambda: found.now("d", "w", Q, lambda: [[("v", row[0])]], 0.02).number > a.number)
+    until(lambda: found.now("d", "w", Q, lambda begun: [[("v", row[0])]], 0.02).number > a.number)
 
 
 def test_nothing_runs_until_a_version_is_asked_for():

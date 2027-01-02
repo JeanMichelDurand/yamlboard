@@ -325,6 +325,9 @@ def _duration(key: str, value: Any, longest: str) -> int | None:
     return seconds
 
 
+VERSION_EVERY = 10  # seconds between two looks at a version
+
+
 class _Model(BaseModel):
     model_config = ConfigDict(extra="ignore", populate_by_name=True, frozen=True)
 
@@ -1202,6 +1205,18 @@ READER_PREFIX = "reader_"
 _READER_IN = re.compile(r"\bIN\s*\(\s*:(reader_\w+)\s*\)", re.IGNORECASE)
 
 
+# What each database calls its clock, on the SQL without its texts and comments.
+_CLOCK = re.compile(r"\b(now|today|getdate|getutcdate|sysdatetime|sysutcdatetime|sysdatetimeoffset|curdate|curtime|utc_date|utc_timestamp|"
+                    r"utc_time|clock_timestamp|statement_timestamp|transaction_timestamp|unix_timestamp|now64|yesterday|get_current_timestamp)\s*\(|"
+                    r"\b(current_date|current_timestamp|current_time|current_datetime|localtimestamp|localtime|sysdate|systimestamp)\b",
+                    re.IGNORECASE)
+
+
+def reads_clock(sql: str) -> bool:
+    """Whether its result can change with the time alone. A view of the database can read it unseen."""
+    return bool(_CLOCK.search(_LITERALS.sub(" ", sn.scanned(sql))))
+
+
 def reader_binds(sql: str) -> list[str]:
     """The reader value names (without ``reader_``) ``sql`` binds, once each, in order."""
     code = _LITERALS.sub(" ", sn.scanned(sql))
@@ -1221,6 +1236,45 @@ def _reader_outside_in(sql: str) -> list[str]:
 # does not move (``sources.MAX_BYTES``, where both are measured).
 SOURCE_ROWS = 200_000
 _SOURCE_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,62}")
+
+
+class VersionDef(_Strict):
+    """A small query whose answer changes when the data does: a result is then kept for as long as the answer is the same."""
+
+    sql: str = F(description="One query that gives one row, cheap to run: all of its columns are the version. Name each column; one "
+                             "named `data_at`, a date or a time, is the age of the data that the page shows. No parameter, no "
+                             "reader value, no snippet")
+    every: int = F(VERSION_EVERY, description="Time between two looks: `10s`, `5m`, from a second to a day")
+
+    @field_validator("every", mode="before")
+    @classmethod
+    def _every(cls, value: Any) -> int:
+        seconds = _duration("every", VERSION_EVERY if value is None else value, "the longest time between two looks")
+        if not seconds:
+            raise ValueError("every: a second at least (to have no version, write `version: off`)")
+        return seconds
+
+    @field_validator("sql")
+    @classmethod
+    def _sql(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("write a query")
+        if binds := sorted(sql_binds(value)):
+            raise ValueError(f"it takes no parameter (:{binds[0]}): one answer is for everybody")
+        if "{{" in value:
+            raise ValueError("a snippet is not inserted here: write the query")
+        return value
+
+
+NO_VERSION = VersionDef.model_construct(sql="", every=0)  # `version: off`
+
+
+def version_of(value: Any) -> Any:
+    """``version`` as it is written, ``NO_VERSION`` for `off`. None: nothing that says one, such as the number a report may have had
+    there before 1.18, when the key meant nothing."""
+    if value is False or (isinstance(value, str) and value.strip().lower() in ("off", "false", "no")):
+        return NO_VERSION
+    return value if isinstance(value, dict | VersionDef) else None
 
 
 class SourceDef(_Strict):
@@ -1372,6 +1426,10 @@ class Report(_Model):
     cache: int | None = F(None, description="How long a result is reused, per reader and parameter values: `10m`, "
                                             "`90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else "
                                             "the board's `--cache-ttl` (10 minutes)")
+    version: VersionDef | None = F(None, description=(
+        "A small query whose answer changes when the report's data does, looked at every few seconds: a result is reused only while the "
+        "answer is the same, and for `cache` at most. Added to the datasource's `version`, never in place of it; `off`: neither. "
+        "Not with `sources`"))
     translations: dict[str, Translation] = F({}, description=(
         "The report's texts in other languages, by language (`fr`): who reads the board in that language sees them "
         "(`yamlboard run --language`)"))
@@ -1414,6 +1472,15 @@ class Report(_Model):
         if not isinstance(value, bool | str):
             raise ValueError("true, false, or a text saying what to use instead")  # noqa: TRY004 — pydantic's
         return value.strip() if isinstance(value, str) else value
+
+    @field_validator("version", mode="before")
+    @classmethod
+    def _version(cls, value: Any) -> Any:
+        return version_of(value)
+
+    @field_serializer("version")
+    def _version_written(self, value: VersionDef | None) -> Any:
+        return False if value is NO_VERSION else value  # as it is read
 
     @field_validator("cache", mode="before")
     @classmethod
@@ -1472,6 +1539,8 @@ class Report(_Model):
         if self.aggregations and self.sources:
             problems.append(Said("aggregations: a report with `sources` is computed in an in-memory DuckDB, which has none of "
                                  "its databases' functions: call the function in a source's `sql`", ("aggregations",)))
+        if self.version not in (None, NO_VERSION) and self.sources:
+            problems.append(Said("version: a report with `sources` has none of its own: its results are reused for `cache`", ("version",)))
         for i, name in enumerate(self.view.rows):
             if name not in fields or not fields[name].groupable_rows:
                 problems.append(Said(f"view.rows: {name!r} is not a field with groupable_rows", ("view", "rows", i),

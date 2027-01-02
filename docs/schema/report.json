@@ -3360,6 +3360,46 @@
       "description": "How a value axis labels its values (Excel's *Display units*): as they are, in thousands (``12.5 k``),\nmillions, billions, or as a percentage of 1 (``0.125`` reads ``12.5%``).",
       "title": "Units"
     },
+    "VersionDef": {
+      "additionalProperties": false,
+      "description": "A small query whose answer changes when the data does: a result is then kept for as long as the answer is the same.",
+      "properties": {
+        "sql": {
+          "description": "One query that gives one row, cheap to run: all of its columns are the version. Name each column; one named `data_at`, a date or a time, is the age of the data that the page shows. No parameter, no reader value, no snippet",
+          "pattern": "\\S",
+          "title": "Sql",
+          "type": "string"
+        },
+        "every": {
+          "anyOf": [
+            {
+              "not": {
+                "pattern": "^\\s*(0+\\s*[a-z]?|[oO]\\S*|[fF]\\S*|[nN]\\S*)\\s*$"
+              },
+              "pattern": "^\\s*(0*([0-7]?\\d{1,4}|8[0-5]\\d{3}|86[0-3]\\d\\d|86400)\\s*s?|0*(\\d{1,3}|1[0-3]\\d\\d|14[0-3]\\d|1440)\\s*m|0*(1?\\d|2[0-4])\\s*h|0*[01]\\s*d|[Oo][Ff][Ff]|[Ff][Aa][Ll][Ss][Ee]|[Nn][Oo])\\s*$",
+              "patternErrorMessage": "Write a duration from a second to a day (10s, 5m, 1h)",
+              "type": "string"
+            },
+            {
+              "maximum": 86400,
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": 10,
+          "description": "Time between two looks: `10s`, `5m`, from a second to a day",
+          "title": "Every"
+        }
+      },
+      "required": [
+        "sql"
+      ],
+      "title": "VersionDef",
+      "type": "object"
+    },
     "View": {
       "description": "The view a report opens on.",
       "properties": {
@@ -4483,6 +4523,20 @@
       "default": null,
       "description": "How long a result is reused, per reader and parameter values: `10m`, `90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else the board's `--cache-ttl` (10 minutes)",
       "title": "Cache"
+    },
+    "version": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/VersionDef"
+        },
+        {
+          "not": {
+            "type": "object"
+          }
+        }
+      ],
+      "default": null,
+      "description": "A small query whose answer changes when the report's data does, looked at every few seconds: a result is reused only while the answer is the same, and for `cache` at most. Added to the datasource's `version`, never in place of it; `off`: neither. Not with `sources`"
     },
     "translations": {
       "additionalProperties": {

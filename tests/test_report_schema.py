@@ -120,6 +120,7 @@ def _asking(request):
 PLACES = {
     "Report": (lambda n: n, BASE),
     "SourceDef": (lambda n: {**BASE, "sources": {"a": n}}, {"datasource": "d", "sql": "select 1"}),
+    "VersionDef": (lambda n: {**BASE, "version": n}, {"sql": "select 1 as v"}),
     "Request": (lambda n: _asking(n), {}),
     "Column": (lambda n: _asking({"fields": {"a": n}}), {"path": "a"}),
     "OffsetPaging": (lambda n: _asking({"paging": n}), {"type": "offset"}),

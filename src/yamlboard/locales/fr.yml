@@ -1184,6 +1184,10 @@
 "This year": "Cette année"
 "Yesterday": "Hier"
 "as of {time} {zone}": "à {time} {zone}"
+"data of {day}": "données du {day}"
+"data of {time} {zone}": "données de {time} {zone}"
+"{read}, newer data is there": "{read}, des données plus récentes sont arrivées"
+"{read}, no newer data at {time}": "{read}, rien de plus récent à {time}"
 
 # unsaved.py
 ":material/history: Your changes from before the page was reloaded are back. They are not saved yet.": ":material/history: Vos modifications d'avant le rechargement de la page sont revenues. Elles ne sont pas encore enregistrées."

@@ -147,6 +147,12 @@ def render(sessions: Callable[[], int | None] = _sessions) -> str:
     metric("yamlboard_query_duration_seconds", "histogram", "Time a query took on its datasource, failed ones included.",
            durations)
     metric("yamlboard_cache_hits_total", "counter", "Results served from the cache, without a query.", hits)
+    if (looked := getattr(sys.modules.get("yamlboard.versions"), "known", lambda: None)()) is not None and (found := sorted(looked.figures().items())):
+        metric("yamlboard_version_looks_total", "counter", "Looks at a version of the data, by how they ended.",
+               [f"yamlboard_version_looks_total{_labels(version=name, outcome=o)} {n}" for name, (looks, failed, _) in found
+                for o, n in ((OK, looks - failed), (ERROR, failed))])
+        metric("yamlboard_version_known", "gauge", "0: no recent look says the version, and its reports are cached by time.",
+               [f"yamlboard_version_known{_labels(version=name)} {int(known)}" for name, (*_, known) in found])
     return "\n".join(out) + "\n"
 
 

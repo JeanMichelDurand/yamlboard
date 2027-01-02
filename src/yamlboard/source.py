@@ -13,6 +13,7 @@ import pandas as pd
 import streamlit as st
 
 from yamlboard import query as q
+from yamlboard import times
 from yamlboard.dialects import Dialect
 from yamlboard.plain_text import without_links
 from yamlboard.schema import Report
@@ -54,6 +55,9 @@ class Source:
     whole: Callable[..., Callable[[], Any]] | None = None
     # Writes the HTML download (``html_report.write``). None: not offered, as in lite, which does not carry its library.
     html: Callable[..., str] | None = None
+
+    # When a result was read, in words, and on the board what is known of its data since.
+    as_of: Callable[[pd.DataFrame, str | None], str] = lambda df, zone: times.as_of(df.attrs.get("read_at"), zone)
 
     @contextmanager
     def shown_errors(self) -> Iterator[None]:

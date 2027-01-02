@@ -41,21 +41,33 @@ from yamlboard import (
     metrics,
     reader_alerts,
     region,
+    results,
     snippets,
     store,
     theme,
+    times,
     ui,
     uploads,
     url_state,
+    versions,
 )
 from yamlboard import query as q
-from yamlboard.engine import DB_ERRORS, Workspace, columns_for, every_row, reader_text, run
+from yamlboard.engine import (
+    DB_ERRORS,
+    Workspace,
+    check_wanted,
+    columns_for,
+    every_row,
+    reader_text,
+    run,
+)
 from yamlboard.i18n import known, language, later, mark, tr, trn
 from yamlboard.names import RULED_VAR
 from yamlboard.plain_text import without_links
 from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report, ReportError, shared_sources
 from yamlboard.source import Source
-from yamlboard.sources import dialect_at, engine_at, refreshed_at
+from yamlboard.sources import address_of, dialect_at, engine_at, refreshed_at
+from yamlboard.version_query import LIMIT, look, look_failure
 
 REPORT_PAGE = "board_pages/report.py"  # for st.switch_page, relative to app.py
 
@@ -181,6 +193,7 @@ def _latest(folder: str) -> _Folder:
 def settle() -> None:
     """First in each run of the page: the folder as all of this run shows it, on a deployed copy that of one version. A part that
     reruns alone keeps it (``recheck``)."""
+    st.session_state.pop(LOOKED, None)
     if deployed.on():
         _settle_version()
     folder = reports_dir()
@@ -1057,6 +1070,7 @@ def recheck(report: Report | None) -> None:
     """For a fragment, which reruns without ``gate``: rerun the whole page, so that ``gate`` decides, when it would no
     longer give this reader what the page was drawn with (their rights, their values), or when ``report``, as the page
     was given it, was changed or taken from them (None: a fragment on no report in particular). It looks at the folder as it is now (``_latest``), a minute old at most. Nothing on a page ``gate`` does not guard (the dev app)."""
+    st.session_state.pop(LOOKED, None)  # drawn with the version of the data as it is now
     if not _unchanged(report):
         st.rerun(scope="app")
 
@@ -1176,6 +1190,11 @@ def import_folder() -> None:
 
 
 MAX_CACHE_TTL = 86400
+# Of the results kept under a version. One of 60 rows of a text, a time and a number is 3 kB as it is kept, one of 10,000 rows, the
+# most of a chart, 309 kB (measured 2027-01-02, pandas on Python 3.13): this is some 200 of the largest.
+RESULTS_BYTES = 64 * 2**20
+CLICKED = "yb:refresh:clicked"  # in the session: when the button last did (ns)
+LOOKED = "yb:versions"  # in the session: the versions of the data this run of the page has read, so that its charts agree
 REFRESH = "yb:refresh"  # in the session: when auto-refresh or the refresh button last asked for new rows (ns); 0: never
 
 
@@ -1209,6 +1228,8 @@ def refresh(every: float | None = None) -> None:
         at = max(now // step * step, last)  # not before what the button found
     else:
         at = max(now, last + 1)
+        st.session_state[CLICKED] = at
+        VERSIONS.called(again=False)
     st.session_state[REFRESH] = at
     refreshed_at(at)
 
@@ -1243,16 +1264,66 @@ def _fetch(place: q.Place, sql: str, binds: dict[str, Any], slot: tuple[int, int
     return _query(place, sql, binds)  # `slot` only keys the cache: not `_slot`, which st.cache_data would not hash
 
 
+VERSIONS = versions.shared(look_failure)
+KEPT = results.Results(RESULTS_BYTES)
+
+
+def _versions(place: q.Place, ttl: int) -> dict[Any, versions.Known] | None:
+    """The versions of the data that the results on ``place`` depend on, read before any of their queries; None: it has none, or one
+    is not known, and its results are kept by time. ``ttl`` 0: no cache, so nobody looks."""
+    if not (watched := getattr(place, "watched", ())) or not ttl:
+        return None
+    read, datasource, out = st.session_state.setdefault(LOOKED, {}), address_of(place), {}
+    for wait in (0, LIMIT):  # all are asked for, then waited for
+        for name, sql, every in watched:
+            if (datasource, sql) not in read:
+                found = VERSIONS.now(datasource, name, sql, functools.partial(look, place, sql), every, wait)
+                if found or wait:
+                    read.setdefault((datasource, sql), found)  # the charts are in threads: the first one's for all
+    for _, sql, _ in watched:
+        if (known := read[datasource, sql]) is None:
+            return None
+        out[datasource, sql] = known
+    return out
+
+
+def _reused(fn: Callable[..., T], by_time: Callable[..., T], place: q.Place, own: int | None, *args: Any) -> T:
+    """``fn(place, *args)``, kept for the report's ``cache`` (``own``): under the versions of the data when they are known, else by time,
+    with ``by_time``, the same with the slot that keys it."""
+    known = _versions(place, cache_ttl(own=own))
+    key = known and results.key(by_time.__name__, str(place), *args, times.today(place.zone), time.gmtime()[:3])  # SQL can read the day
+    if known:
+        check_wanted("a query")
+        made = KEPT.get(key, {v: k.number for v, k in known.items()}, cache_ttl(own=own), int(st.session_state.get(CLICKED, 0)),
+                        lambda: fn(place, *args))
+        _check_let_in()  # it can have waited for the query of another reader
+        if isinstance(made, pd.DataFrame):
+            made.attrs["versions"] = [k.number for k in known.values()]
+        return made
+    if own is not None and getattr(place, "watched", ()):
+        own = min(own, cache_ttl())  # a longer one was written for the version's sake
+    slot = cache_key(own=own)
+    place = _now(place, cache_ttl(own=own), slot)
+    return fn(place, *args) if slot is None else cached(by_time, cache_ttl(own=own))(place, *args, slot)
+
+
+def as_of(df: pd.DataFrame, zone: str | None = None) -> str:
+    """When the result was read, and what is known of its data since: by its own versions, as they are when this is asked."""
+    read, numbers = df.attrs.get("read_at"), df.attrs.get("versions")
+    found = [VERSIONS.standing(n) for n in numbers or ()]
+    if not found or None in found:
+        return times.as_of(read, zone)
+    data_at = next((s.data_at for s in reversed(found) if s.data_at), None)  # the report's own first
+    return times.checked(read, data_at, None if any(s.newer for s in found) else min(s.at for s in found), zone)
+
+
 def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = None) -> pd.DataFrame:
     """The result on ``place`` (``query.place``), its run logged with the signed-in reader; a result the cache serves
     is logged too. ``ttl``: the report's ``cache``, None to use the board's. Every result a reader sees comes through
     here, dashboards included: the audit trail records it before it is returned."""
-    slot = cache_key(own=ttl)
-    place = _now(place, cache_ttl(own=ttl), slot)
     with logged_reader(), logs.watch_runs() as fresh:
         try:
-            df = (_query(place, sql, binds) if slot is None
-                  else cached(_fetch, cache_ttl(own=ttl))(place, sql, binds, slot))
+            df = _reused(_query, _fetch, place, ttl, sql, binds)
         except DB_ERRORS as e:
             audited("read", "failed", reason="database", run_id=getattr(e, "run_id", None))
             raise
@@ -1277,13 +1348,9 @@ def resolved_columns(place: q.Place, definition: str, params: dict[str, Any]) ->
     """``definition``, the report as JSON, keys the cache on the report as it is now: the YAML reloads every
     minute, and the dev app's changes with each edit. Its ``cache`` sets how long."""
     own = Report.model_validate_json(definition).cache
-    slot = cache_key(own=own)
-    place = _now(place, cache_ttl(own=own), slot)
     with logged_reader():
         try:
-            if slot is None:
-                return _columns(place, definition, params)
-            return cached(_resolved_columns, cache_ttl(own=own))(place, definition, params, slot)
+            return _reused(_columns, _resolved_columns, place, own, definition, params)
         except DB_ERRORS as e:  # before any ``fetch``: a table that is gone, a database that is down
             audited("read", "failed", reason="database", run_id=getattr(e, "run_id", None))
             raise
@@ -1316,7 +1383,7 @@ def db_error(e: Exception) -> None:
 
 SOURCE = Source(fetch, resolved_columns, dialect_at, DB_ERRORS, db_error, refresh, auto_refresh,
                 reader=reader_values, recheck=recheck, refused=refused_request, recorded=_recorded, whole=whole,
-                html=html_report.write)
+                html=html_report.write, as_of=as_of)
 
 
 def shown_errors() -> AbstractContextManager[None]:

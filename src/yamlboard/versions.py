@@ -41,10 +41,11 @@ LATE = 2 * LIMIT  # seconds a look may be late, its own time included: the numbe
 CALLED = LIMIT + GAP  # seconds a call may wait for its look before the number, which may be old, is not used any more
 FORGOTTEN = 86400.0  # seconds after its last use that a version leaves the memory: the longest a result is kept
 _REASONS = 20  # logged for one version until it is known again
-_PAST = 16  # numbers of before, whose last look is still known for the results a page is drawing
+_PAST = 16  # numbers of before, still known for the results a page is drawing
 DATA_AT = "data_at"  # the column that says how old the data is
 
 Row = Sequence[tuple[str, object]]  # its columns by pairs: `max(a), max(b)` gives two of one name
+Ask = Callable[[Callable[[bool], None]], list[Row]]  # told False when it waits for its turn, True once it sends its query
 _numbers = itertools.count(1)  # one for the process: a version forgotten and met again never has a number of before
 
 
@@ -68,6 +69,7 @@ class Standing:
 
     at: float  # when the last look that gave this number began, in seconds since the epoch
     newer: bool  # another number came after it
+    data_at: date | datetime | None = None
 
 
 def _text(name: str, value: object) -> str:
@@ -79,7 +81,7 @@ def _text(name: str, value: object) -> str:
     return f"{type(value).__name__}:{value!r}"
 
 
-def _read(rows: list[Row]) -> tuple[tuple[tuple[str, str], ...], date | datetime | None]:
+def read_row(rows: list[Row]) -> tuple[tuple[tuple[str, str], ...], date | datetime | None]:
     """What tells this version from another, and the age of the data it says."""
     if len(rows) != 1:
         raise NoVersion("it gave no row" if not rows else "it gave several rows: a version is one")
@@ -93,20 +95,22 @@ def _read(rows: list[Row]) -> tuple[tuple[tuple[str, str], ...], date | datetime
 class Version:
     """One query and what its looks found. Every attribute is read and written under its thread's condition."""
 
-    def __init__(self, name: str, ask: Callable[[], list[Row]], every: float, now: float) -> None:
+    def __init__(self, name: str, ask: Ask, every: float, now: float) -> None:
         self.name, self.ask, self.every = name, ask, every
         self.used, self.kept = now, False  # kept: looked at though nobody uses it (a prepared page)
         self.looks = self.failures = 0
         self.known: Known | None = None
-        self.past: dict[int, float] = {}  # a number of before -> ``Known.since``
+        self.past: dict[int, Known] = {}  # the numbers of before
         self.failed = False  # the last look
         self.began: float | None = None  # a look is running
+        self.queued = False  # it waits for its turn on the database: no failure, however long
         self.confirmed: float | None = None  # when the look that gave ``known`` began; None: to look again before it is used
         self._wall, self._row = 0.0, None
         self._told: set[str] = set()  # the reasons logged since it was last known: each once, though they alternate
         self.next = now  # the next look, by ``every``
         self.calls: tuple[float, ...] = ()  # those a call asked for
         self.called: float | None = None  # the first call that no look has followed yet
+        self._answered: float | None = None  # the one that the running look follows
         self.soonest = now  # not before, whoever asks
         self.wait = every  # between the last look and the next
 
@@ -137,19 +141,26 @@ class Version:
         return self.usable(now) is None and not self.failed and not self._hangs(now)
 
     def _hangs(self, now: float) -> bool:
-        return self.began is not None and now - self.began > LIMIT
+        return self.began is not None and not self.queued and now - self.began > LIMIT
 
-    def call(self, now: float) -> None:
-        self.calls = (now, *(now + s for s in AGAIN))
-        self.called = now if self.called is None else self.called
+    def call(self, now: float, again: bool) -> None:
+        """``again`` False, a reader who wants new rows: nothing says that there are some, so the number holds meanwhile."""
+        self.calls = (now, *(now + s for s in AGAIN)) if again else (now, *self.calls)
+        if again and self.called is None:
+            self.called = now
 
     def begin(self, now: float, wall: float) -> None:
-        self.began, self._wall, self.called = now, wall, None
+        self.began, self._wall, self._answered, self.called = now, wall, self.called, None
         self.calls = tuple(c for c in self.calls if c > now)
         self.looks += 1
 
+    def sent(self, yes: bool, now: float, wall: float) -> None:
+        """Its turn came, or has not yet: a look begins when its query is sent."""
+        self.queued, self.began, self._wall = not yes, now, wall
+        self.called = None if yes else self.called or self._answered  # a call is followed by a look once it is sent
+
     def end(self, now: float, found: tuple[tuple[tuple[str, str], ...], date | datetime | None] | None, why: str) -> None:
-        began, self.began = self.began if self.began is not None else now, None
+        began, self.began, self.queued = self.began if self.began is not None else now, None, False
         took = now - began
         if took > LIMIT:
             found, why = None, f"no answer within {LIMIT:g} s"  # a late one is of a time nobody knows
@@ -167,7 +178,7 @@ class Version:
         row, data_at = found
         if self.known is None or row != self._row:
             if self.known:
-                self.past[self.known.number] = self.known.since
+                self.past[self.known.number] = self.known
                 while len(self.past) > _PAST:
                     del self.past[next(iter(self.past))]
             self.known = Known(next(_numbers), self._wall, began, data_at)
@@ -229,9 +240,14 @@ class _Looker:
             one.begin(now, self._wall())
             self.busy = now
             self.changed.notify_all()  # who waits now knows until when
+
+        def begun(yes: bool) -> None:
+            with self.changed:
+                one.sent(yes, self._clock(), self._wall())
+
         found, why = None, "stopped"
         try:
-            found = _read(ask())
+            found = read_row(ask(begun))
         except NoVersion as e:
             why = str(e)
         except Exception as e:  # noqa: BLE001 — whatever it is, the version is not known
@@ -270,7 +286,7 @@ class Versions:
         with self._lock:
             return list(self._lookers.values())
 
-    def now(self, datasource: Hashable, name: str, query: Hashable, ask: Callable[[], list[Row]], every: float = EVERY,
+    def now(self, datasource: Hashable, name: str, query: Hashable, ask: Ask, every: float = EVERY,
             wait: float = LIMIT) -> Known | None:
         """The version to keep a result under; **ask before the result's own query**. None: not known, keep it by time.
         ``datasource``: what its connection is, not its name, which ``name`` is, for the log. ``wait``: the most seconds for a
@@ -319,26 +335,36 @@ class Versions:
                 looker.start()
                 looker.changed.notify_all()
 
-    def standing(self, datasource: Hashable, query: Hashable, number: int) -> Standing | None:
+    def standing(self, number: int) -> Standing | None:
         """What a page may say of a result kept under ``number``: until when it was the last version, and whether it still is.
         None: not known any more."""
-        looker = self._looker(datasource)
-        with looker.changed:
-            one = looker.versions.get(query)
-            if one is None or one.known is None:
-                return None
-            if one.known.number == number:
-                return Standing(one.known.since, False) if one.usable(self._clock()) else None
-            return Standing(one.past[number], True) if number in one.past else None
+        for looker in self._all():
+            with looker.changed:
+                for one in looker.versions.values():
+                    if one.known and one.known.number == number:
+                        return Standing(one.known.since, False, one.known.data_at) if one.usable(self._clock()) else None
+                    if old := one.past.get(number):
+                        return Standing(old.since, True, old.data_at)
+        return None
 
-    def called(self) -> None:
-        """The data may have changed: look at what is in use now, and again a little later."""
+    def figures(self) -> dict[str, tuple[int, int, bool]]:
+        """Of each version, by name: its looks, those that failed, and whether it is known now."""
+        out: dict[str, tuple[int, int, bool]] = {}
+        for looker in self._all():
+            with looker.changed:
+                for one in looker.versions.values():
+                    looks, failures, known = out.get(one.name, (0, 0, True))
+                    out[one.name] = (looks + one.looks, failures + one.failures, known and one.usable(self._clock()) is not None)
+        return out
+
+    def called(self, again: bool = True) -> None:
+        """The data may have changed: look at what is in use now, and ``again`` a little later."""
         for looker in self._all():
             with looker.changed:
                 now = self._clock()
                 for one in looker.versions.values():
                     if one.live(now):
-                        one.call(now)
+                        one.call(now, again)
                 looker.changed.notify_all()
 
     def turn(self) -> int:
@@ -351,3 +377,18 @@ def _turns(looker: _Looker) -> int:
     while looker.turn():
         n += 1
     return n
+
+
+_shared: Versions | None = None
+
+
+def shared(why: Callable[[Exception], str]) -> Versions:
+    """The board's own."""
+    global _shared
+    _shared = _shared or Versions(why)
+    return _shared
+
+
+def known() -> Versions | None:
+    """The board's, if a page made it (``metrics``)."""
+    return _shared

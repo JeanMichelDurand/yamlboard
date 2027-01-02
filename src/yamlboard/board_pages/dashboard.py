@@ -69,6 +69,7 @@ from yamlboard import (
 from yamlboard import query as q
 from yamlboard.board import (
     REPORT_PAGE,
+    as_of,
     asked_mailings,
     changed,
     dashboards_dir,
@@ -1266,7 +1267,7 @@ def draw_result(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
     except DB_ERRORS as e:
         db_error(e)
         return None
-    if p.line is not None and (read := times.as_of(df.attrs.get("read_at"), report.time_zone)):
+    if p.line is not None and (read := as_of(df, report.time_zone)):
         p.line.caption(f"{p.said} · {read}")
     if plan.mode == "Map":
         draw_map(p, df, spans)

@@ -462,6 +462,28 @@ def as_of(when: float | None, zone: str | None = None) -> str:
     return tr("as of {time} {zone}", zone=place(zone), time=f"{at:%H:%M}" if at.date() == current.date() else f"{at:%Y-%m-%d %H:%M}")
 
 
+def checked(read: float | None, data_at: date | datetime | None, until: float | None, zone: str | None = None) -> str:
+    """``as_of``, and until when the board knows that there was no newer data (``until``; None: there is some). ``data_at``: the age
+    that the data says of itself, a day or an instant, in place of when it was read."""
+    if not read:
+        return ""
+    tz = _zone(zone) if zone else timezone.utc
+    today = datetime.fromtimestamp(time.time(), tz).date()
+
+    def said(at: datetime) -> str:
+        return f"{at:%H:%M}" if at.date() == today else f"{at:%Y-%m-%d %H:%M}"
+
+    first = as_of(read, zone)
+    if isinstance(data_at, datetime):
+        at = (data_at if data_at.tzinfo else data_at.replace(tzinfo=timezone.utc)).astimezone(tz)
+        first = tr("data of {time} {zone}", zone=place(zone), time=said(at))
+    elif data_at is not None:
+        first = tr("data of {day}", day=data_at.isoformat())
+    if until is None:
+        return tr("{read}, newer data is there", read=first)
+    return tr("{read}, no newer data at {time}", read=first, time=said(datetime.fromtimestamp(until, tz)))
+
+
 _TICK = timedelta(microseconds=1)  # what the last instant of a period is before the next one
 
 

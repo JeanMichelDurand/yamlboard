@@ -17,11 +17,12 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from importlib.util import find_spec
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, NamedTuple, TypeVar
 from urllib.parse import quote, quote_plus, unquote, unquote_plus
 
 import pandas as pd
 import yaml
+from pydantic import ValidationError
 from sqlalchemy import Connection, Engine, TextClause, create_engine, event, make_url, text
 from sqlalchemy.exc import ArgumentError, InterfaceError, NoSuchModuleError, OperationalError, SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
@@ -32,23 +33,26 @@ from yamlboard.i18n import tr
 from yamlboard.names import DRIVER_ALIASES, DRIVERS
 from yamlboard.query import READER_BIND, EveryRow, Statement, ZonedColumn, probe, resolve_columns
 from yamlboard.rest import LEFT_OUT, ApiSource, SetupError, held, hide
-from yamlboard.said import Said, found_in, hushed, under
+from yamlboard.said import Said, found_in, hushed, reasons, under
 from yamlboard.schema import (
     _BIND,
     _LITERALS,
     CACHE_TTL,
     DATASOURCES_FILE,
     MAX_CACHE,
+    NO_VERSION,
     QUANTILES,
     READER_PREFIX,
     FieldType,
     Report,
     ReportError,
     SourceDef,
+    VersionDef,
     cache_seconds,
     load_reports,
     shared_sources,
     timeout_seconds,
+    version_of,
 )
 
 log = logging.getLogger("yamlboard")
@@ -78,14 +82,27 @@ class TimeLimit(SQLAlchemyError):
         return type(self), (self.seconds,), self.__dict__  # copied for the threads that share a load (sources._again)
 
 
+class VersionQuery(NamedTuple):
+    """A query that says the version of the data (``versions``), and what the log and the metrics call it."""
+
+    name: str
+    sql: str
+    every: int
+
+
 class LimitedUrl(str):
-    """A datasource's URL, and its ``timeout`` in seconds: it goes wherever a URL goes, down to ``engine_for``."""
+    """A datasource's URL, and its ``timeout`` in seconds: it goes wherever a URL goes, down to ``engine_for``. ``version``: the
+    datasource's. ``watched``: every version that a report's results depend on (``Workspace.url``), and ``zone``, its board's."""
 
     timeout: int | None
+    version: VersionQuery | None
+    watched: tuple[VersionQuery, ...]
+    zone: str | None
 
-    def __new__(cls, url: str, timeout: int | None = None):
+    def __new__(cls, url: str, timeout: int | None = None, version: VersionQuery | None = None,
+                watched: tuple[VersionQuery, ...] = (), zone: str | None = None):
         self = super().__new__(cls, url)
-        self.timeout = timeout
+        self.timeout, self.version, self.watched, self.zone = timeout, version, watched, zone
         return self
 
 
@@ -242,6 +259,38 @@ def shown_url(url: str) -> str:
     return _restore(_OPTION.sub(option, shown), back)
 
 
+def _version_query(name: str, value: Any) -> VersionQuery | None:
+    """A datasource's ``version``. ``ValueError``."""
+    if value is None or (found := version_of(value)) is NO_VERSION:
+        return None
+    if found is None:
+        raise ValueError("version: write `sql:` under it, the query that says the version")
+    try:
+        made = VersionDef.model_validate(found)
+    except ValidationError as e:
+        raise ValueError(f"version: {reasons(e)}") from None
+    return VersionQuery(name, made.sql, made.every)
+
+
+def in_memory(url: str) -> bool:
+    """Whether it is a DuckDB with no file, each connection of which is a database of its own. A ``${VAR}`` may hide one."""
+    try:
+        parsed = make_url(_ENV.sub("x", url))
+    except Exception:  # noqa: BLE001 — as ``url_dialect``
+        return False
+    return parsed.get_backend_name() == "duckdb" and parsed.database in (None, "", ":memory:")
+
+
+def _watched(report: Report, url: str) -> str:
+    """``url`` with the versions the report's results depend on: its datasource's and its own. The same ``url`` when there is none."""
+    own = report.version
+    if own is NO_VERSION or in_memory(url):
+        return url
+    found = [v for v in (getattr(url, "version", None),
+                         own and VersionQuery(f"{report.datasource}/{report.id}", own.sql, own.every)) if v]
+    return LimitedUrl(url, getattr(url, "timeout", None), watched=tuple(found), zone=report.time_zone) if found else url
+
+
 def load_datasources(path: str | Path) -> dict[str, str | ApiSource]:
     """Each datasource by name, its SQLAlchemy URL or its API; ``${VAR}`` is expanded when it is used."""
     return read_datasources(path)[0]
@@ -267,11 +316,12 @@ def read_datasources(path: str | Path) -> tuple[dict[str, str | ApiSource], dict
     for name, entry in data.items():
         api = isinstance(entry, dict) and "api" in entry
         if api or (isinstance(entry, dict) and isinstance(entry.get("url"), str)
-                       and set(entry) <= {"url", "cache", "timeout"}):
+                       and set(entry) <= {"url", "cache", "timeout", "version"}):
             try:
                 if (seconds := cache_seconds(entry.get("cache"))) is not None:
                     caches[str(name)] = seconds
                 limit = None if api else timeout_seconds(entry.get("timeout"))
+                version = None if api else _version_query(str(name), entry.get("version"))
             except ValueError as e:
                 raise ValueError(f"{path}: datasource {name!r}: {e}") from None
             if api:
@@ -280,7 +330,7 @@ def read_datasources(path: str | Path) -> tuple[dict[str, str | ApiSource], dict
                 except ValueError as e:
                     raise ValueError(f"{path}: {e}") from None
                 continue
-            entry = LimitedUrl(entry["url"], limit) if limit else entry["url"]
+            entry = LimitedUrl(entry["url"], limit, version) if limit or version else entry["url"]
         if not isinstance(entry, str):
             raise ValueError(f"{path}: expected 'name: url' pairs, or 'name:' with 'url:', 'cache:' and "  # noqa: TRY004
                              "'timeout:', or with 'api:'")
@@ -403,7 +453,7 @@ def check_connection(url: str, seconds: float = CHECK_SECONDS) -> str | None:
                                    seconds=f"{seconds:g}")
 
 
-@lru_cache(maxsize=16)
+@lru_cache(maxsize=32)  # two a datasource that has a version: its looks have their own limit
 def _engine(full: str, limit: int | None = None) -> Engine:
     """``engine_for``'s engine for an expanded URL; ``limit``: the seconds a statement may take.
 
@@ -847,23 +897,30 @@ def _codes(e: BaseException, engine: Engine) -> str:
 
 
 def execute(engine: Engine, statement: Statement,
-            read: Callable[[Connection, TextClause, dict[str, Any]], T]) -> tuple[T, str]:
+            read: Callable[[Connection, TextClause, dict[str, Any]], T], begun: Callable[[bool], None] | None = None) -> tuple[T, str]:
     """What ``read(connection, SQL, binds)`` makes of a statement's rows, and the run's id. The statement is rolled
     back: yamlboard never writes to the source.
 
     Each run gets a UUID, logged with its SQL, binds, row count (the ``len`` of what ``read`` returns) and time; a
-    failure carries it as its ``run_id`` attribute.
+    failure carries it as its ``run_id`` attribute. ``begun``: for ``look``, whose runs are neither logged nor counted; it is told
+    when the statement waits for another one (False) and when it is sent (True).
     """
     run_id = str(uuid.uuid4())
     # A reader value (row-level security) is the reader's email or entitlement: not written to the log, which
     # `yamlboard fetch` copies elsewhere. Their number and the SQL show which rows were asked for.
     shown = {k: "<reader value>" if k.startswith(READER_BIND) else v for k, v in statement.binds.items()}
-    log.info("run %s on %s\n%s\n-- binds: %s", run_id, _SHOWN.get(engine) or shown_url(str(engine.url)),
-             statement.sql, shown)
+    if begun is None:
+        log.info("run %s on %s\n%s\n-- binds: %s", run_id, _SHOWN.get(engine) or shown_url(str(engine.url)),
+                 statement.sql, shown)
+    elif engine in _ONE_AT_A_TIME:
+        begun(False)
     with _ONE_AT_A_TIME.get(engine, nullcontext()):
         check_wanted(f"run {run_id}")
         start = time.perf_counter()
-        logs.ran(run_id)
+        if begun is None:
+            logs.ran(run_id)
+        else:
+            begun(True)
         sent: Mapping[str, Any] = {}
         opened = False
         d = for_name(engine.dialect.name)
@@ -879,7 +936,9 @@ def execute(engine: Engine, statement: Statement,
         except Exception as e:
             failure = OperationalError("", None, e) if isinstance(e, d.other_errors()) else e
             failure.without_data = _without_data(e, engine, opened)  # type: ignore[attr-defined]
-            if _TRYING.get() and isinstance(failure, DB_ERRORS) and not _lost(failure):
+            if begun is not None:
+                pass  # said by who looks, once (``versions``)
+            elif _TRYING.get() and isinstance(failure, DB_ERRORS) and not _lost(failure):
                 log.info("run %s was a try: the database cannot sort by all of its fields", run_id)
                 _done(run_id, start, 0)
             else:
@@ -887,7 +946,8 @@ def execute(engine: Engine, statement: Statement,
             if failure is not e:
                 raise failure from None
             raise
-    _done(run_id, start, len(result))  # type: ignore[arg-type]
+    if begun is None:
+        _done(run_id, start, len(result))  # type: ignore[arg-type]
     return result, run_id
 
 
@@ -1056,12 +1116,14 @@ class Workspace:
     errors: dict[str, str]
     datasources: dict[str, str | ApiSource] = field(default_factory=dict)
     files: dict[str, str] = field(default_factory=dict)  # every loaded report's file by id, refused ones included
+    datasources_file: Path | None = None
     _told: dict[str, Workspace] = field(default_factory=dict, repr=False, compare=False)  # by language: ``told``'s
 
     @classmethod
     def open(cls, reports_dir: str | Path, datasources_file: str | Path | None = None) -> Workspace:
         reports, errors = load_reports(reports_dir)
-        datasources, caches = read_datasources(datasources_file or Path(reports_dir) / DATASOURCES_FILE)
+        datasources_file = Path(datasources_file or Path(reports_dir) / DATASOURCES_FILE)
+        datasources, caches = read_datasources(datasources_file)
         # A report without its own cache takes its datasource's: the board then reads `report.cache` alone.
         reports = {k: r.model_copy(update={"cache": _cache_of(r, caches)}) if r.cache is None else r
                    for k, r in reports.items()}
@@ -1079,7 +1141,7 @@ class Workspace:
             else:
                 errors[report.id] = under(f"report {report.id!r}: ", problem)
         return cls({k: r if r.sources else _offered(r, datasources[r.datasource]) for k, r in reports.items()
-                    if k not in refused}, errors, datasources, {k: r.path for k, r in reports.items()})
+                    if k not in refused}, errors, datasources, {k: r.path for k, r in reports.items()}, datasources_file)
 
     def told(self, lang: str) -> Workspace:
         """The same reports, their texts in ``lang`` (``Report.told``). Another workspace, made once a language: this one,
@@ -1087,7 +1149,8 @@ class Workspace:
         if not any(r.translations for r in self.reports.values()):
             return self
         if lang not in self._told:
-            self._told[lang] = Workspace({k: r.told(lang) for k, r in self.reports.items()}, self.errors, self.datasources, self.files)
+            self._told[lang] = Workspace({k: r.told(lang) for k, r in self.reports.items()}, self.errors, self.datasources, self.files,
+                                          self.datasources_file)
         return self._told[lang]
 
     def file_of(self, key: str | None) -> str | None:
@@ -1097,5 +1160,6 @@ class Workspace:
         return self.files.get(key) or (key if Path(key).suffix in (".yml", ".yaml") else None)
 
     def url(self, report: Report) -> str | dict[str, str | ApiSource]:
-        """The report's datasource; with ``sources``, each one's, by its table name. For ``query.place``."""
-        return source_urls(report, self.datasources) if report.sources else self.datasources[report.datasource]
+        """The report's datasource, with the versions of the data its results depend on; with ``sources``, each one's, by its table
+        name. For ``query.place``."""
+        return source_urls(report, self.datasources) if report.sources else _watched(report, self.datasources[report.datasource])

@@ -22,6 +22,8 @@ curl http://127.0.0.1:9464/metrics
 | `yamlboard_queries_total` | counter | `report`, `datasource`, `outcome` | Queries sent to a datasource. `outcome` is `ok`, `error`, or `timeout` when the datasource's [`timeout`](query-timeout.md) stopped it |
 | `yamlboard_query_duration_seconds` | histogram | `report`, `datasource` | The time each took, failed ones included, without the wait for another query on the same DuckDB file |
 | `yamlboard_cache_hits_total` | counter | `report`, `datasource` | Results that the [cache](cache.md) served, without a query |
+| `yamlboard_version_looks_total` | counter | `version`, `outcome` | Looks at a [version of the data](cache.md#read-again-when-the-data-changes), `ok` or `error`. `version` is the datasource's name, or `datasource/report` for a report's own |
+| `yamlboard_version_known` | gauge | `version` | 0 when no recent look says the version, as the query fails or nobody reads its reports |
 | `yamlboard_active_sessions` | gauge | | Browser tabs connected to this board |
 | `yamlboard_copy_info` | gauge | `commit` | On a [deployed copy](deploy.md), once a page was opened. Always 1: which commit the board shows |
 | `yamlboard_copy_up_to_date` | gauge | | The same: 0 when the storage does not answer, or holds a copy the board did not take |

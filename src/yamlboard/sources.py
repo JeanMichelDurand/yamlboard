@@ -168,6 +168,11 @@ def _address(url: str) -> bytes:
     return hashlib.blake2b(full.encode(), key=_SALT, digest_size=32).digest()
 
 
+def address_of(url: str) -> bytes:
+    """One datasource's, for who keeps what it said: the same for the same database, whatever its ``timeout``."""
+    return _address(str(url))
+
+
 def forget() -> None:
     """Drop every load, and the last refresh. For tests."""
     global _refreshed
