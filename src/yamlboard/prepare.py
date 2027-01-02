@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol
 
-from yamlboard import dashboards, kpi, logs, settings
+from yamlboard import choices, dashboards, kpi, logs, settings
 from yamlboard import query as q
 from yamlboard.dashboards import Cell, Dashboard, Plan
 from yamlboard.dialects import Dialect, as_offered
@@ -132,6 +132,7 @@ class Asks(Protocol):
     def dialect(self, place: q.Place) -> Dialect: ...
     def columns(self, place: q.Place, definition: str, params: dict[str, Any]) -> dict[str, str]: ...
     def fetch(self, place: q.Place, sql: str, binds: dict[str, Any]) -> Any: ...
+    def search(self, place: q.Place, sql: str, binds: dict[str, Any], about: str) -> Any: ...
 
 
 @dataclass
@@ -151,6 +152,17 @@ class _Asked:
 
     def run(self, stmt: q.Statement) -> Any:
         return self.asks.fetch(self.place, stmt.sql, stmt.binds)
+
+    def labels(self) -> None:
+        """What the lists of their fields call the values filtered on. Not of a list read elsewhere, which the version says nothing of."""
+        fields = self.report.field_map
+        for name, values in choices.chosen(fields, self.filters).items():
+            if choices.apart(self.report, item := fields[name]):
+                continue
+            choices.check(listed := choices.listing(self.report, item), self.dialect)
+            columns = self.asks.columns(self.place, listed.model_dump_json(), choices.bound(listed, None))
+            stmt = choices.by_value(self.report, item, self.dialect, values, None, columns, self.params, self.filters)
+            self.asks.search(self.place, stmt.sql, stmt.binds, name)
 
     def groups(self, rows: list[q.Group], columns: list[q.Group], measures: list[q.Measure]) -> None:
         self.run(q.aggregate(self.report, self.dialect, self.params, self.filters, rows, columns, measures, limit=q.MAX_GROUPS + 1,
@@ -224,6 +236,7 @@ def _report(report: Report, url: Any, asks: Asks) -> None:
     report = as_offered(report, asks.dialect(q.place(report, url, params)))
     plan = dashboards.with_grains(dashboards.plan(opened, report), report, params)
     asked = _Asked(report, url, params, plan.filters, asks)
+    asked.labels()
     drawn = settings.opens_on(report)
     if drawn == "Gantt":
         asked.gantt()

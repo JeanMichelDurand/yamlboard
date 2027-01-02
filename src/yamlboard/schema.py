@@ -386,6 +386,52 @@ class _Clocked(_Model):
         return value if self.zone or not isinstance(value, datetime) else times.utc(value, self._board)
 
 
+class Match(str, Enum):
+    """Where what a reader types is looked for in a searched column. Case is ignored."""
+
+    START = "start"
+    ANYWHERE = "anywhere"
+
+
+class ChoicesDef(BaseModel):
+    """What a reader picks from, searched in the database as they type: for a list too long to load. The reader sees every
+    column that is searched."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    sql: str | None = F(None, description=(
+        "The list: one row per value, in the SQL of its datasource. `:reader_<name>` binds the signed-in reader's values, and must be "
+        "there for each one the report uses; nothing else is bound: see `narrowed_by`. `{{ snippet('name') }}` inserts a snippet. "
+        "Without it, on a field only, the values are searched in the report's own rows"))
+    datasource: str | None = F(None, description="A database of `datasources.yml`, if not the report's: a small copy of the list, for instance. "
+                                                 "A report with `sources` has to name one")
+    value: str | None = F(None, description="The column whose value is kept and bound. Needed with `sql`")
+    label: str | None = F(None, description="The column read first. Default: `value`")
+    show: tuple[str, ...] = F((), description="More columns shown beside each choice")
+    search: dict[str, Match] = F({}, description=(
+        "The columns searched, each `start` or `anywhere`, among `value`, `label` and `show`: `{description: anywhere, id: start}`. "
+        "Without `sql`, the field's own name only, and `anywhere` by default"))
+    narrowed_by: dict[str, str] = F({}, description=(
+        "Columns of the list, each with what narrows it once chosen: another parameter for a parameter's choices, another filterable field "
+        "for a field's. `{area: area}`. Only values chosen narrow it: not a filter that excludes, nor one on a part of a text, on a period or between two bounds"))
+    min_length: int = F(3, ge=0, le=20, strict=True, description="The characters typed before a search starts; `0`: the first choices show at once")
+    limit: int = F(50, ge=1, le=200, strict=True, description="The most choices listed at a time")
+
+    @classmethod
+    def read(cls, v: Any) -> Any:
+        """``v``, or None when it is not about a list to search: before 1.18, the key was ignored, whatever it held."""
+        return v if isinstance(v, ChoicesDef) or (isinstance(v, dict) and (not v or cls.model_fields.keys() & v.keys())) else None
+
+    @property
+    def shown(self) -> tuple[str, ...]:
+        """The columns a reader sees of ``sql``'s, once each, the value first."""
+        return tuple(dict.fromkeys(c for c in (self.value, self.label, *self.show) if c))
+
+    @property
+    def reader_values(self) -> list[str]:
+        return reader_binds(self.sql or "")
+
+
 class FieldDef(_Clocked):
     """A column of the report's SQL result, and what users may do with it."""
 
@@ -419,6 +465,7 @@ class FieldDef(_Clocked):
     local_time: bool = F(False, description=(
         "A timestamp whose column already holds the time of the board's `time_zone`, not UTC: a `DATETIME` or a `DATE` filled by "
         "a server on local time. It is then read as it is. Without a `time_zone`, no effect"))
+    choices: ChoicesDef | None = F(None, description="Its filter's values searched as the reader types, not listed. Needs `filterable`")
     link: LinkDef | None = F(None, description="Makes its values links to another report, filtered on them")
 
     @field_validator("currency")
@@ -476,8 +523,15 @@ class FieldDef(_Clocked):
     def _colors(cls, v: Any) -> Any:
         return _colors(v)
 
+    @field_validator("choices", mode="before")
+    @classmethod
+    def _choices(cls, v: Any) -> Any:
+        return ChoicesDef.read(v)
+
     @model_validator(mode="after")
     def _consistent(self) -> FieldDef:
+        if self.choices and not self.choices.model_fields_set and (not self.filterable or self.type not in (FieldType.STRING, FieldType.INTEGER)):
+            self.__dict__["choices"] = None  # an empty one: nothing says that it was written for a list
         if self.grains and not self.type.temporal:
             raise ValueError(Said(f"field {self.name!r}: grains need a date or timestamp field, not {self.type.value}", ("grains",)))
         numeric_only = NUMERIC_ONLY.intersection(self.measures)
@@ -509,11 +563,17 @@ class Parameter(_Clocked):
     local_time: bool = F(False, description=(
         "A timestamp the SQL compares with a column that already holds the time of the board's `time_zone`, not UTC. "
         "Without a `time_zone`, no effect"))
+    choices: ChoicesDef | None = F(None, description="A list to pick its value from, searched as the reader types. Needs a `sql` of its own")
 
     @field_validator("type", mode="before")
     @classmethod
     def _type(cls, v: Any) -> Any:
         return _normalise(v, _TYPE_ALIASES)
+
+    @field_validator("choices", mode="before")
+    @classmethod
+    def _choices(cls, v: Any) -> Any:
+        return ChoicesDef.read(v) or None  # an empty one has no `sql`
 
     @model_validator(mode="after")
     def _timed(self) -> Parameter:
@@ -1232,6 +1292,80 @@ def _reader_outside_in(sql: str) -> list[str]:
     return sorted({b for b in used if used.count(b) > inside.count(b)})
 
 
+def unused_choices(report: Report, data: Any) -> list[Said]:
+    """What to say of each ``choices`` of ``data``, the file of ``report``, that is not about a list to search."""
+    out = []
+    for keys, items, kind in ((("parameters", "customParameters"), report.parameters, "parameter"), (("result_columns", "fields"), report.fields, "field")):
+        key = next((k for k in keys if isinstance(data, dict) and k in data), None)
+        for i, (raw, item) in enumerate(zip(data[key] or (), items, strict=False) if key else ()):
+            if item.choices is None and isinstance(raw, dict) and raw.get("choices") is not None:
+                out.append(Said(f"{kind} {item.name!r}: choices is not used: it is not a list to search", (key, i, "choices")))
+    return out
+
+
+def _choices_problems(report: Report) -> list[str]:
+    """What is wrong in the ``choices`` of the report's parameters and fields."""
+    out: list[str] = []
+    fields, params = report.field_map, report.param_map
+    ranged = {n for r in report.ranges for n in (r.start, r.end)}
+    for item in report.searched:
+        c, on_field = item.choices, isinstance(item, FieldDef)
+        whose = f"{'field' if on_field else 'parameter'} {item.name!r}: choices"
+        at = (*report.place_of(item), "choices")
+
+        def wrong(said: str, *key: Any, allowed: Iterable[Any] | None = None, where: str = whose, path: tuple[Any, ...] = at) -> None:
+            out.append(Said(f"{where}{'.' + str(key[0]) if key else ''}: {said}", (*path, *key), allowed))
+
+        if item.type.temporal or item.type is FieldType.BOOLEAN:
+            wrong(f"not for a {item.type.value}: a date has its own box, and true or false needs no search")
+            continue
+        if on_field and item.type is FieldType.NUMBER:
+            wrong("not for a number: its filter is a range. Whole numbers (`integer`) are chosen from a list")
+            continue
+        if on_field and not item.filterable:
+            wrong("the field is not `filterable`, so its values are never chosen")
+        if not on_field and item.name in ranged:
+            wrong("the parameter is the end of a range, which is entered as a period")
+        if c.sql is None:
+            if not on_field:
+                wrong("a parameter's list needs a `sql` of its own: nothing else says its values")
+                continue
+            for key in ("datasource", "value", "label", "show", "narrowed_by"):
+                if getattr(c, key):
+                    wrong("only with a `sql`: without one, the values are the field's own, in the report's rows", key)
+            for name in c.search:
+                if name != item.name:
+                    wrong(f"{name!r} is not {item.name!r}: without a `sql`, only the field itself is searched", "search", allowed=[item.name])
+            continue
+        if not c.value:
+            wrong("say which column of its `sql` is the `value`")
+            continue
+        if not c.search:
+            wrong("say which columns are searched: `search: {" + (c.label or c.value) + ": anywhere}`")
+        for name in c.search:
+            if name not in c.shown:  # a column that is not shown could be learnt letter by letter
+                wrong(f"{name!r} is searched but not shown: a reader could guess what it holds. Add it to `show`", "search", allowed=c.shown)
+        if report.sources and c.datasource is None:
+            wrong("the report joins several `sources`: name the `datasource` of this `sql`", "sql")
+        others = [f.name for f in fields.values() if f.filterable and f.name != item.name] if on_field else [n for n in params if n != item.name]
+        for column, name in c.narrowed_by.items():
+            if name not in others:
+                wrong(f"{name!r} is not another {'filterable field' if on_field else 'parameter'} of the report", "narrowed_by", allowed=others)
+            elif column == c.value:
+                wrong(f"{column!r} is the value to choose: another column narrows the list", "narrowed_by")
+        if stray := sorted(b for b in sql_binds(c.sql) if not b.startswith(READER_PREFIX)):
+            wrong(f"it binds :{stray[0]}, and takes only the signed-in reader's values. To narrow the list by what is chosen, write `narrowed_by`", "sql")
+        if outside := _reader_outside_in(c.sql):
+            wrong(f"reader values are lists, used only as IN (:{outside[0]}) or NOT IN (…)", "sql")
+        if missing := [v for v in report.reader_values if v not in c.reader_values]:
+            wrong(f"the report shows each reader their own rows, by {', '.join(f':{READER_PREFIX}{v}' for v in missing)}, and this list does not: "
+                  "it would show what they may not see", "sql")
+        if more := [v for v in c.reader_values if v not in report.reader_values]:
+            wrong(f"it uses :{READER_PREFIX}{more[0]}, and the report does not: whoever has a value's address would see its rows. Limit the "
+                  "report's rows too", "sql")
+    return out
+
+
 # The most rows a source loads unless it sets ``max_rows``. The bytes have a limit of their own, which ``max_rows``
 # does not move (``sources.MAX_BYTES``, where both are measured).
 SOURCE_ROWS = 200_000
@@ -1667,6 +1801,7 @@ class Report(_Model):
             if not unknown:
                 problems += [under("", p, "rules", i) for p in _rule_problems(r, by_name)]
 
+        problems += _choices_problems(self)
         problems += _translation_problems(self)
         problems += [under("", p, "sources") for p in _source_problems(self.sources)]
         for n, s in self.sources.items():   # the request would get the day, and the SQL the reader's value
@@ -1817,6 +1952,16 @@ class Report(_Model):
     def param_map(self) -> dict[str, Parameter]:
         return {p.name: p for p in self.parameters}
 
+    @property
+    def searched(self) -> list[Parameter | FieldDef]:
+        """The parameters and the fields that have ``choices``."""
+        return [x for x in (*self.parameters, *self.field_map.values()) if x.choices]
+
+    def place_of(self, item: Parameter | FieldDef) -> tuple[Any, ...]:
+        """Where a parameter or a field is in the file."""
+        key, items = ("result_columns", self.fields) if isinstance(item, FieldDef) else ("parameters", self.parameters)
+        return key, [x.name for x in items].index(item.name)
+
     def default_grain(self, name: str) -> Grain | None:
         """The view's grain for a field, else the field's first grain, else none (raw values).
 
@@ -1926,7 +2071,7 @@ def _expand_snippets(data: dict[str, Any], text: str, source: str, shared: Mappi
     known = {**shared, **{k: sn.Snippet(f"snippets.{k}", v) for k, v in own.items()}}
     whole = sn.Budget(most) if (most := getattr(shared, "most", None)) else None
 
-    def expanded(node: dict[str, Any], *keys: str) -> dict[str, Any]:
+    def expanded(node: dict[str, Any], *keys: str | int) -> dict[str, Any]:
         """``node``, the mapping under ``keys``, its ``sql`` expanded."""
         if not isinstance(node, dict) or not isinstance(node.get("sql"), str):
             return node
@@ -1934,12 +2079,17 @@ def _expand_snippets(data: dict[str, Any], text: str, source: str, shared: Mappi
             return {**node, "sql": sn.expand(node["sql"], known, whole)}
         except sn.SnippetError as e:
             line = _sql_line(text, e.line, *keys)
-            where = f"{'.'.join((*keys, 'sql'))} line {e.line}" if line is None else f"line {line}"
+            where = f"{'.'.join(map(str, (*keys, 'sql')))} line {e.line}" if line is None else f"line {line}"
             raise ReportError(Said(f"{source}: {where}: {e}", (*keys, "sql"), line=line, bare=str(e))) from e
 
     data = expanded(data)
     if isinstance(data.get("sources"), dict):
         data = {**data, "sources": {k: expanded(v, "sources", str(k)) for k, v in data["sources"].items()}}
+    for key in ("parameters", "customParameters", "result_columns", "fields"):
+        items = data.get(key)
+        if isinstance(items, list) and any(isinstance(x, dict) and isinstance(x.get("choices"), dict) for x in items):
+            data = {**data, key: [{**x, "choices": expanded(x["choices"], key, i, "choices")} if isinstance(x, dict) and
+                                  isinstance(x.get("choices"), dict) else x for i, x in enumerate(items)]}
     return data
 
 
@@ -2005,11 +2155,14 @@ def _is_report(data: Any) -> bool:
     return isinstance(data, dict) and isinstance(data.get("sql"), str)
 
 
-def _sql_line(text: str, line: int, *keys: str) -> int | None:
+def _sql_line(text: str, line: int, *keys: str | int) -> int | None:
     """The line of the file, from 1, of ``line`` of the ``sql`` under ``keys``; where ``sql`` starts when YAML folded
     its lines (any style but ``|``); None when it is not a key of its own."""
     node = yaml.compose(text, yaml.SafeLoader)
     for name in (*keys, "sql"):
+        if isinstance(name, int):  # a list's, which ``_expand_snippets`` went through
+            node = node.value[name] if isinstance(node, yaml.SequenceNode) else None
+            continue
         node = next((v for k, v in node.value if k.value == name), None) if isinstance(node, yaml.MappingNode) else None
     # a block's text starts on the line after its mark
     return None if node is None else node.start_mark.line + 1 + (line if node.style == "|" else 0)

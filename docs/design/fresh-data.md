@@ -99,6 +99,20 @@ known, and a statement asked by several readers runs once. The results of other 
   line in the audit trail, and is checked again when they get it.
 - **A result that arrives for a dropped number** goes to those who asked and is not kept.
 
+### With cancelling
+
+A statement that nobody waits for is stopped ([Cancelling](search-and-request.md#cancelling)). One register says who waits, `running.py`; the store tells it.
+
+- **Who waits for a run is counted, not who wants a result.** A reader who refreshed waits for a new run: the one they left stops, if nobody else waits for it.
+- **Who arrives while a run is being stopped** makes it again, and never sees *cancelled*. Nothing of a stopped run is kept.
+- **A round counts as one who waits**, and no click stops it. It lets the readers' queries go first, but when one of them is the very one it is to read, it waits for it with them.
+- **A look is for everybody**: no reader stops it.
+- **A list that is searched** is kept under the versions too, by its SQL and its values, the reader's among them. On the report's datasource, the versions are
+  the report's. On another one, they are that one's. If it has none, the list is kept by time, for the board's duration at most: the report's long `cache` was written for its version.
+- **"Now" is held for a search too**: a list without `sql` is the report's own rows, in the period of the page.
+- **The labels of the values that a report's view filters on** are part of what its page asks, so they are prepared. Not those of a list on another datasource,
+  which the report's version says nothing of: that page asks one more query.
+
 **Periods that end now.** *Last 7 days* and *last hour* on a time, not on a date, end at the current minute, so their statement changes every minute
 (checked: two statements a minute apart). Nothing prepared would be found two minutes later. For a report with a version, "now" is held: it is the
 minute the version was first seen, and moves in steps of 10 minutes from there, counted on a clock that no change of the machine's time moves. Seen at 14:32:20, it is 14:32

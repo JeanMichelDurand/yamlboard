@@ -102,6 +102,11 @@ def commit_message(report: str, why: str, number: str) -> str:
     return f"{title(report, why)}\n\nWhy: {inert(why)}\n\nProposed from the board, proposal {number}."
 
 
+def choices_of(report: Report) -> dict[tuple[str, str], Any]:
+    """The lists people choose from, by what they are of."""
+    return {(type(x).__name__, x.name): x.choices for x in report.searched}
+
+
 def changes(before: Report, after: Report) -> list[str]:
     """What the change touches, and first what can do more than change the report's look."""
     gone = [f"`:reader_{inert(v, 60)}`" for v in before.reader_values if v not in after.reader_values]
@@ -111,6 +116,7 @@ def changes(before: Report, after: Report) -> list[str]:
         (bool(gone), f"**row-level security**: the query no longer uses {', '.join(gone)}"),
         ((before.datasource, before.sources) != (after.datasource, after.sources), "**what it reads** (`datasource` or `sources`)"),
         (before.sql != after.sql, "**the SQL query**"),
+        (choices_of(before) != choices_of(after), "**the lists people choose from** (`choices`), which show them what they read"),
         (before.alerts != after.alerts, "**alerts**, and who gets them"),
         (before.tests != after.tests, "**data tests**, which `yamlboard test` runs"),
         (links[0] != links[1], "**links** to other pages"),
@@ -129,6 +135,7 @@ def queries(report: Report) -> list[tuple[str, str | None]]:
     """What the report sends to a database, each with its datasource; None: the DuckDB that joins the report's sources."""
     own = None if report.sources else report.datasource
     return [(report.sql, own), *((s.sql, s.datasource) for s in report.sources.values() if s.sql),
+            *((x.choices.sql, x.choices.datasource or own) for x in report.searched if x.choices.sql),
             *((t.expression, own) for t in report.tests if t.expression)]
 
 

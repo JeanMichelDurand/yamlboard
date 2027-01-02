@@ -162,7 +162,7 @@ It reads these pages when it starts, when their version changes, and when a file
 Then a page opens with no query, but for its drawing. The list is best kept short: these are the pages that people open first, not all of them.
 
 - **Write a longer `cache`** on these reports or on their datasource. Without one, a prepared page is ready for 10 minutes only, as any result: `yamlboard validate` warns of it.
-- What is ready is the page **as it opens**: its own parameters and filters. A filter that a reader changes, a saved view or a link with filters runs its query, as before.
+- What is ready is the page **as it opens**: its own parameters and filters. Only the names of values filtered on, when their [list](search-a-long-list.md) is on another datasource, are still asked for. A filter that a reader changes, a saved view or a link with filters runs its query, as before.
 - A page with a period such as *Last hour* is ready for [10 minutes](#periods-that-end-now) after the new data.
 - **A new day reads the pages again**, with no new data, as a report can say "today". On a board whose `time_zone` is not UTC, that is twice a day: at midnight there, and at
   midnight UTC, which is the database's day. Each replica waits up to a minute, by chance, so that they do not all ask at once.
@@ -186,6 +186,16 @@ yamlboard 1.17 and older refuse a `board.yml` that has `prepare`: update every b
 
 When several readers ask for the same result, its query runs once and the others wait for it. They wait for the datasource's
 [`timeout`](query-timeout.md) at most, then the page says that the query took too long. **Without a `timeout`, they wait for as long as the query runs**: set one.
+
+A reader who leaves takes nothing from the others. On PostgreSQL, DuckDB and SQLite, the query is stopped when nobody waits for it any more. One that the board reads
+ahead of its readers goes on, whoever leaves.
+
+### Lists that are searched
+
+What a reader [searches in a long list](search-a-long-list.md) is kept in the same way:
+
+- A list on the report's datasource follows the report's versions. So the version must change when the table of the list does, or the `cache` must be short.
+- A list on another datasource follows the `version` of that one. If it has none, it is kept by time, for the board's 10 minutes at most.
 
 ### What it costs
 

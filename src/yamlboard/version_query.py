@@ -7,7 +7,7 @@ from typing import Any
 
 from sqlalchemy import Connection, TextClause
 
-from yamlboard import one_statement, versions
+from yamlboard import one_statement, running, versions
 from yamlboard.engine import LimitedUrl, dialect_of, engine_for, execute
 from yamlboard.query import Statement
 
@@ -32,7 +32,8 @@ def look(url: str, sql: str, begun: Callable[[bool], None]) -> list[list[tuple[s
             names = list(result.keys())
             return [list(zip(names, map(plain, row), strict=True)) for row in result.fetchmany(2)]
 
-    return execute(engine, Statement(f"SELECT * FROM (\n{sql}\n) yb_version {dialect.limit(2)}", {}), read, begun)[0]
+    with running.making(None):  # for all the readers: no one who leaves stops it
+        return execute(engine, Statement(f"SELECT * FROM (\n{sql}\n) yb_version {dialect.limit(2)}", {}), read, begun)[0]
 
 
 class NotOneQuery(ValueError):

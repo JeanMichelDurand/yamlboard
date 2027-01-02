@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 import pandas as pd
 import streamlit as st
 from streamlit.delta_generator import DeltaGenerator
-from streamlit.runtime.scriptrunner import add_script_run_ctx, get_script_run_ctx
+from streamlit.runtime.scriptrunner import StopException, add_script_run_ctx, get_script_run_ctx
 
 from yamlboard import (
     access,
@@ -45,6 +45,7 @@ from yamlboard import (
     reader_alerts,
     region,
     results,
+    running,
     settings,
     snippets,
     store,
@@ -59,6 +60,9 @@ from yamlboard import query as q
 from yamlboard.dialects import Dialect
 from yamlboard.engine import (
     DB_ERRORS,
+    Cancelled,
+    LimitedUrl,
+    TimeLimit,
     Workspace,
     check_wanted,
     columns_for,
@@ -1262,6 +1266,7 @@ class _Readers:
         where = address_of(place) if isinstance(place, str) else None  # a joined report's sources count for themselves
         with self._changed:
             self._running[where] += 1
+            self._changed.notify_all()  # for ``joined``
         try:
             yield
         finally:
@@ -1269,11 +1274,12 @@ class _Readers:
                 self._running[where] -= 1
                 self._changed.notify_all()
 
-    def first(self, place: str, most: float) -> None:
-        """Wait until none runs there, ``most`` seconds at most: a board that is always read must not stop the preparing."""
+    def first(self, place: str, most: float, joined: Callable[[], bool] = lambda: False) -> None:
+        """Wait until none runs there, or until one of them is the one to read (``joined``), ``most`` seconds at most: a board that is always
+        read must not stop the preparing."""
         where = address_of(place)
         with self._changed:
-            self._changed.wait_for(lambda: self._running[where] <= 0, most)
+            self._changed.wait_for(lambda: self._running[where] <= 0 or joined(), most)
 
 
 READERS = _Readers()
@@ -1362,18 +1368,22 @@ def _reused(fn: Callable[..., T], by_time: Callable[..., T], place: q.Place, own
     key = known and _result_key(by_time, place, *args)
     if known:
         check_wanted("a query")
-        made = fn(place, *args) if key is None else KEPT.get(
-            key, {v: k.number for v, k in known.items()}, cache_ttl(own=own), int(st.session_state.get(CLICKED, 0)),
-            lambda: fn(place, *args), getattr(place, "timeout", None))
+        if key is None:
+            with running.asking(None):
+                made = fn(place, *args)
+        else:  # it asks by itself
+            made = KEPT.get(key, {v: k.number for v, k in known.items()}, cache_ttl(own=own), int(st.session_state.get(CLICKED, 0)),
+                            lambda: fn(place, *args), getattr(place, "timeout", None))
         _check_let_in()  # it can have waited for the query of another reader
         if isinstance(made, pd.DataFrame):
             made.attrs["versions"] = [k.number for k in known.values()]
         return made
-    if own is not None and getattr(place, "watched", ()):
+    if own is not None and (getattr(place, "watched", ()) or getattr(place, "brief", False)):
         own = min(own, cache_ttl())  # a longer one was written for the version's sake
     slot = cache_key(own=own)
     place = _now(place, cache_ttl(own=own), slot)
-    return fn(place, *args) if slot is None else cached(by_time, cache_ttl(own=own))(place, *args, slot)
+    with running.asking(None if slot is None else (by_time.__name__, place, args, slot)):
+        return fn(place, *args) if slot is None else cached(by_time, cache_ttl(own=own))(place, *args, slot)
 
 
 def as_of(df: pd.DataFrame, zone: str | None = None) -> str:
@@ -1386,15 +1396,53 @@ def as_of(df: pd.DataFrame, zone: str | None = None) -> str:
     return times.checked(read, data_at, None if any(s.newer for s in found) else min(s.at for s in found), zone)
 
 
+STAYS = 2.0  # seconds a statement goes on after its page is rerun, a choice: the new run may ask for the same rows, and then waits for them too
+
+
+def _left(ctx: Any, replaced: bool) -> float | None:
+    """For ``running.watched``: the seconds after which nobody waits for what this run of a page asks; None: its reader does. Streamlit asks a
+    run to stop when the page is rerun, and when the tab is closed. ``replaced``: as soon as the same fragment is to run again, which waits
+    for this run to end."""
+    requests = ctx.script_requests
+    state = getattr(getattr(requests, "_state", None), "name", "")
+    if state == "STOP":
+        return STAYS
+    if replaced and state == "RERUN" and set(ctx.fragment_ids_this_run or ()) & set(getattr(getattr(requests, "_rerun_data", None), "fragment_id_queue", ())):
+        return 0
+    return None
+
+
+@contextlib.contextmanager
+def waited(replaced: bool = False) -> Iterator[None]:
+    """What is asked of a database in the block is for this run of the page, and is stopped once nobody waits for it. The run then ends there:
+    its reader has another one, or none."""
+    ctx = get_script_run_ctx(suppress_warning=True)
+    if ctx is None or ctx.script_requests is None:
+        yield
+        return
+    try:
+        with running.watched(object(), lambda: _left(ctx, replaced)):
+            yield
+    except Cancelled:
+        if _ASKER.get() is None and _left(ctx, replaced) is not None:  # not in a dashboard's thread: its page has ended
+            raise StopException from None  # not `st.stop`, which would forget the run that is asked for
+        raise
+
+
+def _why(e: BaseException) -> str:
+    """The audit trail's reason for a query that gave nothing."""
+    return "cancelled" if isinstance(e, Cancelled) else "database"
+
+
 def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = None) -> pd.DataFrame:
     """The result on ``place`` (``query.place``), its run logged with the signed-in reader; a result the cache serves
     is logged too. ``ttl``: the report's ``cache``, None to use the board's. Every result a reader sees comes through
     here, dashboards included: the audit trail records it before it is returned."""
-    with logged_reader(), logs.watch_runs() as fresh:
+    with waited(), logged_reader(), logs.watch_runs() as fresh:
         try:
             df = _reused(_query, _fetch, place, ttl, sql, binds)
         except DB_ERRORS as e:
-            audited("read", "failed", reason="database", run_id=getattr(e, "run_id", None))
+            audited("read", "failed", reason=_why(e), run_id=getattr(e, "run_id", None))
             raise
         run_id = df.attrs.get("run_id")
         from_cache = logs.served(run_id, fresh)
@@ -1402,6 +1450,37 @@ def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = Non
         if from_cache:  # after the record: what it refuses was not served
             metrics.hit()
     return df
+
+
+SEARCH_SECONDS = 5  # the most a search of a list may take, unless its datasource's `timeout` is shorter: a choice, past which nobody waits
+
+
+def _searched(place: q.Place, sql: str, binds: dict[str, Any], slot: tuple[int, int]) -> pd.DataFrame:
+    return _query(place, sql, binds)  # of its own name, so a cache of its own: searches do not push the reports' results out
+
+
+def search(place: q.Place, sql: str, binds: dict[str, Any], about: str, ttl: int | None = None, datasource: str | None = None) -> pd.DataFrame:
+    """``fetch`` for a list searched as the reader types (``choice_box``), ``about`` the field it is for, on a ``datasource`` of its own or
+    the report's. The run log says so, with
+    the length of what is typed and no view: it is no reading. The audit trail has one line a tab for each list, not one a pause."""
+    if isinstance(place, str):
+        place = LimitedUrl.within(place, SEARCH_SECONDS)
+    with waited(replaced=True), logged_reader(), logs.context(searched=about), metrics.source(datasource) if datasource else contextlib.nullcontext(), logs.watch_runs() as fresh:
+        try:
+            df = _reused(_query, _searched, place, ttl, sql, binds)
+        except Cancelled:  # by what was typed since
+            raise
+        except DB_ERRORS as e:
+            audited("read", "failed", reason=_why(e), run_id=getattr(e, "run_id", None))
+            raise
+        logs.served(df.attrs.get("run_id"), fresh)
+        audited("read", key=("search", about))
+    return df
+
+
+def listed(report: Report, datasource: str) -> str | None:
+    """Where a list of ``report`` on this ``datasource``, not its own, is read."""
+    return workspace().list_url(report, datasource)
 
 
 def _columns(place: q.Place, definition: str, params: dict[str, Any]) -> dict[str, str]:
@@ -1418,11 +1497,11 @@ def resolved_columns(place: q.Place, definition: str, params: dict[str, Any]) ->
     """``definition``, the report as JSON, keys the cache on the report as it is now: the YAML reloads every
     minute, and the dev app's changes with each edit. Its ``cache`` sets how long."""
     own = Report.model_validate_json(definition).cache
-    with logged_reader():
+    with waited(), logged_reader():
         try:
             return _reused(_columns, _resolved_columns, place, own, definition, params)
         except DB_ERRORS as e:  # before any ``fetch``: a table that is gone, a database that is down
-            audited("read", "failed", reason="database", run_id=getattr(e, "run_id", None))
+            audited("read", "failed", reason=_why(e), run_id=getattr(e, "run_id", None))
             raise
 
 
@@ -1437,10 +1516,12 @@ class _Ahead:
         self._keys: list[str | None] = []
 
     def _keep(self, by_time: Callable[..., T], place: q.Place, make: Callable[[], T], *args: Any) -> T:
-        READERS.first(place, AFTER_READERS)
         self._keys.append(key := _result_key(by_time, place, *args))
         if key is None:
+            READERS.first(place, AFTER_READERS)
             return make()
+        # Not when a reader's query is this very one: it is waited for with them, and goes on though they leave.
+        READERS.first(place, AFTER_READERS, lambda: KEPT.being_made(key, self._numbers))
         return KEPT.get(key, self._numbers, cache_ttl(own=self._own), 0, make, getattr(place, "timeout", None))
 
     def lost(self) -> str:
@@ -1453,6 +1534,10 @@ class _Ahead:
 
     def fetch(self, place: q.Place, sql: str, binds: dict[str, Any]) -> pd.DataFrame:
         return self._keep(_fetch, place, lambda: run(engine_at(place), q.Statement(sql, binds)), sql, binds)
+
+    def search(self, place: q.Place, sql: str, binds: dict[str, Any], about: str) -> pd.DataFrame:
+        with logs.context(searched=about):
+            return self._keep(_searched, place, lambda: run(engine_at(place), q.Statement(sql, binds)), sql, binds)
 
     def columns(self, place: q.Place, definition: str, params: dict[str, Any]) -> dict[str, str]:
         return self._keep(_resolved_columns, place, lambda: columns_for(engine_at(place), Report.model_validate_json(definition), params),
@@ -1564,7 +1649,8 @@ def db_error(e: Exception) -> None:
 
 SOURCE = Source(fetch, resolved_columns, dialect_at, DB_ERRORS, db_error, refresh, auto_refresh,
                 reader=reader_values, recheck=recheck, refused=refused_request, recorded=_recorded, whole=whole,
-                html=html_report.write, as_of=as_of, stands_at=stands_at)
+                html=html_report.write, as_of=as_of, stands_at=stands_at, search=search, listed=listed,
+                too_long=lambda e: isinstance(e, TimeLimit))
 
 
 def shown_errors() -> AbstractContextManager[None]:

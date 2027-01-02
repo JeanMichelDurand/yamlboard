@@ -29,7 +29,7 @@ PATH = "/metrics"
 CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 HERE = "127.0.0.1"
 BUCKETS = (0.01, 0.05, 0.1, 0.5, 1.0, 5.0, 10.0, 30.0, 60.0, 300.0)  # seconds, from a cached index to a warehouse's scan
-OK, ERROR, TIMEOUT = OUTCOMES = ("ok", "error", "timeout")
+OK, ERROR, TIMEOUT, CANCELLED = OUTCOMES = ("ok", "error", "timeout", "cancelled")
 OTHER = "(other)"  # a run outside the folder's reports
 JOINED = "(joined)"  # the DuckDB that joins a report's sources, each of which counts under its own datasource
 

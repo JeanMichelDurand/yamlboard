@@ -4,7 +4,7 @@
 
 ### Added
 - **The cache follows the data.** `version` in `datasources.yml`, or in a report, is a small query whose answer changes when the data does. The board asks it every
-  few seconds, and reads a report again when the answer changes, not when a time is over. The page says how old the data is. If the query fails, the
+  few seconds, and reads a report again when the answer changes, not when a time is over. The page says how old the data is. Lists that are searched follow it too. If the query fails, the
   reports are kept by time, as before. Reports without a `version` do not change. Not yet for reports that join several datasources. Tried on
   DuckDB, PostgreSQL and MariaDB. **Update every board before you write it in `datasources.yml`**: older versions refuse the file. On a page whose
   report has a version, a period that ends now (*last hour*) ends at the same minute for 10 minutes, and the page shows which. See `docs/how-to/cache.md`.
@@ -14,6 +14,18 @@
   new data is there. They then open with no query. The readers' queries go first. Not yet for reports that use a reader's values or join several
   datasources. In the run log, `prepared=yes` marks these queries, and the usage pack does not count them as readings.
   `YAMLBOARD_RESULTS_MB` sets the memory of the results kept under a version, 64 by default. See `docs/how-to/cache.md`.
+- **A query that nobody waits for any more is stopped** on PostgreSQL, DuckDB and SQLite: about 2 seconds after its reader asks for something else, or closes the tab.
+  Until now it went on to its end. One that another reader waits for goes on. Such a query is `cancelled` in `yamlboard log`, in the metrics' `outcome`, and as a reason of the audit trail's `read` `failed`: **an alert
+  on `outcome!="ok"` should leave it out**.
+- **A filter on a long list is searched as the reader types.** `choices` on a field: a few letters find its values among millions, by a name or
+  by the start of an id, with other columns beside. The search runs in the database, with the reader's row rights. It starts on Enter on Streamlit
+  before 1.64 and in yamlboard lite. `validate`, `check`, `test` and `yamlboard mcp` check the list, and `yamlboard changes` tells it as something people
+  can read. See `docs/how-to/search-a-long-list.md`, which has the indexes to create on PostgreSQL.
+- `choices` on a parameter is checked in the same way, but **the page does not show it yet**. A `choices` of an older report that holds something else
+  is still ignored, and `validate` warns.
+
+### Fixed
+- PostgreSQL: a `prepare_threshold` in a datasource's address made every query fail. It is read now.
 
 ## 1.17.0 (2027-01-02)
 

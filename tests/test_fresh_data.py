@@ -467,7 +467,11 @@ def test_validate_refuses_a_version_with_sources_and_warns_in_memory(data, capsy
 def test_validate_warns_of_sql_that_reads_the_clock(data, capsys):
     data.report("sales", sql="select region, amount from sales where current_date > date '2020-01-01'")
     assert cli.main(["validate", str(data.root)]) == 0
-    assert "reads the clock" in capsys.readouterr().err
+    assert "sql reads the clock" in capsys.readouterr().err
+    data.report("sales", result_columns=[{"name": "amount", "type": "integer"}, {"name": "region", "filterable": True, "choices": {
+        "sql": "select region from sales where now() > date '2020-01-01'", "value": "region", "search": {"region": "anywhere"}}}], view={})
+    assert cli.main(["validate", str(data.root)]) == 0
+    assert "the sql of the choices of 'region' reads the clock" in capsys.readouterr().err
     data.datasource()
     cli.main(["validate", str(data.root)])
     assert "reads the clock" not in capsys.readouterr().err

@@ -4,13 +4,14 @@ Not Streamlit's cache, which the other reports use: it keeps a number of results
 version. Here they are kept written down, within a limit in bytes, and the old version's go once a new one is known.
 
 The key is the content of what was asked, the reader's values included: nobody gets a result without asking the same thing. A
-statement asked by several at once runs once, for all of them: it is not dropped when the page that asked first is gone.
+statement asked by several at once runs once, for all of them: ``running`` knows who waits for it, and it is stopped when the last one is gone.
 """
 
 from __future__ import annotations
 
 import copy
 import hashlib
+import itertools
 import logging
 import pickle
 import threading
@@ -23,8 +24,8 @@ from datetime import time as day_time
 from decimal import Decimal
 from typing import Any
 
-from yamlboard import logs
-from yamlboard.engine import SourceError, TimeLimit, abandoned_when
+from yamlboard import logs, running
+from yamlboard.engine import Cancelled, SourceError, TimeLimit, abandoned_when
 
 log = logging.getLogger(logs.LOGGER)
 Numbers = Mapping[Any, int]  # of each version a result depends on
@@ -43,6 +44,7 @@ class _Kept:
 @dataclass
 class _Run:
     asked: int
+    number: int = field(default_factory=itertools.count().__next__)
     done: threading.Event = field(default_factory=threading.Event)
     data: bytes | None = None
     error: Exception | None = None
@@ -97,34 +99,40 @@ class Results:
         the epoch, the reader's last refresh); else made now. Each caller gets a copy of their own, or an error of their own.
         ``numbers`` must have been read before this call: what is made now may be newer than they say, never older. ``wait``: the most
         seconds for a result that another one is making, the datasource's ``timeout``; past it, ``TimeLimit``. None: until it is there."""
-        try:
-            return self._get(key, numbers, seconds, after, make, wait)
-        except _Interrupted:  # the thread that made it was stopped, not its query: once more, by one of those who waited
-            return self._get(key, numbers, seconds, after, make, wait)
+        name, interrupted = (key, tuple(numbers.values())), False
+        while True:
+            with self._lock:
+                self._moved(numbers)
+                if (found := self._kept.get(key)) and found.numbers == numbers and found.asked >= after and self._clock() - found.began < seconds:
+                    self._kept.move_to_end(key)
+                    data = found.data
+                else:
+                    data, run = None, self._runs.get(name)
+                    if mine := run is None or run.asked < after:
+                        run = self._runs[name] = _Run(time.time_ns())
+            if data is not None:
+                return pickle.loads(data)
+            # Who waits for this run, and not for the same result: one who refreshed waits for another, and this one stops without them.
+            with running.asking((name, run.number)):
+                if mine:
+                    return self._made(name, run, numbers, make)
+                # A second more: the query began before this wait, and its own time limit, which names its run, comes first.
+                if not run.done.wait(None if wait is None else wait + 1):
+                    raise TimeLimit(wait)
+                if run.data is not None:
+                    return pickle.loads(run.data)
+                error = _own(run.error)
+                if isinstance(error, Cancelled) and not running.unwanted():
+                    continue  # all who waited had left, just before this one came: made again
+                if isinstance(error, _Interrupted) and not interrupted:  # the thread that made it was stopped, not its query: once more
+                    interrupted = True
+                    continue
+                raise error
 
-    def _get(self, key: str, numbers: Numbers, seconds: float, after: int, make: Callable[[], Any], wait: int | None) -> Any:
-        name = key, tuple(numbers.values())
-        with self._lock:
-            self._moved(numbers)
-            if (found := self._kept.get(key)) and found.numbers == numbers and found.asked >= after and self._clock() - found.began < seconds:
-                self._kept.move_to_end(key)
-                data = found.data
-            else:
-                data, run = None, self._runs.get(name)
-                if mine := run is None or run.asked < after:
-                    run = self._runs[name] = _Run(time.time_ns())
-        if data is not None:
-            return pickle.loads(data)
-        if not mine:
-            # A second more: the query began before this wait, and its own time limit, which names its run, comes first.
-            if not run.done.wait(None if wait is None else wait + 1):
-                raise TimeLimit(wait)
-            if run.data is None:
-                raise _own(run.error)
-            return pickle.loads(run.data)
+    def _made(self, name: tuple[str, tuple[int, ...]], run: _Run, numbers: Numbers, make: Callable[[], Any]) -> Any:
         began = self._clock()
         try:
-            with abandoned_when(threading.Event()):  # others may wait for it: it does not end with this page
+            with abandoned_when(threading.Event()):  # others may wait for it: ``running`` says when nobody does, not this page
                 made = make()
             run.data = pickle.dumps(made, protocol=5)
         except BaseException as e:
@@ -135,9 +143,14 @@ class Results:
                 if self._runs.get(name) is run:
                     del self._runs[name]
                 if run.data is not None:
-                    self._keep(key, _Kept(run.data, dict(numbers), began, run.asked))
+                    self._keep(name[0], _Kept(run.data, dict(numbers), began, run.asked))
             run.done.set()
         return made
+
+    def being_made(self, key: str, numbers: Numbers) -> bool:
+        """Whether a query for this result runs now, which ``get`` would wait for."""
+        with self._lock:
+            return (key, tuple(numbers.values())) in self._runs
 
     def _moved(self, numbers: Numbers) -> None:
         """Drop what was kept under an older number of these versions."""

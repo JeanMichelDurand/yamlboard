@@ -4,8 +4,11 @@ YAMLBOARD_TEST_PG_URL set, e.g. postgresql+psycopg://postgres:pw@localhost:55432
 import os
 
 import pytest
+from sqlalchemy import make_url
 
+from tests.conftest import db_url
 from yamlboard import query as q
+from yamlboard.dialects import for_name
 from yamlboard.engine import engine_for, run
 
 URL = os.environ.get("YAMLBOARD_TEST_PG_URL")
@@ -71,3 +74,26 @@ def test_a_statement_cut_while_it_runs_fails_and_is_not_run_again(cut):
     killer.join()
     assert "terminating connection" in error_text(failed.value)
     assert times_run() == 1   # a sequence is not rolled back
+
+
+@pytest.mark.parametrize("url, given", [
+    ("postgresql+psycopg://h/d", {"prepare_threshold": None}), ("postgresql+psycopg://h/d?prepare_threshold=7", {"prepare_threshold": 7}),
+    ("postgresql+psycopg://h/d?prepare_threshold=none", {"prepare_threshold": None}), ("postgresql+psycopg2://h/d", {}),
+    ("postgresql+pg8000://h/d", {})])
+def test_what_the_driver_is_told_of_prepared_statements(url, given):
+    assert for_name("postgresql").connect_args(make_url(url)) == given
+
+
+@pytest.mark.db("postgres")
+def test_no_statement_is_prepared_unless_the_address_asks():
+    """In one transaction, as the board's rollback would hide it."""
+    def prepared(url):
+        with engine_for(url).connect() as con:
+            for _ in range(20):
+                con.exec_driver_sql("SELECT 1")
+            return con.exec_driver_sql("SELECT count(*) FROM pg_prepared_statements").scalar()
+
+    url = make_url(db_url("postgres"))
+    assert prepared(url.render_as_string(hide_password=False)) == 0
+    asked = url.update_query_dict({"prepare_threshold": "3"}).render_as_string(hide_password=False)
+    assert prepared(asked) == 1

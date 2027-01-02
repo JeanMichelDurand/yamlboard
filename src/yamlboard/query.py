@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from dataclasses import field as dc_field
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -47,6 +47,7 @@ from yamlboard.schema import (
     FieldType,
     Grain,
     MapMode,
+    Match,
     Parameter,
     Report,
     Rule,
@@ -59,6 +60,9 @@ MAX_PAGE = 10_000
 MAX_IN_VALUES = 1_000  # far below the bind limits of every supported database
 MAX_INTEGER = 10**38  # the 38 digits of the widest whole number of the supported databases
 READER_BIND = "yb_r_"  # the binds a reader value expands into; the run log shows them masked (engine.run)
+
+
+SEARCH_BIND = "yb_s_"  # the text a reader searches a list with, then its length: the run log says that alone (engine.run)
 
 
 class NotAllowed(ValueError):
@@ -731,10 +735,25 @@ class _Builder:
     def _contains(self, field: FieldDef, text: str, negate: bool) -> str:
         """The values holding ``text``, ignoring case; its ``%`` and ``_`` are plain characters. Negated, NULL rows
         are kept, as by every exclusion."""
-        specials = "[" + re.escape(self.d.like_specials) + "]"
-        pattern = "%" + re.sub(f"({specials})", r"\\\1", text) + "%"
-        match = self.d.contains(self.col(field.name), self.bind(pattern))
+        match = self.d.contains(self.col(field.name), self.bind(f"%{self._plain(text)}%"))
         return f"({self.col(field.name)} IS NULL OR NOT {match})" if negate else match
+
+    def _plain(self, text: str) -> str:
+        """``text`` in a LIKE pattern, where none of its characters stands for others."""
+        return re.sub(f"([{re.escape(self.d.like_specials)}])", r"\\\1", text)
+
+    def typed(self, searched: Mapping[str, Match], text: str) -> str:
+        """The rows whose ``searched`` columns have ``text``, in any one of them."""
+        def bind(pattern: str) -> str:
+            name = f"{SEARCH_BIND}{len(text)}_{self._n}"
+            self._n += 1
+            self.binds[name] = pattern
+            return f":{name}"
+
+        plain = self._plain(text)
+        found = [self.d.starts(self.col(c), bind(f"{plain}%")) if how is Match.START else self.d.contains(self.col(c), bind(f"%{plain}%"))
+                 for c, how in searched.items()]
+        return found[0] if len(found) == 1 else "(" + " OR ".join(found) + ")"
 
     @staticmethod
     def _value(field: FieldDef, value: Any) -> Any:
@@ -1031,15 +1050,51 @@ def distinct_values(
     filters: Sequence[Filter] = (),
     limit: int = 200,
     columns_map: Mapping[str, str] | None = None,
+    having: tuple[Match, str] | None = None,
 ) -> Statement:
-    """The values a filter on ``field`` can pick from (only for filterable fields)."""
+    """The values a filter on ``field`` can pick from (only for filterable fields). ``having``: those with this text, where."""
     _check_filter(report, Filter(field, "in", (None,)))
     b = _Builder(report, dialect, params, columns_map)
     col = b.col(field)
+    where = b.where(filters)
+    if having:
+        where += ("\n  AND " if where else "WHERE ") + b.typed({field: having[0]}, having[1])
     # GROUP BY, not DISTINCT: SQL Server orders a DISTINCT only by what it selects, and asc() adds a NULL key.
-    sql = [f"SELECT {col} AS {dialect.quote(field)}", b.source(), b.where(filters), f"GROUP BY {col}",
+    sql = [f"SELECT {col} AS {dialect.quote(field)}", b.source(), where, f"GROUP BY {col}",
            f"ORDER BY {dialect.asc_group(col)}", dialect.limit(limit, ordered=True)]
     return Statement("\n".join(s for s in sql if s), b.binds)
+
+
+LONGEST_SEARCH = 200  # characters: no list is read by more, and the text goes to the database at each pause
+
+
+def searched_for(stmt: Statement, value: Any, text: str) -> Statement:
+    """``stmt`` with the bind of ``value``, which is the ``text`` a reader typed, named as such: the run log does not say it."""
+    names = {n: f"{SEARCH_BIND}{len(text)}_{n}" for n, v in stmt.binds.items() if v == value and n.startswith("yb_") and not n.startswith(READER_BIND)}
+    return replace(stmt, sql=re.sub(r":(yb_\w+)", lambda m: f":{names.get(m[1], m[1])}", stmt.sql), binds={names.get(n, n): v for n, v in stmt.binds.items()})
+
+
+def search_choices(report: Report, dialect: Dialect, params: Mapping[str, Any], searched: Mapping[str, Match], text: str,
+                   columns: Sequence[str], filters: Sequence[Filter] = (), limit: int = 50, columns_map: Mapping[str, str] | None = None) -> Statement:
+    """The ``columns`` of the rows of a list (``choices.listing``) whose ``searched`` columns have ``text``, in the order the database finds them: a
+    sort would read all that match, 136 ms and not 28 for a word one row in seven has (2 million rows, PostgreSQL 16,
+    2027-01-02). An empty ``text``: its first rows."""
+    if len(text) > LONGEST_SEARCH:
+        raise NotAllowed(f"a search takes {LONGEST_SEARCH} characters at most")
+    b = _Builder(report, dialect, params, columns_map)
+    cols = ", ".join(f"{b.col(name)} AS {dialect.quote(name)}" for name in columns)
+    where = b.where(filters)
+    if text:
+        where += ("\n  AND " if where else "WHERE ") + b.typed(searched, text)
+    return Statement("\n".join(s for s in (f"SELECT {cols}", b.source(), where, dialect.limit(limit)) if s), b.binds)
+
+
+def search_values(report: Report, dialect: Dialect, params: Mapping[str, Any], field: str, how: Match, text: str,
+                  filters: Sequence[Filter] = (), limit: int = 50, columns_map: Mapping[str, str] | None = None) -> Statement:
+    """``distinct_values`` of ``field`` that have ``text``: searched in the report's own rows."""
+    if len(text) > LONGEST_SEARCH:
+        raise NotAllowed(f"a search takes {LONGEST_SEARCH} characters at most")
+    return distinct_values(report, dialect, params, field, filters, limit, columns_map, (how, text) if text else None)
 
 
 # --- map -------------------------------------------------------------------------

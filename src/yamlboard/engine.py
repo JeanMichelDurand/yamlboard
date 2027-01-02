@@ -27,11 +27,11 @@ from sqlalchemy import Connection, Engine, TextClause, create_engine, event, mak
 from sqlalchemy.exc import ArgumentError, InterfaceError, NoSuchModuleError, OperationalError, SQLAlchemyError
 from sqlalchemy.pool import NullPool, QueuePool
 
-from yamlboard import logs, metrics, refs, snippets, times, xlsx, yaml_text
+from yamlboard import logs, metrics, refs, running, snippets, times, xlsx, yaml_text
 from yamlboard.dialects import DIALECTS, Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.i18n import tr
 from yamlboard.names import DRIVER_ALIASES, DRIVERS
-from yamlboard.query import READER_BIND, EveryRow, Statement, ZonedColumn, probe, resolve_columns
+from yamlboard.query import READER_BIND, SEARCH_BIND, EveryRow, Statement, ZonedColumn, probe, resolve_columns
 from yamlboard.rest import LEFT_OUT, ApiSource, SetupError, held, hide
 from yamlboard.said import Said, found_in, hushed, reasons, under
 from yamlboard.schema import (
@@ -90,20 +90,38 @@ class VersionQuery(NamedTuple):
     every: int
 
 
+class Cancelled(SQLAlchemyError):
+    """A statement stopped, or not started, as nobody waits for its result any more (``running``)."""
+
+    def __init__(self) -> None:
+        super().__init__("cancelled: nobody waits for it any more")
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        return type(self), (), self.__dict__  # copied for those who waited for the same result (``results``, ``sources``)
+
+
 class LimitedUrl(str):
     """A datasource's URL, and its ``timeout`` in seconds: it goes wherever a URL goes, down to ``engine_for``. ``version``: the
-    datasource's. ``watched``: every version that a report's results depend on (``Workspace.url``), and ``zone``, its board's."""
+    datasource's. ``watched``: every version that a report's results depend on (``Workspace.url``), and ``zone``, its board's. ``brief``: of
+    a list with no version whose report has one. The report's ``cache`` may be long for that reason, and is not for the list."""
 
     timeout: int | None
     version: VersionQuery | None
     watched: tuple[VersionQuery, ...]
     zone: str | None
+    brief: bool
 
     def __new__(cls, url: str, timeout: int | None = None, version: VersionQuery | None = None,
-                watched: tuple[VersionQuery, ...] = (), zone: str | None = None):
+                watched: tuple[VersionQuery, ...] = (), zone: str | None = None, brief: bool = False):
         self = super().__new__(cls, url)
-        self.timeout, self.version, self.watched, self.zone = timeout, version, watched, zone
+        self.timeout, self.version, self.watched, self.zone, self.brief = timeout, version, watched, zone, brief
         return self
+
+    @classmethod
+    def within(cls, url: str, seconds: int) -> LimitedUrl:
+        """``url``, and all it carries, for a statement that takes ``seconds`` at most, or its ``timeout`` when that is shorter."""
+        held = vars(url) if isinstance(url, cls) else {}
+        return cls(url, **held | {"timeout": min(held.get("timeout") or seconds, seconds)})
 
 
 # What a failed run raises: SQLAlchemy's errors on connect, pandas' DatabaseError around a failed statement, a source.
@@ -482,7 +500,7 @@ def _engine(full: str, limit: int | None = None) -> Engine:
     pool = ({"poolclass": NullPool} if on_file or excel else {"poolclass": QueuePool, "max_overflow": -1}
             if duck else {"pool_pre_ping": True} if parsed.get_backend_name() in _PINGED else {})
     if known := DIALECTS.get(parsed.get_backend_name()):
-        pool["connect_args"] = known.connect_args(parsed.query)
+        pool["connect_args"] = known.connect_args(parsed)
     engine = create_engine("duckdb:///:memory:" if excel else full, hide_parameters=True, **pool)  # as ``execute`` logs them
     if excel:
         _excel_sheets(engine, parsed.database)
@@ -638,6 +656,8 @@ def error_text(e: BaseException) -> str:
 
 def reader_text(e: BaseException) -> str:
     """``error_text`` as the board shows it: a time limit without where it is set."""
+    if isinstance(e, Cancelled):
+        return tr("cancelled")
     if isinstance(e, TimeLimit):
         return tr("stopped after {seconds} s, the longest a query may take here: a shorter period or more filters may make it "
                   "faster", seconds=e.seconds)
@@ -747,6 +767,30 @@ def _limited(con: Connection, dialect: Dialect, binds: Mapping[str, Any]) -> Ite
             timer.join()  # one that is interrupting
         if stopped.is_set():
             con.invalidate()
+
+
+@contextmanager
+def _cancellable(con: Connection, dialect: Dialect) -> Iterator[None]:
+    """The statement of the block, stopped once nobody waits for it: ``Cancelled``. As one that reached its limit, a connection
+    that was sent a cancel is closed, not pooled, even when the statement ended first: PostgreSQL acts on it a little after. A cancel
+    sent at the very moment of the limit may be told as the limit, ``TimeLimit``: the statement is stopped all the same."""
+    stop = dialect.canceller(con.connection.dbapi_connection) if running.wanted() else None
+    if stop is None:
+        yield
+        return
+    handle = running.Handle(stop)
+    with running.registered(handle) as alive:
+        if not alive:
+            raise Cancelled
+        try:
+            yield
+        except Exception:
+            if handle.end():
+                raise Cancelled from None
+            raise
+        finally:
+            if handle.end():
+                con.invalidate()
 
 
 def deadline(engine: Engine) -> Callable[[], None]:
@@ -913,7 +957,8 @@ def execute(engine: Engine, statement: Statement,
     run_id = str(uuid.uuid4())
     # A reader value (row-level security) is the reader's email or entitlement: not written to the log, which
     # `yamlboard fetch` copies elsewhere. Their number and the SQL show which rows were asked for.
-    shown = {k: "<reader value>" if k.startswith(READER_BIND) else v for k, v in statement.binds.items()}
+    shown = {k: "<reader value>" if k.startswith(READER_BIND) else f"<searched: {k.split('_')[2]} characters>" if k.startswith(SEARCH_BIND) else v
+             for k, v in statement.binds.items()}
     if begun is None:
         log.info("run %s on %s\n%s\n-- binds: %s", run_id, _SHOWN.get(engine) or shown_url(str(engine.url)),
                  statement.sql, shown)
@@ -921,6 +966,9 @@ def execute(engine: Engine, statement: Statement,
         begun(False)
     with _ONE_AT_A_TIME.get(engine, nullcontext()):
         check_wanted(f"run {run_id}")
+        if running.unwanted():  # while it waited for the file's other statements
+            log.info("run %s dropped: nobody waits for it any more", run_id)
+            raise Cancelled
         start = time.perf_counter()
         if begun is None:
             logs.ran(run_id)
@@ -934,10 +982,16 @@ def execute(engine: Engine, statement: Statement,
                 sent, opened = statement.binds, True
                 try:
                     binds = {k: d.bind_value(v) for k, v in statement.binds.items()}
-                    with _limited(con, d, sent):
+                    with _cancellable(con, d), _limited(con, d, sent):
                         result = read(con, sql_text(statement.sql), binds)
                 finally:
                     con.rollback()
+        except Cancelled as e:
+            seconds = time.perf_counter() - start
+            log.info("run %s cancelled after %.3f s", run_id, seconds)
+            metrics.ran(seconds, metrics.CANCELLED)
+            e.run_id = run_id  # type: ignore[attr-defined]
+            raise
         except Exception as e:
             failure = OperationalError("", None, e) if isinstance(e, d.other_errors()) else e
             failure.without_data = _without_data(e, engine, opened)  # type: ignore[attr-defined]
@@ -1031,7 +1085,7 @@ def every_row(ask: Callable[[Statement], pd.DataFrame], rows: EveryRow, where: s
 def _lost(e: BaseException | None) -> bool:
     """Whether a statement failed for the time it took or for its connection, not for what it asks."""
     while e is not None:
-        if isinstance(e, TimeLimit | OperationalError | InterfaceError) or getattr(e, "connection_invalidated", False):
+        if isinstance(e, TimeLimit | Cancelled | OperationalError | InterfaceError) or getattr(e, "connection_invalidated", False):
             return True
         e = e.__cause__
     return False
@@ -1090,6 +1144,14 @@ def refusal(report: Report, datasources: Mapping[str, str | ApiSource]) -> str |
         return found_in(e) or str(e)
     if isinstance(url, ApiSource):
         return Said(f"the datasource {report.datasource!r} is an API: read it with `sources` and a `request`", ("datasource",))
+    for item in report.searched:  # the list of a parameter's or a field's values
+        if (name := item.choices.datasource) is None:
+            continue
+        at = (*report.place_of(item), "choices", "datasource")
+        if name not in datasources:
+            return Said(f"choices of {item.name!r}: unknown datasource {name!r}", at, datasources)
+        if isinstance(datasources[name], ApiSource):
+            return Said(f"choices of {item.name!r}: the datasource {name!r} is an API, which cannot be searched: name a database", at)
     return None if report.sources else _unsupported(report, url)  # DuckDB, which joins, lacks nothing
 
 
@@ -1168,3 +1230,14 @@ class Workspace:
         """The report's datasource, with the versions of the data its results depend on; with ``sources``, each one's, by its table
         name. For ``query.place``."""
         return source_urls(report, self.datasources) if report.sources else _watched(report, self.datasources[report.datasource])
+
+    def list_url(self, report: Report, name: str) -> str | None:
+        """Where a list of ``report`` on the datasource ``name``, not the report's, is read: with that datasource's version, as the report's
+        says nothing of it. None: it is no database, or not there."""
+        url = self.datasources.get(name)
+        if not isinstance(url, str) or report.version is NO_VERSION:
+            return url if isinstance(url, str) else None
+        own, limit = getattr(url, "version", None), getattr(url, "timeout", None)
+        if own:
+            return LimitedUrl(url, limit, watched=(own,), zone=report.time_zone)
+        return LimitedUrl(url, limit, brief=True) if getattr(self.url(report), "watched", ()) else url

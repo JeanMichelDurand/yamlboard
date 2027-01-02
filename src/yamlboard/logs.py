@@ -297,6 +297,7 @@ _HEAD = re.compile(r"^(?P<time>\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}[.,]\d{3}(?
                    + re.escape(LOGGER) + r"(?: \[(?P<context>[^\]]*)\])? (?P<message>.*)$")
 _RUN = re.compile(r"^run (?P<id>[0-9a-f-]{36})(?P<rest>.*)$")
 _DONE = re.compile(r"^: (?P<rows>\d+) rows in (?P<seconds>[\d.]+) s$")
+_CANCELLED = re.compile(r"^ cancelled after (?P<seconds>[\d.]+) s$")
 _FAILED = re.compile(r"^ failed after (?P<seconds>[\d.]+) s: (?P<error>.*)$")
 
 
@@ -307,7 +308,7 @@ class Run:
     time: datetime  # when it started, in UTC
     run_id: str
     fields: dict[str, str] = field(default_factory=dict)
-    outcome: str = "unfinished"  # ok, failed, dropped, cached; unfinished: no end in the files read
+    outcome: str = "unfinished"  # ok, failed, cancelled, dropped, cached; unfinished: no end in the files read
     rows: int | None = None
     seconds: float | None = None
     error: str = ""
@@ -377,6 +378,8 @@ def _read_lines(lines: Iterable[str]) -> list[Run]:
             continue  # its start is in an older file than those read
         elif done := _DONE.match(rest):
             r.outcome, r.rows, r.seconds = "ok", int(done["rows"]), float(done["seconds"])
+        elif cancelled := _CANCELLED.match(rest):
+            r.outcome, r.seconds = "cancelled", float(cancelled["seconds"])
         elif rest.startswith(" dropped"):
             r.outcome = "dropped"
     return out

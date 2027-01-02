@@ -286,6 +286,11 @@ def test_a_failure_shows_its_class_only(said, expected):
     assert (found["error_class"], found["seconds"], found["run_id"]) == (expected, 0.012, RUN + "1")
 
 
+def test_a_cancelled_query_is_neither_a_failure_nor_a_reading():
+    write(line(f"run {RUN}1 on duckdb", context="report=sales view=Chart") + line(f"run {RUN}1 cancelled after 0.012 s", context="report=sales view=Chart"))
+    assert rows("usage_failures") == [] and rows("usage_log")[0]["failed"] == 0
+
+
 def test_a_log_of_failures_only_says_so():
     write(line(f"run {RUN}1 failed after 0.012 s: (a.B) c", context="report=sales view=Chart", level="WARNING"))
     assert rows("usage_log")[0]["finding"] == "Failures only"
