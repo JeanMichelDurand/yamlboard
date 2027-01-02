@@ -67,6 +67,7 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import Engine
 
     from yamlboard import data_tests, region
+    from yamlboard import query as q
     from yamlboard.access import Access
     from yamlboard.channels import Channels
     from yamlboard.engine import Workspace
@@ -258,6 +259,12 @@ def _report_problems(report: Report, datasources: Mapping[str, Any], rules: Acce
         notes.append(Said(f"{whose}: {note}", ("view", "chart")))
     notes += [Said(f"{whose}: {note}", ("parameters",)) for note in q.clock_notes(report)]
     _version_problems(report, datasources, text, wrong, notes)
+    if report.explore:
+        if rules and not report.rights:
+            notes.append(Said(f"{whose}: explore: everyone who signs in can look for any row of it, in any combination of its columns. Say who may "
+                              "with `rights`", ("rights",)))
+        if (most := getattr(datasources.get(report.datasource), "timeout", None)) and report.explore.timeout > most:
+            notes.append(Said(f"{whose}: explore.timeout: the datasource stops its queries after {most} s, and that is what readers get", ("explore", "timeout")))
     if text is not None:
         notes += [Said(f"{whose}: {note}", (note.partition(" ")[0],)) for note in region.misplaced(yaml_text.load(text), report.path)]
     if report.rights and rules is None and not broken:
@@ -525,6 +532,10 @@ def _param_values(report: Report, given: dict[str, str],
     from yamlboard.schema import FieldType
 
     raw = {k: v for k, v in given.items() if k in report.param_map}
+    if report.explore:
+        from yamlboard import explore
+
+        raw = explore.params_of(report, raw)  # the period its page opens on
     try:
         # A row-level security report runs as a reader with no values (IN (NULL), no rows): the SQL still
         # compiles and resolves its columns, which is what CI checks.
@@ -668,6 +679,10 @@ def _check(args: argparse.Namespace, params: dict[str | None, dict[str, str]], o
             errors.append((report.path, _failure(e, message if message.startswith(prefix) else prefix + message)))
             continue
         failed += _choices_errors(report, ws, values, probe_only=args.probe_only)
+        if report.explore and not args.probe_only:
+            wrong, unclear = _explore_errors(report, ws, values, cmap)
+            failed += wrong
+            warnings += [(report.path, under(f"report {report.id!r}: ", n)) for n in unclear]
         if failed:
             errors += [(report.path, under(f"report {report.id!r}: ", e)) for e in failed]
             continue
@@ -734,6 +749,43 @@ def _choices_errors(report: Report, ws: Workspace, values: dict, who: data_tests
             failed = _failure(e, _said(e, who), *at)
             out.append(Said(f"{choices.where(item)}: {failed}", at, bare=f"{choices.where(item)}: {failed.bare}"))
     return out
+
+
+def _explore_errors(report: Report, ws: Workspace, values: dict, cmap: dict) -> tuple[list[Said], list[Said]]:
+    """What is wrong in a report with ``explore``, found by running its queries as its page does, in the time they may take; then what could
+    not be proved. Nothing of the rows is said."""
+    from yamlboard import explore
+    from yamlboard.engine import LimitedUrl, TimeLimit, dialect_of, engine_for, run
+    from yamlboard.said import Said
+
+    engine = engine_for(LimitedUrl.within(ws.url(report), report.explore.timeout))
+    wrong, unclear, dialect = [], [], dialect_of(engine)
+    period, look = explore.period_of(report), explore.Look(report, dialect, values, columns_map=cmap)
+
+    def found(statement: q.Statement, what: str) -> int:
+        """How many rows it gives; -1: it was stopped."""
+        try:
+            return len(run(engine, statement))
+        except TimeLimit as e:
+            unclear.append(Said(f"explore: {what} took more than {e.seconds} s and was stopped: an index on {report.explore.time!r} and "
+                                f"{report.explore.key!r}, or a shorter period, may make it faster", ("explore",)))
+            return -1
+
+    for at, when, missing in ((explore.BEFORE, "before", f"{report.explore.time} < :{period.end}"), (explore.AFTER, "after", f"{report.explore.time} >= :{period.start}")):
+        if found(explore.outside(report, dialect, values, at), f"looking for rows {when} any period") > 0:
+            wrong.append(Said(f"explore: the `sql` does not limit its rows to the period: asked for one hour of {at.year}, it gives rows. Every page would "
+                              f"read the whole table. Write `{missing}` in it, on the column itself", ("sql",)))
+    found(explore.bars(look).statement, "counting the rows in time")
+    shown = found(explore.rows(look, limit=1), "reading the newest rows")
+    if found(explore.not_told_apart(look), "looking for a key written twice") > 0:
+        wrong.append(Said(f"explore.key: {report.explore.key!r} does not tell rows apart: one has none, or two of the same instant have the same. "
+                          "A page could miss rows", ("explore", "key")))
+    if report.reader_values:
+        unclear.append(Said("explore: not proved that the `sql` limits its rows to the period: `check` runs as a reader without values, who has no row", ("sql",)))
+    elif not shown:
+        unclear.append(Said("explore: not proved that the `sql` limits its rows to the period, nor that the key tells rows apart: there is no row in the "
+                            f"period. Choose another: `-p {period.start}=… -p {period.end}=…`", ("sql",)))
+    return wrong, unclear
 
 
 def _columns_said(e: Exception) -> str:

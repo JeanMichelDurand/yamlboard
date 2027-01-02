@@ -16,7 +16,7 @@ from typing import Any
 
 from pydantic import AliasChoices
 
-from yamlboard import rest, schema
+from yamlboard import rest, schema, times
 from yamlboard.i18n import LANGUAGES
 from yamlboard.query import OPS
 
@@ -265,6 +265,14 @@ def build() -> dict[str, Any]:
         {"$ref": "#/$defs/VersionDef"}, {"type": "string", "pattern": r"^\s*(" + "|".join(map(_any_case, ("off", "false", "no"))) + r")\s*$"},
         {"const": False}, {"type": "null"}])
     _retype(defs["VersionDef"]["properties"]["sql"], type="string", pattern=r"\S")
+    explored = defs["ExploreDef"]["properties"]
+    span = {"type": "string", "pattern": r"^\s*0*[1-9]\d{0,8}\s*[mhd]\s*$", "patternErrorMessage": "Write the length of a period (15m, 24h, 7d)"}
+    _retype(explored["longest"], **span)
+    _retype(explored["longest_of"], type="object", additionalProperties=span)
+    _retype(explored["opens_on"], enum=list(times.PERIODS))
+    _retype(explored["timeout"], anyOf=[
+        {"type": "string", "pattern": _CACHE, "not": {"pattern": r"^\s*(0+\s*[a-z]?|[oO]\S*|[fF]\S*|[nN]\S*)\s*$"},
+         "patternErrorMessage": "Write a duration from a second to a day (10s, 1m)"}, {"type": "integer", "minimum": 1, "maximum": schema.MAX_CACHE}])
     _retype(defs["VersionDef"]["properties"]["every"], anyOf=[
         {"type": "string", "pattern": _CACHE, "not": {"pattern": r"^\s*(0+\s*[a-z]?|[oO]\S*|[fF]\S*|[nN]\S*)\s*$"},
          "patternErrorMessage": "Write a duration from a second to a day (10s, 5m, 1h)"},

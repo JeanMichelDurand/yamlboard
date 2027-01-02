@@ -1,6 +1,6 @@
 # Explore: logs, support, debugging
 
-Status: proposed, 2027-01-02, for yamlboard 1.19. Nothing of it is built. The cost of its queries was measured, on a made-up log (*What was measured*). The data in the examples is invented.
+Status: accepted, 2027-01-02, for yamlboard 1.19. Step 1 is built: the key, its checks and the SQL, with no page yet. The cost of its queries was measured, on a made-up log (*What was measured*). The data in the examples is invented.
 
 Someone who looks for the cause of a problem does not know the question in advance. A report answers a question that its author had. Here an author **opens** some columns of a table,
 in a file that is reviewed, and a reader goes where they want inside it. No report is written for that question, and no reader writes SQL.
@@ -58,9 +58,9 @@ title: Application log
 rights: [support]
 datasource: logs
 sql: |
-  select at, id, level, service, host, request_id, customer_id, message
+  select "at", id, level, service, host, request_id, customer_id, message
   from app_log
-  where at >= :since and at < :until and region in (:reader_regions)
+  where "at" >= :since and "at" < :until and region in (:reader_regions)
 parameters:
   - {name: since, type: timestamp}
   - {name: until, type: timestamp}
@@ -104,11 +104,11 @@ The aim is that a table of 100 million rows is safe to open, for the database an
 
 | Limit | How |
 |---|---|
-| **Time** | `explore` needs a range that the `sql` itself binds, and `longest`. `validate` refuses the report otherwise. The period is in the author's own SQL, so that a partition or an index serves, whatever the database makes of a filter around it |
+| **Time** | `explore` needs a range that the `sql` itself binds, and `longest`. `validate` refuses the report otherwise, and `check` proves that the `sql` limits its rows with it (below). The period is in the author's own SQL, so that a partition or an index serves, whatever the database makes of a filter around it |
 | **Time, for one value** | Seven days are too short for support: an order is looked for over a month. `longest_of` names the columns for which the author allows more, once **one value of the column is kept**. Not when it is left out, nor for a text, nor for several values: these can still read every line. It is for a column that has an index; yamlboard cannot see that in the file, so the seconds stay the limit if it has none. `validate` refuses a `longest_of` that is not longer than `longest`. When the value is dropped, the period becomes `longest`, with the same end, and the page says so. Over 30 days on PostgreSQL, one order takes 1 ms with an index on it, and 7 s without |
 | **Seconds** | Each query is stopped at 10 s, or at the datasource's `timeout` if shorter. The page then says what to do: a shorter period, or a value to keep |
 | **Rows** | 100 at a time, 1,000 on the page. No count of every row: the chart's bars already give it. The next rows are read from the last one's `time` and `key`, not by skipping those before: a row written in the meantime would push one already seen onto the next page. It is not for speed: 4,900 rows are skipped in 6 ms |
-| **Bars** | 120 at most. The step follows the period: seconds, minutes, hours, days |
+| **Bars** | 120, and one more where the period begins inside the first. The step follows the period: from a minute to a week |
 | **Queries** | Two for a page, the bars and the rows. A new choice stops those before, on the databases that can. The list of a column's values is asked for when it is opened, for the same period |
 | **Kept results** | As any report's. A period that ends now changes each minute, so the cache helps little here |
 
@@ -117,6 +117,20 @@ What these limits do not do:
 - **A text anywhere in a message reads every line of the period**, or the whole table. Without an index for it, the seconds are the limit, and the reader gets an answer that says so, never part of the lines as if it were all.
 - **A warehouse that bills what it reads** bills each look. `run: on_request` is there for it, and the guide must say so. Nothing in yamlboard counts bytes.
 - **An index is the author's to make**: on the time and the key, and for the text. The guide gives those that were tried, and only those.
+
+## Decided in step 1
+
+- **What proves that the period limits the rows.** The file cannot: `validate` sees that the `sql` uses `:since` and `:until`, and `where :since is not null` uses one too. `yamlboard check` asks the `sql` for one hour of 1971, then of 2100.
+  A row in the first answer: `at < :until` is missing. In the second: `at >= :since` is. Such a report is refused. A table with no row in the period, or a report with `:reader_…`, proves nothing, and `check` says so.
+- **The period is also around the `sql`**, in every statement. It costs nothing more, and a row outside the period, or without a time, is never shown or counted, whatever the `sql` does.
+- **No new way to cut time.** The database counts by minute, hour or day, as for any chart, in the board's time zone, and the page adds them up into bars of 15 minutes or 6 hours. At most some 3,600 rows come back. So no bar is shorter than a minute.
+- **The next page** reads `at <= :at and (at < :at or …)`. The first part alone is what an index serves. The second leaves out, by their key, the rows already shown that have the time of the last one; when there are more than
+  100 of them, it takes those with a smaller key.
+- **Some clocks are finer than Python's**, which stops at the microsecond: Snowflake's, ClickHouse's, Trino's, SQL Server's, DuckDB's `TIMESTAMP_NS`. The bound is then moved by as much, or rows written in one batch would be lost
+  between two pages. In SQLite a time is a text, which can be written in several ways for the same instant: the same answer.
+- **A column is open** if readers see it and it does not say `explore: shown`. A hidden one is not, unless it is `filterable`. The report's own page does not change.
+- **`last 7 days` in the week when the clocks go back** has an hour more. It is still 7 days.
+- Run on DuckDB, SQLite, PostgreSQL and MariaDB. Oracle's test runs in CI. For the other databases, the SQL was only read.
 
 ## What was measured
 

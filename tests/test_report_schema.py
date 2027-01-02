@@ -130,6 +130,7 @@ PLACES = {
     "CursorPaging": (lambda n: _asking({"paging": n}), {"type": "cursor", "cursor": "a"}),
     "FieldDef": (lambda n: {**BASE, "result_columns": [n]}, {"name": "a"}),
     "LinkDef": (lambda n: {**BASE, "result_columns": [{"name": "a", "link": n}]}, {"report": "b", "filters": {"x": "a"}}),
+    "ExploreDef": (lambda n: {**BASE, "explore": n}, {"time": "a", "key": "a", "longest": "7d"}),
     "Parameter": (lambda n: {**BASE, "parameters": [n]}, {"name": "a"}),
     "ChoicesDef": (lambda n: {**BASE, "result_columns": [{"name": "a", "filterable": True, "choices": n}]}, {}),
     "ParamRange": (lambda n: {**BASE, "ranges": [n]}, {"start": "a", "end": "a"}),

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Sequence
 from contextlib import closing
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from functools import cached_property
 from typing import Any
@@ -83,6 +83,14 @@ class Dialect:
     zones = False
     timed_dates = False  # whether a DATE column can hold a time of day
     binds_seconds = False  # whether a datetime loses its fractions of a second on its way to the database
+
+    # How far an instant of the database can be after the one its driver hands over: a column finer than Python's microsecond is cut to it.
+    # ``explore.rows`` reads on from an instant, and would miss lines without it.
+    blur = timedelta(0)
+
+    def instant(self, value: datetime) -> tuple[str, Any]:
+        """An instant as it is compared to its last fraction: the expression around its bind, as ``{}``, and the value to bind."""
+        return "{}", value
 
     @property
     def default_median(self) -> bool:
@@ -314,6 +322,7 @@ ORDER BY ordinal_position"""
 
 class DuckDB(Dialect):
     name = "duckdb"
+    blur = timedelta(microseconds=1)  # TIMESTAMP_NS
     first_days = True
     zones = True
     has_functions = True  # an aggregate macro; names ignore case, quoted or not
@@ -485,6 +494,7 @@ class Snowflake(Dialect):
     backslash, as in MariaDB. Not run on a Snowflake account: its SQL is checked as text only."""
 
     name = "snowflake"
+    blur = timedelta(microseconds=1)  # nine decimals by default
     timeout_codes = ("000630", "57014")
     system_schemas = ("information_schema",)
 
@@ -604,6 +614,7 @@ class SQLServer(Dialect):
     connection only."""
 
     name = "mssql"
+    blur = timedelta(milliseconds=1)  # a `datetime` counts in 1/300 s, and its driver writes .123 for .1233333
     timeout_codes = ("HYT00", "HYT01")
     reserved = frozenset(_TSQL_WORDS.split())
     has_median = False
@@ -674,6 +685,12 @@ class Oracle(Dialect):
 
     def fold(self, ident: str) -> str:
         return ident.upper()
+
+    def instant(self, value: datetime) -> tuple[str, Any]:
+        # Bound as it is, it loses its fractions (``binds_seconds``). Without any, it stays so: an index on a DATE column serves it.
+        if not value.microsecond:
+            return "{}", value
+        return """TO_TIMESTAMP({}, 'YYYY-MM-DD"T"HH24.MI.SS.FF6')""", value.strftime("%Y-%m-%dT%H.%M.%S.%f")
 
     def zoned(self, driver_type: Any) -> bool:
         # WITH LOCAL TIME ZONE is not one: it comes in the session's zone, UTC.
@@ -831,6 +848,12 @@ class SQLite(Dialect):
     interrupts = stops = True
     system_schemas = ()
 
+    blur = timedelta(microseconds=1)
+
+    def instant(self, value: datetime) -> tuple[str, Any]:
+        # Texts of one instant: 05:00:00 and 05:00:00.000000. The shortest is not after the others, and with ``blur`` not before.
+        return "{}", str(value).rstrip("0").rstrip(".") if value.microsecond else str(value)
+
     def other_errors(self) -> tuple[type[Exception], ...]:
         return (OverflowError,)  # a whole number of more than 64 bits, refused by Python's own driver
 
@@ -903,6 +926,7 @@ class ClickHouse(Dialect):
     There are no transactions: a read-only account is what keeps the board from writing."""
 
     name = "clickhousedb"
+    blur = timedelta(microseconds=1)  # DateTime64(9)
     timeout_codes = ("TIMEOUT_EXCEEDED",)
     system_schemas = ("information_schema", "system")
     writes_placeholders = True
@@ -1037,6 +1061,7 @@ class Trino(Dialect):
     statement is a transaction of its own, committed: a read-only account is what keeps the board from writing."""
 
     name = "trino"
+    blur = timedelta(microseconds=1)  # up to twelve decimals
     timeout_codes = ("EXCEEDED_TIME_LIMIT",)
     system_schemas = ("information_schema",)
 

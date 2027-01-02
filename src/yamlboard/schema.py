@@ -11,7 +11,7 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from dataclasses import field as dc_field
-from datetime import datetime
+from datetime import datetime, timedelta
 from enum import Enum
 from pathlib import Path
 from typing import Annotated, Any
@@ -328,6 +328,19 @@ def _duration(key: str, value: Any, longest: str) -> int | None:
 VERSION_EVERY = 10  # seconds between two looks at a version
 
 
+LONGEST_SPAN = 366 * 86400  # a year: past it, the bars of `explore` would be more than a page shows
+
+
+def span_seconds(value: Any) -> int:
+    """The length of a period, in seconds: ``15m``, ``24h``, ``7d``."""
+    m = None if isinstance(value, bool) else re.fullmatch(r"\s*(\d{1,9})\s*([mhd])\s*", str(value))
+    if not m or not int(m[1]):
+        raise ValueError(f"not the length of a period: {value!r} (write 15m, 24h or 7d)")
+    if (seconds := int(m[1]) * _CACHE_UNITS[m[2]]) > LONGEST_SPAN:
+        raise ValueError(f"{value!r} is over 366 days, the longest a page explores")
+    return seconds
+
+
 class _Model(BaseModel):
     model_config = ConfigDict(extra="ignore", populate_by_name=True, frozen=True)
 
@@ -439,6 +452,72 @@ class ChoicesDef(BaseModel):
         return reader_binds(self.sql or "")
 
 
+class Explored(str, Enum):
+    """What a reader may do with a column in `explore`."""
+
+    OPEN = "open"
+    SHOWN = "shown"
+
+
+EXPLORE_SECONDS = 10  # what a query of ``explore`` may take: measured in docs/design/explore.md
+
+
+class ExploreDef(BaseModel):
+    """Lets readers look for rows: a stretch of time, a text, a value kept or left out, the newest rows first. Every visible column
+    that is named in `result_columns` can be filtered, in any combination, unless it says `explore: shown`."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    time: str = F(description="The timestamp column that puts the rows in order")
+    key: str = F(description="The column that tells apart two rows of the same instant: a text or an integer, never empty")
+    search: tuple[str, ...] = F((), description="The text columns of the search box. None: no box")
+    longest: int = F(description="The longest period a reader may ask for: `24h`, `7d`; 366 days at most. The report's `sql` must limit its rows to "
+                                 "that period itself, with the two parameters of its range")
+    longest_of: dict[str, int] = F({}, description=(
+        "Columns that allow a longer period while one value of the column is kept: `{order_id: 30d}`. For a column that has an index in the "
+        "database, which yamlboard cannot check"))
+    opens_on: str = F("last_hour", description="The period it opens on, by its name: `last_hour`, `last_day`, `last_7_days`…")
+    timeout: int = F(EXPLORE_SECONDS, description="A query is stopped after this time, `10s` by default. Never more than the datasource's `timeout`")
+
+    @field_validator("longest", mode="before")
+    @classmethod
+    def _longest(cls, v: Any) -> int:
+        return span_seconds(v)
+
+    @field_validator("longest_of", mode="before")
+    @classmethod
+    def _longest_of(cls, v: Any) -> Any:
+        return {k: span_seconds(x) for k, x in v.items()} if isinstance(v, dict) else v
+
+    @field_validator("timeout", mode="before")
+    @classmethod
+    def _timeout(cls, v: Any) -> int:
+        if not (seconds := _duration("timeout", v, "the longest limit a query can have")):
+            raise ValueError("explore always has a limit: write the seconds, as 10s")
+        return seconds
+
+    @field_validator("opens_on")
+    @classmethod
+    def _opens_on(cls, v: str) -> str:
+        if v not in times.PERIODS:
+            raise ValueError(f"{v!r} is not a period: {', '.join(times.PERIODS)}")
+        return v
+
+    @field_serializer("longest", "timeout")
+    def _written(self, v: int) -> str:
+        return span_text(v)
+
+    @field_serializer("longest_of")
+    def _written_of(self, v: dict[str, int]) -> dict[str, str]:
+        return {k: span_text(x) for k, x in v.items()}
+
+
+def span_text(length: int | timedelta) -> str:
+    """Seconds as an author writes them: ``7d``."""
+    seconds = int(length.total_seconds()) if isinstance(length, timedelta) else length
+    return next(f"{seconds // n}{unit}" for unit, n in (("d", 86400), ("h", 3600), ("m", 60), ("s", 1)) if seconds % n == 0)
+
+
 class FieldDef(_Clocked):
     """A column of the report's SQL result, and what users may do with it."""
 
@@ -473,6 +552,8 @@ class FieldDef(_Clocked):
         "A timestamp whose column already holds the time of the board's `time_zone`, not UTC: a `DATETIME` or a `DATE` filled by "
         "a server on local time. It is then read as it is. Without a `time_zone`, no effect"))
     choices: ChoicesDef | None = F(None, description="Its filter's values searched as the reader types, not listed. Needs `filterable`")
+    explore: Explored | None = F(None, description=(
+        "In a report with `explore`: `shown`, its values are read but never filtered on; `open`, which a visible column is by default, both"))
     link: LinkDef | None = F(None, description="Makes its values links to another report, filtered on them")
 
     @field_validator("currency")
@@ -1312,6 +1393,60 @@ def _reader_outside_in(sql: str) -> list[str]:
     return [b for b in _outside_in(sql) if b.startswith(READER_PREFIX)]
 
 
+def _explore_problems(report: Report) -> list[str]:
+    """What is wrong in ``explore``, and in the columns' own."""
+    fields, e, out = report.field_map, report.explore, []
+    if e is None:
+        return [Said(f"field {f.name!r}: `explore` needs the report's own `explore`", (*report.place_of(f), "explore")) for f in fields.values() if f.explore]
+
+    def wrong(said: str, *at: Any, allowed: Iterable[Any] | None = None) -> None:
+        out.append(Said(f"{'.'.join(map(str, ('explore', *at)))}: {said}", ("explore", *at), allowed))
+
+    if report.sources:
+        wrong("not in a report with `sources`, which loads their rows before it filters them")
+    stamps = [f.name for f in fields.values() if f.type is FieldType.TIMESTAMP]
+    texts = [f.name for f in fields.values() if f.type is FieldType.STRING and f.visible]
+    plain = [f.name for f in fields.values() if f.type in (FieldType.STRING, FieldType.INTEGER)]
+    if e.time not in stamps:
+        wrong(f"{e.time!r} is not a timestamp field", "time", allowed=stamps)
+    if e.key not in plain:
+        wrong(f"{e.key!r} is not a text or integer field", "key", allowed=plain)
+    for name in e.search:
+        if name not in texts:  # one that is not shown could be learnt letter by letter
+            wrong(f"{name!r} is not a text field that readers see", "search", allowed=texts)
+    for name, longest in e.longest_of.items():
+        if name not in plain or not explorable(fields[name]):
+            wrong(f"{name!r} is not a text or integer field that readers may filter on", "longest_of", name,
+                  allowed=[n for n in plain if explorable(fields[n])])
+        elif longest <= e.longest:
+            wrong(f"{span_text(longest)} is not longer than `longest`, {span_text(e.longest)}", "longest_of", name)
+    if (opens := _longest_of_period(e.opens_on)) > e.longest:
+        wrong(f"{e.opens_on} can be {span_text(opens)} long, more than `longest`, {span_text(e.longest)}", "opens_on",
+              allowed=[n for n in times.PERIODS if _longest_of_period(n) <= e.longest])
+    for f in fields.values():
+        if f.explore and not f.visible:
+            out.append(Said(f"field {f.name!r}: `explore` on a field that is not `visible`", (*report.place_of(f), "explore")))
+    own = [r for r in report.ranges if r.field is None]
+    if len(own) != 1:
+        out.append(Said("explore: it needs one range without a `field`, whose two parameters the `sql` itself uses to limit its rows: "
+                        "`ranges: [{start: since, end: until}]`, and `where at >= :since and at < :until` in the `sql`", ("ranges",)))
+    for name in (n for r in own for n in (r.start, r.end)):
+        if (p := report.param_map.get(name)) and p.type is not FieldType.TIMESTAMP:
+            out.append(Said(f"explore: parameter {name!r} is an end of its period, and needs `type: timestamp`", (*report.place_of(p), "type")))
+    return out
+
+
+def explorable(field: FieldDef) -> bool:
+    """Whether a reader of ``explore`` may filter on the field: one they see, unless it says no; a hidden one only if the report says so."""
+    return field.explore is not Explored.SHOWN and (field.visible or field.filterable)
+
+
+def _longest_of_period(name: str) -> int:
+    """The seconds a period by name lasts at most."""
+    length = times.PERIODS[name][1] or {"yesterday": {"days": 1}, "this_month": {"months": 1}, "this_year": {"years": 1}}[name]
+    return sum(n * {"hours": 3600, "days": 86400, "months": 31 * 86400, "years": 366 * 86400}[unit] for unit, n in length.items())
+
+
 def unused(report: Report, data: Any) -> list[Said]:
     """What to say of the keys of ``data``, the file of ``report``, that were ignored before they had a meaning, and still are for what
     they hold: a ``choices`` that is not about a list to search, a ``run`` that says neither of the two."""
@@ -1589,6 +1724,7 @@ class Report(_Model):
     view: View = F(View(), description="What the report opens on")
     map: MapDef | None = F(None, description="The fields that place a row on a map: offers the Map view")
     graph: GraphDef | None = F(None, description="The fields that link two nodes: offers the Graph view")
+    explore: ExploreDef | None = F(None, description="Lets readers look for rows of a large table, such as a log: no page shows it yet")
     gantt: GanttDef | None = F(None, description="The fields that start, end and name a bar: offers the Gantt view")
     rights: tuple[str, ...] = F((), validation_alias=AliasChoices("rights", "right"),
                                 description="The rights of `access.yml` a reader needs to see it, any one of them")
@@ -1856,6 +1992,7 @@ class Report(_Model):
             if not unknown:
                 problems += [under("", p, "rules", i) for p in _rule_problems(r, by_name)]
 
+        problems += _explore_problems(self)
         problems += _choices_problems(self)
         problems += _translation_problems(self)
         problems += [under("", p, "sources") for p in _source_problems(self.sources)]
