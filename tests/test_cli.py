@@ -381,7 +381,7 @@ def _check_args(*extra: str) -> list[str]:
 def test_check_runs_every_example_report(catalog, capsys):
     assert main(_check_args()) == 0
     out = capsys.readouterr().out
-    assert out.count("ok     ") == 7 and "ok     sales" in out
+    assert out.count("ok     ") == 8 and "ok     sales" in out
     assert main(_check_args("--probe-only")) == 0
 
 
