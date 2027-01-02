@@ -1,6 +1,6 @@
 # Explore: logs, support, debugging
 
-Status: proposed, 2027-01-02, for yamlboard 1.19. Nothing is built, and nothing here was measured or tried: what is to be measured says so. The data in the examples is invented.
+Status: proposed, 2027-01-02, for yamlboard 1.19. Nothing of it is built. The cost of its queries was measured, on a made-up log (*What was measured*). The data in the examples is invented.
 
 Someone who looks for the cause of a problem does not know the question in advance. A report answers a question that its author had. Here an author **opens** some columns of a table,
 in a file that is reviewed, and a reader goes where they want inside it. No report is written for that question, and no reader writes SQL.
@@ -100,23 +100,61 @@ personal data and sometimes a secret. The guide must say it before the example, 
 
 ## What it costs
 
-The aim is that a table of 100 million rows is safe to open, for the database and for the board. **To be measured in step 1**, on a generated table of that size, on PostgreSQL and DuckDB at least.
+The aim is that a table of 100 million rows is safe to open, for the database and for the board. It was measured on a made-up table of that size, on PostgreSQL and DuckDB only.
 
 | Limit | How |
 |---|---|
 | **Time** | `explore` needs a range that the `sql` itself binds, and `longest`. `validate` refuses the report otherwise. The period is in the author's own SQL, so that a partition or an index serves, whatever the database makes of a filter around it |
-| **Time, for one value** | Seven days are too short for support: an order is looked for over a month. `longest_of` names the columns for which the author allows more, once **one value of the column is kept**. Not when it is left out, nor for a text, nor for several values: these can still read every line. It is for a column that has an index; yamlboard cannot see that in the file, so the seconds stay the limit if it has none. `validate` refuses a `longest_of` that is not longer than `longest`. When the value is dropped, the period becomes `longest`, with the same end, and the page says so. The key stays only if step 1 measures a real gain with an index |
+| **Time, for one value** | Seven days are too short for support: an order is looked for over a month. `longest_of` names the columns for which the author allows more, once **one value of the column is kept**. Not when it is left out, nor for a text, nor for several values: these can still read every line. It is for a column that has an index; yamlboard cannot see that in the file, so the seconds stay the limit if it has none. `validate` refuses a `longest_of` that is not longer than `longest`. When the value is dropped, the period becomes `longest`, with the same end, and the page says so. Over 30 days on PostgreSQL, one order takes 1 ms with an index on it, and 7 s without |
 | **Seconds** | Each query is stopped at 10 s, or at the datasource's `timeout` if shorter. The page then says what to do: a shorter period, or a value to keep |
-| **Rows** | 100 at a time, 1,000 on the page. No count of every row: the chart's bars already give it. The next rows are read from the last one's `time` and `key`, never by skipping those before |
+| **Rows** | 100 at a time, 1,000 on the page. No count of every row: the chart's bars already give it. The next rows are read from the last one's `time` and `key`, not by skipping those before: a row written in the meantime would push one already seen onto the next page. It is not for speed: 4,900 rows are skipped in 6 ms |
 | **Bars** | 120 at most. The step follows the period: seconds, minutes, hours, days |
 | **Queries** | Two for a page, the bars and the rows. A new choice stops those before, on the databases that can. The list of a column's values is asked for when it is opened, for the same period |
 | **Kept results** | As any report's. A period that ends now changes each minute, so the cache helps little here |
 
 What these limits do not do:
 
-- **A text anywhere in a message reads every line of the period.** Without an index for it, the seconds are the limit, and the reader gets an answer that says so, never part of the lines as if it were all.
+- **A text anywhere in a message reads every line of the period**, or the whole table. Without an index for it, the seconds are the limit, and the reader gets an answer that says so, never part of the lines as if it were all.
 - **A warehouse that bills what it reads** bills each look. `run: on_request` is there for it, and the guide must say so. Nothing in yamlboard counts bytes.
 - **An index is the author's to make**: on the time and the key, and for the text. The guide gives those that were tried, and only those.
+
+## What was measured
+
+100,000,000 lines over 30 days, one by one in the order of time; a page of 100 rows; `frequent` is a text in one line of 20, `rare` in one of 5 million. In seconds, the first time, when the system has nothing of the files in memory.
+
+**PostgreSQL**, a table of 15.2 GB. Without an index each query reads all of it: **6.3 to 7.3 s**, whatever the question and the period. With an index on the time and the key (3.1 GB, made in 20 s):
+
+| | 1 hour | 24 hours | 7 days |
+|---|---|---|---|
+| The bars | 0.02 | 0.55 | 3.6 |
+| The newest rows, or page 50 | 0.001 | 0.001 | 0.002 |
+| The rows before or after one | 0.001 | 0.001 | 0.001 |
+| The bars, with a text | 0.04 to 0.05 | 6.7 | 7.2 to 7.8 |
+| The newest rows, with a frequent text | 0.001 | 0.003 | 0.003 |
+| The newest rows, with a rare or absent text | 0.04 | 4.0 | **28** |
+| The bars, one service of 12 kept | 0.02 | 6.6 | 7.4 |
+| The rows of one customer of 200,000 | 0.01 | 6.6 | 6.8 |
+
+- **Two things the author or the administrator can do.** With `random_page_cost` at 1.1, for a fast disk, what is slow over 24 hours takes 0.8 s or less for the bars and 1.4 to 1.7 s for the rows; over 7 days it stays at 6.6 to 11.5 s.
+  With a trigram index on the message as well (7 GB, made in 12 minutes), a rare or absent text takes 0.004 s on any period. It makes a frequent text slower: its bars take 0.9 s for 1 hour in place of 0.05, and 8.6 s for 7 days.
+- **Stopped at 10 s**, a long query gave back after 10.3 to 10.5 s. It used no CPU in the 3 s after, and the next query was answered in 0.01 to 0.04 s.
+
+**One order or one customer**, on a table of 100,000,000 steps of orders (16.7 GB; an order has 7 lines over 3 days, a customer about 500 in the month), the last rows first:
+
+| | 7 days | 30 days |
+|---|---|---|
+| PostgreSQL, no index on the value | 7.2 to 7.4 | 7.2 to 7.5 |
+| PostgreSQL, an index on (value, time, key) | 0.001 to 0.004 | 0.001 to 0.005 |
+| DuckDB, no index | 0.03 to 0.10 | 0.03 to 0.32 |
+
+**DuckDB**, a file of 2.9 GB in the order of time, needs no index: 0.1 s for the bars of 24 hours and 0.5 s for 7 days; 0.2 s and 1.2 s with a text; 0.04 s or less for the newest rows and the neighbours.
+An index on the value changed nothing but the size of the file, 12.2 GB in place of 2.7. Stopped at 2 s, a query gave back after 2.0 s, and the process used 0.2 s of CPU in the 3 s after.
+
+**What follows.** 10 s and 7 days are good defaults. One case of the first table goes past them, and the limit stops it. But the disk here is fast: where it is slower, what takes 7 s here can be stopped as well. The index on the time and the key is what makes a log
+of this size usable on PostgreSQL. `longest_of` is worth its key.
+
+On 2027-01-02, PostgreSQL 16 with its default settings, and DuckDB 1.5.6, on a cloud machine with 4 CPUs, 15 GB of memory and a disk that reads about 2.5 GB/s. The median of 3 periods or values, of one period for PostgreSQL without an index. Not measured: a table in partitions, several readers at once,
+any other database. The scripts are `tests/load/explore.py` and `tests/load/explore_support.py`.
 
 ## Steps
 
@@ -133,6 +171,8 @@ Each is reviewed alone, and useful alone. A size S is up to two days, M up to fi
 
 The security page changes with step 2. **After step 4, 1.19 can go out**: the period can be typed, and a slow job can have a report of its own until step 6.
 
+In 1.20: the values themselves drawn in time, several measures on one axis. The key `explore` says nothing of measures now, so that they can be added to it without changing what is written.
+
 Later, if asked for: new rows as they arrive, several sources on one time axis, and what was found kept as the draft of a report. All three are in the roadmap as P2. The first asks the
 database again and again, so it needs the measures of step 1.
 
@@ -148,9 +188,9 @@ database again and again, so it needs the measures of step 1.
 
 ## Questions for the owner
 
-1. **One page for all, or a mode of a report's page?** This page proposes another layout when a report has `explore`. Can a report have both, a chart to open on and an *Explore* beside it?
-2. **Open by default, or column by column?** Here every named column can be filtered and grouped unless it says no. Safer: nothing is, until it is named in `explore`. Longer to write.
-3. **10 seconds, 7 days**: should an author be able to go past the first? `longest` is theirs.
-4. **Downloads**: what is on the page only, or the rows of the period, as a report allows (100,000)?
+1. **One page for all, or a mode of a report's page?** This page proposes another layout when a report has `explore`. Answered for now: a report may have both. With no chart of its own, it opens on *Explore*.
+2. **Open by default, or column by column?** Here every named column can be filtered and grouped unless it says no. Safer: nothing is, until it is named in `explore`. Longer to write. Answered for now: as proposed.
+3. **10 seconds, 7 days**: should an author be able to go past the first? Answered for now: the author sets the seconds, never above the datasource's `timeout`; 10 is the default.
+4. **Downloads**: what is on the page only, or the rows of the period, as a report allows (100,000)? Answered for now: what the report's own `export` allows, and the file says when it is cut.
 5. **Which databases first?** PostgreSQL and DuckDB can be measured here. Where are the logs of the people who ask: there, ClickHouse, a warehouse, files?
 6. **Who is the first user?** Answered: support first. The steps are in that order.
