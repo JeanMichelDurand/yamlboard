@@ -67,7 +67,8 @@ def _said(value: Any) -> tuple[int, bool]:
 def follow() -> None:
     """Ask the browser for the size of its window, for the next dashboard this reader opens."""
     def said() -> None:  # before the fragment runs, which tells the browser what is known
-        st.session_state[WINDOW] = _said(st.session_state[KEY].get("size"))
+        if (told := st.session_state.get(KEY)) is not None:  # None: its reader had changed page meanwhile
+            st.session_state[WINDOW] = _said(told.get("size"))
 
     height, narrow = st.session_state.get(WINDOW, (HEIGHT, False))
     st.components.v2.component("yamlboard_window", js=JS)(data={"known": height, "narrow": narrow, "limit": NARROW}, key=KEY, height=0,

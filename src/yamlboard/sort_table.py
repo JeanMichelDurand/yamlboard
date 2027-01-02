@@ -283,13 +283,13 @@ def sort_table(df: pd.DataFrame, titles: Mapping[str, str], order: Order, *, key
     searches = searches or {}
 
     def clicked() -> None:
-        click = st.session_state[key].clicked
-        if click:
+        said = st.session_state.get(key)  # None: its reader had changed page meanwhile
+        if said and (click := said.clicked):
             on_sort(next_order(list(order), click["field"], click["desc"], bool(click.get("add"))))
 
     def searched() -> None:
-        typed = st.session_state[key].search
-        if typed and on_search:
+        said = st.session_state.get(key)
+        if said and (typed := said.search) and on_search:
             on_search(typed["field"], typed["text"])
 
     columns = [{"name": c, "title": titles.get(c, c), "numeric": is_number(df[c]), "search": searches.get(c)}

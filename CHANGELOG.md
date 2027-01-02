@@ -34,6 +34,10 @@
   answer: that first visit, which also finds no file compressed yet, takes 0.9 s in place of 2.2, and the board answers, its health check too, after 1.2 s in place of 0.5. A board nobody
   has opened yet takes about 240 to 260 MiB in place of 70: see to a memory limit set close to that. Same machine, medians of 3 starts.
 
+### Fixed
+- **Changing page at once after the board opened could show an error in place of the page** (`st.session_state has no key "yb:local"`), when the browser's
+  answer about the settings it keeps came after the change. Reloading the page was the way out.
+
 ## 1.17.0 (2027-01-02)
 
 ### Changed

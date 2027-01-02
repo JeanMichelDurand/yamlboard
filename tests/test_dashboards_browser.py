@@ -226,8 +226,8 @@ def test_the_button_of_the_last_chart_opens_its_report(long, board, page):
     last.hover()
     last.locator("[class*='-open'] button").filter(visible=True).click()
     page.wait_for_url(re.compile("report=sales"), timeout=10_000)
-    page.go_back()
-    opened(page, "First long")
+    page.get_by_test_id("stVegaLiteChart").or_(page.get_by_test_id("stPlotlyChart")).first.wait_for(timeout=30_000)
+    page.get_by_role("link", name="Dashboards").click()
     page.wait_for_function("() => document.querySelectorAll('[data-testid=stColumn] :is(.marks, .main-svg)').length >= 10", timeout=30_000)
 
 
