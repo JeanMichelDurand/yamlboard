@@ -828,19 +828,24 @@ def _call(cmd: list[str], env: dict[str, str]) -> int:
     return 128 - code if code < 0 else code  # killed by signal N: the shell's 128 + N
 
 
-# A standalone executable (PyInstaller, packaging/yamlboard.spec): sys.executable is yamlboard itself, with no
-# ``-m``. It runs Streamlit when called with the hidden first argument STREAMLIT (main).
+# yamlboard runs Streamlit in a process of its own, which is yamlboard too, called with the hidden first argument STREAMLIT
+# and the variable SERVES (main): it sets up the server first. A standalone executable (PyInstaller, packaging/yamlboard.spec)
+# is yamlboard itself, with no ``-m``.
 FROZEN = getattr(sys, "frozen", False)
 STREAMLIT = "streamlit"
+SERVES = "YAMLBOARD_SERVES"
 
 
 def _streamlit_cmd() -> list[str]:
-    return [sys.executable, STREAMLIT] if FROZEN else [sys.executable, "-m", "streamlit"]
+    return [sys.executable, *([] if FROZEN else ["-m", "yamlboard"]), STREAMLIT]
 
 
 def _run_streamlit(argv: list[str]) -> int:
     from streamlit.web import cli as stcli
 
+    from yamlboard import listening
+
+    listening.no_delay()
     return stcli.main(args=argv, prog_name="streamlit")
 
 
@@ -876,14 +881,16 @@ def _streamlit(app: str, env: dict[str, str], extra: list[str], log_dir: str | N
     # (4 CPUs, Streamlit 1.64, 2026-12-30). Python still collects by itself.
     if not _in_config_file("runner.postScriptGC"):  # which the variable would win over; a --runner.postScriptGC wins over it
         env.setdefault("STREAMLIT_RUNNER_POST_SCRIPT_GC", "false")
+    # Streamlit rewrites each page to show its bare expressions, and compiles it again once the last reader has left: 56 ms for the
+    # dashboards' (same machine, Streamlit 1.64, 2027-01-02). No page of ours has one (tests/test_listening.py).
+    if not _in_config_file("runner.magicEnabled"):
+        env.setdefault("STREAMLIT_RUNNER_MAGIC_ENABLED", "false")
     if FROZEN:
         # Streamlit takes a package outside site-packages for a source checkout and serves its frontend
         # from a dev server on port 3000 instead of its bundled files.
         env.setdefault("STREAMLIT_GLOBAL_DEVELOPMENT_MODE", "false")
-    cmd = _streamlit_cmd()
-    if env.get(metrics.VAR) and not FROZEN:  # Streamlit's process must count, and answer before anybody opens a page
-        cmd = [sys.executable, "-m", "yamlboard", STREAMLIT]
-    return _call([*cmd, "run", str(script), *extra], env=env)
+    env[SERVES] = "1"
+    return _call([*_streamlit_cmd(), "run", str(script), *extra], env=env)
 
 
 def _metrics(env: dict[str, str], given: str | None) -> int:
@@ -1629,7 +1636,7 @@ def _log(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if argv[:1] == [STREAMLIT] and (FROZEN or os.environ.get(metrics.VAR)):  # yamlboard calling itself (_streamlit)
+    if argv[:1] == [STREAMLIT] and (os.environ.pop(SERVES, None) or FROZEN):  # yamlboard calling itself (_streamlit)
         return _serve_metrics() or _run_streamlit(argv[1:])
     with i18n.spoken(i18n.ENGLISH):  # what a command prints; the emails of `send` and `alert` have theirs (i18n.mailed)
         try:

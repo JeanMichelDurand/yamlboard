@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- **A first visit in a new browser is faster**, on a local connection: 700 ms in place of 1,416 to the first chart of a dashboard of
+  one, and 1,287 in place of 1,765 with ten. Streamlit's server held back the end of each small file, for 44 ms: `yamlboard run` and
+  `yamlboard dev` now send it at once (`TCP_NODELAY`). They also turn off Streamlit's magic, which rewrote our pages for a use they do not
+  make of it; `--runner.magicEnabled=true`, its variable or Streamlit's `config.toml` turns it on again. Medians of 7 and 5 visits, Chromium and
+  the board on one machine (4 CPUs, Intel Xeon, Linux), Streamlit 1.64. Not measured over a real network, on Windows or on macOS. A board started with
+  `streamlit run` keeps Streamlit's ways. See `docs/reference/load.md`.
+
 ## 1.17.0 (2027-01-02)
 
 ### Changed
