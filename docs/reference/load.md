@@ -88,6 +88,9 @@ Streamlit's server held back the end of each small answer until the browser had 
 and takes about 1 ms now that `yamlboard run` sets `TCP_NODELAY`. Streamlit 1.61 to 1.69 were tried, on Linux. The visit after that one, in the same browser, loads nearly
 nothing.
 
+**The first visit after a start** took 2.2 s on 1.17.0, as the board then loaded its libraries. It now loads them before it answers: that visit takes 0.8 s,
+and the board answers, its health check too, 1.2 s after the command in place of 0.5. Medians of 3 starts, one chart.
+
 **On a slower network the files weigh more.** The board does not compress them: let the proxy in front of it do so. With a network
 **simulated by the browser**, one chart, 2 or 3 visits each:
 

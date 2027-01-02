@@ -4,10 +4,21 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import importlib
 import inspect
 import socket
 import sys
 from typing import Any
+
+PAGES = ("yamlboard.board", "yamlboard.report_page", "yamlboard.dashboards")
+
+
+def load() -> None:
+    """Import what the pages need before the server answers, pandas and Altair above all: the first reader after a start
+    waited 0.7 s for it, and the server now answers that much later (docs/reference/load.md)."""
+    for name in PAGES:
+        with contextlib.suppress(Exception):  # the page will say why, where its reader sees it
+            importlib.import_module(name)
 
 
 def no_delay() -> None:

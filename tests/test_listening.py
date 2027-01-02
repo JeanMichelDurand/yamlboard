@@ -3,6 +3,7 @@
 import ast
 import asyncio
 import contextlib
+import os
 import socket
 import ssl
 import subprocess
@@ -90,6 +91,22 @@ def test_every_connection_sends_small_answers_at_once(monkeypatch, tmp_path, com
         finally:
             process.kill()
     assert "not known" not in (tmp_path / "err.txt").read_text("utf-8")
+
+
+def test_the_pages_are_loaded_before_the_server_starts():
+    """And nothing of theirs needs a page, or writes a line, to be loaded."""
+    done = subprocess.run([sys.executable, "-c", """import sys
+from streamlit.web import cli
+cli.main = lambda args, prog_name: print(*[m in sys.modules for m in ("pandas", "altair", "sqlalchemy", "yamlboard.board")]) or 0
+from yamlboard.cli import main
+sys.exit(main(["streamlit", "run", "app.py"]))"""], capture_output=True, text=True, timeout=60, check=False,
+                          env={**os.environ, cli.SERVES: "1"})
+    assert (done.returncode, done.stdout.split(), done.stderr) == (0, ["True"] * 4, "")
+
+
+def test_a_page_that_does_not_load_does_not_stop_the_server(monkeypatch):
+    monkeypatch.setattr(listening, "PAGES", ("yamlboard.nothing_here", "yamlboard.board"))
+    listening.load()
 
 
 def test_a_server_that_changed_is_left_as_it_is(monkeypatch, capsys):

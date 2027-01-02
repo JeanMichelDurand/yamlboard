@@ -846,6 +846,7 @@ def _run_streamlit(argv: list[str]) -> int:
     from yamlboard import listening
 
     listening.no_delay()
+    listening.load()
     return stcli.main(args=argv, prog_name="streamlit")
 
 
