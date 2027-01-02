@@ -8,9 +8,10 @@ import importlib
 import inspect
 import socket
 import sys
+from pathlib import Path
 from typing import Any
 
-from yamlboard.compressed import Compressed
+from yamlboard import compressed
 
 PAGES = ("yamlboard.board", "yamlboard.report_page", "yamlboard.dashboards")
 
@@ -21,6 +22,16 @@ def load() -> None:
     for name in PAGES:
         with contextlib.suppress(Exception):  # the page will say why, where its reader sees it
             importlib.import_module(name)
+
+
+def _files() -> frozenset[str]:
+    """The paths of Streamlit's scripts and styles; none where they are not where we know them."""
+    try:
+        from streamlit import config, file_util
+
+        return compressed.paths(Path(file_util.get_static_dir()), config.get_option("server.baseUrlPath") or "")
+    except (ImportError, AttributeError, OSError, RuntimeError, TypeError):  # Streamlit's own, which may change
+        return frozenset()
 
 
 def set_up_server() -> None:
@@ -53,8 +64,11 @@ def set_up_server() -> None:
                 with contextlib.suppress(OSError):  # the board serves without it too
                     s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         config = getattr(self, "config", None)
-        if app := getattr(config, "loaded_app", None):  # what each connection is given; else the files go as they are
-            config.loaded_app = Compressed(app)
+        app, files = getattr(config, "loaded_app", None), _files()  # the first is what each connection is given
+        if app and files:
+            config.loaded_app = compressed.Compressed(app, files)
+        else:
+            print("yamlboard: this version of Streamlit's server is not known: its files are not compressed", file=sys.stderr)
         await startup(self, sockets=sockets)
 
     Server.startup = set_up  # type: ignore[method-assign]
