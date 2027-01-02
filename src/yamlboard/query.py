@@ -151,12 +151,14 @@ def coerce(ftype: FieldType, value: Any) -> Any:
         return times.parse_date(value)
     if ftype is FieldType.TIMESTAMP:
         return times.parse_timestamp(value)
-    if ftype is FieldType.INTEGER:
-        if abs(number := int(value)) >= MAX_INTEGER:
+    if ftype in (FieldType.INTEGER, FieldType.NUMBER):
+        try:
+            number = int(value) if ftype is FieldType.INTEGER else float(value)
+        except OverflowError:  # int() of an infinity, float() of a whole number of hundreds of digits
+            raise ValueError("a larger number than a database holds") from None
+        if ftype is FieldType.INTEGER and abs(number) >= MAX_INTEGER:
             raise ValueError("a larger number than a database holds")
         return number
-    if ftype is FieldType.NUMBER:
-        return float(value)
     if ftype is FieldType.BOOLEAN:
         return value if isinstance(value, bool) else str(value).strip().lower() in ("true", "1", "yes", "y")
     return str(value)

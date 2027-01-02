@@ -256,3 +256,12 @@ def test_a_list_of_whole_numbers_takes_nothing_else(given):
     assert q.coerce_parameters(r, {"point": "[1, 2.0]"})["point"] == (1, 2)
     with pytest.raises(q.InvalidParameters, match="not a valid"):
         q.coerce_parameters(r, {"point": given})
+
+
+@pytest.mark.parametrize("multiple", [True, False])
+@pytest.mark.parametrize(("kind", "given"), [("number", 10 ** 400), ("integer", float("inf"))], ids=["number", "integer"])
+def test_a_number_too_large_is_refused(kind, given, multiple):
+    """In an address, hundreds of digits are a number of Python's that no float holds."""
+    r = read(doc(type=kind, multiple=multiple))
+    with pytest.raises(q.InvalidParameters, match="not a valid"):
+        q.coerce_parameters(r, {"point": json.dumps([given]) if multiple and kind == "number" else given})
