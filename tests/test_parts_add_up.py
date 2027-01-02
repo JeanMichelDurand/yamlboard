@@ -74,10 +74,17 @@ SHARES = "does not add up: each share is of the sum of the parts shown, not of a
 @pytest.mark.parametrize("m", FALSE)
 @pytest.mark.parametrize("kind, color, warning", [
     (ChartType.PIE, None, SHARES), (ChartType.DONUT, None, SHARES), (ChartType.COLUMN_PERCENT, "team", SHARES),
-    (ChartType.BAR_PERCENT, "team", SHARES), (ChartType.COLUMN_PERCENT, None, SHARES), (ChartType.COLUMN_STACKED, "team", TOTAL),
+    (ChartType.BAR_PERCENT, "team", SHARES), (ChartType.COLUMN_STACKED, "team", TOTAL),
     (ChartType.BAR_STACKED, "team", TOTAL), (ChartType.AREA, "team", TOTAL)])
 def test_the_chart_picked_and_a_line_that_warns(m, kind, color, warning):
     assert instead(kind, m, color=color) == (kind, PLAIN, f"{charts.measure_label(report(), m)} {warning}")
+
+
+@pytest.mark.parametrize("m", FALSE)
+def test_an_unsplit_stack_has_one_part_a_bar_and_nothing_that_does_not_add_up(m):
+    for kind in (ChartType.COLUMN_PERCENT, ChartType.BAR_STACKED):
+        assert instead(kind, m, color=None) == (kind, PLAIN, None)
+        assert charts.unsplit_stack(kind, report(), [m], None).startswith("Nothing to stack yet")
 
 
 @pytest.mark.parametrize("kind", list(ChartType))

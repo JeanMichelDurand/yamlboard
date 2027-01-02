@@ -1140,7 +1140,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             as_kind, fmt, note = charts.instead(df, kind, report, x.field, shown, color and color.field, fmt,
                                                 x.grain, color and color.grain)
             chart_df, said = charts.add_share(df, as_kind, report, x.field, shown, color and color.field, fmt, truncated)
-            warned = [x for x in (note, charts.unsplit_stack(kind, shown, color and color.field) if kind is not view.chart else None) if x]
+            warned = [x for x in (note, charts.unsplit_stack(kind, report, shown, color and color.field, df)) if x]
             span = q.timeframe(report, x.field, params, filters) if x.grain and fields[x.field].type.temporal else None
             if kept and not as_kind.one_dimension:
                 chart_df, whole_cells = charts.fill_split(chart_df, totals, as_kind, report, x.field, shown, color.field, x.grain,

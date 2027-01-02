@@ -196,13 +196,45 @@ def adds_up(report: Report, kind: ChartType, measures: q.Measure | Sequence[q.Me
 def instead(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Sequence[q.Measure], color: str | None,
             fmt: ChartFormat, x_grain: Grain | None = None,
             color_grain: Grain | None = None) -> tuple[ChartType, ChartFormat, str | None]:
-    """The chart and the format that draw ``df``, the rows before ``fill``, and what the page says where the parts it adds up
-    do not add up. The chart picked is the chart drawn: only, among several measures that do add up, one that does not leaves
+    """The chart and the format that draw ``df``, the rows before ``fill``, and what the page says above it: that its parts do
+    not add up (``_added``), that a share of a negative number means nothing, that a stack has no log scale."""
+    kind, fmt, note = _added(df, kind, report, x, measures, color, fmt, x_grain, color_grain)
+    notes = [note] if note else []
+    if kind.one_dimension or kind in PERCENT:
+        below = [m for m in q.added(kind, measures, color is not None, fmt) if (pd.to_numeric(df[m.alias], errors="coerce") < 0).any()]
+        if below:
+            notes.append(tr("{measures}: some values are below zero, and a share of them means nothing. Columns or lines show them.",
+                            measures=_and([measure_label(report, m) for m in below])))
+    linear = {side: a.model_copy(update={"log": False}) for side, a in fmt.axes.items() if a.log and side in _piled(kind, measures, color, fmt)}
+    if linear:  # a log scale has no zero to stack from: Vega-Lite draws an empty frame
+        fmt = replace(fmt, axes={**fmt.axes, **linear})
+        notes.append(tr("A log scale cannot show a stack or an area: this one is linear. Columns or lines can have it."))
+    return kind, fmt, " ".join(notes) or None
+
+
+def _piled(kind: ChartType, measures: Sequence[q.Measure], color: str | None, fmt: ChartFormat) -> set[AxisSide]:
+    """The axes that bars stacked on one another, or an area, start from the zero of. Not a 100% chart's, which has no scale to set."""
+    if kind.one_dimension or kind.cards:
+        return set()
+    shapes = {m.alias: fmt.chart_of(m.alias) if len(measures) > 1 and kind in COMBO else None for m in measures}
+    if keeps_split(kind, measures, color):
+        first = measures[0].alias
+        shapes = {a: s or ChartType.LINE for a, s in shapes.items()} | {first: q.split_kind(kind, fmt.chart_of(first))}
+    elif kind.stacked:  # a column of its own is a part of the stack
+        shapes = {a: None if s is ChartType.COLUMN else s for a, s in shapes.items()}
+    return {fmt.axis_of(a) for a, s in shapes.items() if (s or kind) in (ChartType.COLUMN_STACKED, ChartType.BAR_STACKED, ChartType.AREA)}
+
+
+def _added(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Sequence[q.Measure], color: str | None,
+           fmt: ChartFormat, x_grain: Grain | None, color_grain: Grain | None) -> tuple[ChartType, ChartFormat, str | None]:
+    """What the page says where the parts that a chart adds up do not add up. The chart picked is the chart drawn: only, among several measures that do add up, one that does not leaves
     their stack for a line. None: nothing to say, as of a stack of one part a bar, or of a chart that ``adds_up`` refuses."""
     known = q.vouched(report, kind, measures, x, color, x_grain, color_grain)
     parts = q.added(kind, measures, color is not None, fmt)
     wrong = [m for m in parts if not q.summed(report, m) and m not in known]
     if not wrong or q.adds_up(report, kind, measures, color is not None, fmt, known):
+        return kind, fmt, None
+    if color is None and not kind.one_dimension and len(measures) == 1:  # one part a bar (``unsplit_stack``)
         return kind, fmt, None
     labels, one = [measure_label(report, m) for m in wrong], len(wrong) == 1
     if color is None and not kind.one_dimension and len(parts) - len(wrong) > 1 and kind in COMBO:  # the others stay stacked
@@ -222,11 +254,15 @@ def instead(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures:
                        tr("{measures} do not add up: compare the parts, their sum is not a real total.", measures=_and(labels)))
 
 
-def unsplit_stack(kind: ChartType, measures: Sequence[q.Measure], color: str | None) -> str | None:
+def unsplit_stack(kind: ChartType, report: Report, measures: Sequence[q.Measure], color: str | None, df: pd.DataFrame | None = None) -> str | None:
     """Why a stack looks like plain columns or bars: it has one part a bar. None: it has more, or is no stack."""
-    if color is not None or len(measures) > 1 or not (kind.stacked or kind in PERCENT):
+    if not kind.stacked:
         return None
-    return tr("Nothing to stack yet: pick a field in “Split by”.")
+    if color is None:
+        return tr("Nothing to stack yet: pick a field in “Split by”.") if len(measures) == 1 else None
+    if df is None or df[color].nunique(dropna=False) != 1:
+        return None
+    return tr("Nothing to stack: {field} has one value here.", field=report.field_map[color].title)
 
 
 def _one_part(df: pd.DataFrame, x: str, color: str, alias: str, shape: ChartType) -> bool:

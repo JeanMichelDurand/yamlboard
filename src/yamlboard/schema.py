@@ -789,7 +789,7 @@ class AxisDef(_Model):
 
     min: float | None = F(None, description="The lowest value shown (raw); none: from the data")
     max: float | None = F(None, description="The highest value shown (raw), above `min`; none: from the data")
-    log: bool = F(False, description="A log scale: zero and negative values are left out")
+    log: bool = F(False, description="A log scale: zero and negative values are left out. Not for stacked charts and areas, which stay linear")
     units: Units = F(Units.NONE, description="How the labels read the values")
     decimals: int | None = F(None, ge=0, le=MAX_DECIMALS, description="0 to 6; none: as the axis picks")
     prefix: str = F("", max_length=8, description="A text before each label, 8 characters at most")

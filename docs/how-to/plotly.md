@@ -30,7 +30,7 @@ their own engines.
 | Several measures, each a column, a line or an area, on two axes | Yes | Yes |
 | The first measure split, the others over it | Yes, their names in a second legend | Yes, in one legend |
 | A share line over columns | Yes | Yes |
-| Axis bounds, log scale, units, decimals, text before and after | Yes | Yes |
+| Axis bounds, log scale (not of a stack or an area), units, decimals, text before and after | Yes | Yes |
 | Empty cells: gap, zero, connected | Yes | Yes; in a stacked area, a gap is drawn as zero |
 | Periods labelled by grain (`2026-W09`, `2026-Q1`), in UTC | Yes | Yes |
 | Colours of the report and of the reader | Yes | Yes |

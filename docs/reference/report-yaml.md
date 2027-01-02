@@ -399,7 +399,7 @@ A value axis's format (Excel's *Format axis*): its bounds (raw values; none: fro
 |---|---|---|---|
 | `min` | number | none | The lowest value shown (raw); none: from the data |
 | `max` | number | none | The highest value shown (raw), above `min`; none: from the data |
-| `log` | boolean | `false` | A log scale: zero and negative values are left out |
+| `log` | boolean | `false` | A log scale: zero and negative values are left out. Not for stacked charts and areas, which stay linear |
 | `units` | one of [units](#units) | `none` | How the labels read the values |
 | `decimals` | integer | none | 0 to 6; none: as the axis picks |
 | `prefix` | text | none | A text before each label, 8 characters at most |

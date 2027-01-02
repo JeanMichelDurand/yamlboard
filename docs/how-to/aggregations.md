@@ -96,6 +96,9 @@ chart you pick is the chart you get, with a warning above it:
 | Stacked columns or bars, area, with a split | As picked. Where no bar has two parts there is no total, and no warning | The sum of the parts is not a real total |
 | Stacked columns of several measures, two of which add up | Those two stacked, the others as lines over them | Which ones are lines |
 
+Two more warnings have nothing to do with the aggregation. A share of a number below zero means nothing: a pie or a 100%
+chart of some says so. A log scale has no zero to stack from: a stack or an area stays linear, and says so.
+
 For example, the average life expectancy of seven regions, stacked, gives about 500 years: compare the regions, and do not
 read the height. The report loads as before, and `yamlboard validate` warns. The share line refuses them all, the map
 `median` and `count_distinct`.

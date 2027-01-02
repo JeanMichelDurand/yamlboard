@@ -2,6 +2,7 @@
 says why in its place. A rule once drew another chart in silence, and its tests held it to that."""
 
 import json
+import os
 import re
 from pathlib import Path
 
@@ -14,7 +15,7 @@ from streamlit.testing.v1 import AppTest
 
 from yamlboard import charts
 from yamlboard import query as q
-from yamlboard.schema import Aggregation, ChartType, Report
+from yamlboard.schema import Aggregation, AxisDef, AxisSide, ChartFormat, ChartType, Report, Series
 
 APP = Path(__file__).parent.parent / "src" / "yamlboard" / "app.py"
 AGGS = ["sum", "avg", "min", "max", "median", "count_distinct", "p90"]
@@ -131,3 +132,99 @@ def test_the_grey_values_of_a_stack_are_together_at_its_end(engine, kind):
         order = json.loads(re.match(r"indexof\((\[.*?\]),", place)[1])
         assert spec["encoding"]["order"]["field"] == charts.PLACE
     assert sorted(order) == names and {*order[:8]} == {*named}
+
+
+SUM, AVG = q.Measure("n", Aggregation.SUM), q.Measure("m", Aggregation.AVG)
+LOG = ChartFormat(axes={AxisSide.PRIMARY: AxisDef(log=True)})
+PILED = (ChartType.COLUMN_STACKED, ChartType.BAR_STACKED, ChartType.AREA)
+
+
+def result(*numbers, teams=("t1", "t2")):
+    """Two categories by ``teams``: ``numbers`` in turn."""
+    return pd.DataFrame([(c, t, float(numbers[(i + j) % len(numbers)]), 2.0) for i, c in enumerate("ab") for j, t in enumerate(teams)],
+                        columns=["cat", "team", SUM.alias, AVG.alias])
+
+
+PLAIN = ChartFormat()
+
+
+def what_is_said(kind, df, fmt=PLAIN, color="team", measures=(SUM,)):
+    return charts.instead(df, kind, Report.model_validate(REPORT), "cat", list(measures), color, fmt)
+
+
+@pytest.mark.parametrize("color", ["team", None])
+@pytest.mark.parametrize("kind", [k for k in ChartType if not k.cards])
+def test_a_log_scale_is_drawn_or_said_to_be_left_out(kind, color):
+    same, fmt, note = what_is_said(kind, result(5, 90), LOG, color)
+    assert same is kind and fmt.axis(AxisSide.PRIMARY).log is (kind not in PILED)
+    assert ("log scale" in (note or "")) is (kind in PILED)
+
+
+def test_a_log_scale_stays_on_the_axis_that_has_no_stack():
+    both = ChartFormat(axes={s: AxisDef(log=True) for s in AxisSide}, series={AVG.alias: Series(ChartType.LINE, AxisSide.SECONDARY)})
+    for color in ("team", None):
+        _, fmt, note = what_is_said(ChartType.COLUMN_STACKED, result(5, 90), both, color, (SUM, AVG))
+        assert (fmt.axis(AxisSide.PRIMARY).log, fmt.axis(AxisSide.SECONDARY).log) == (False, True) and "log scale" in note
+    own = ChartFormat(axes=LOG.axes, series={AVG.alias: Series(ChartType.AREA)})
+    assert "log scale" in what_is_said(ChartType.COLUMN, result(5, 90), own, None, (SUM, AVG))[2]
+
+
+@pytest.mark.parametrize("kind", [k for k in ChartType if not k.cards])
+def test_a_share_of_a_negative_number_is_said_to_mean_nothing(kind):
+    note = what_is_said(kind, result(-10, 20))[2]
+    assert ("below zero" in (note or "")) is (kind.one_dimension or kind in charts.PERCENT)
+
+
+def test_a_split_of_one_value_is_said(folder):
+    write(folder, True, [{"field": "n", "aggregation": "sum"}])
+    path = folder / "r.yml"
+    path.write_text(path.read_text().replace("select * from t", "select * from t where team = 't1'"))
+    at = AppTest.from_file(str(APP), default_timeout=60).run()
+    for kind in (ChartType.COLUMN, ChartType.COLUMN_STACKED, ChartType.BAR_PERCENT):
+        at.selectbox(key="r:chart").set_value(kind).run()
+        assert any("has one value here" in c.value for c in at.caption) is kind.stacked
+
+
+# The marks on the page that somebody can see: none of no size, as those of a chart whose scale cannot place them.
+SEEN = """() => [...document.querySelectorAll('.mark-rect path, .mark-area path, .mark-line path, .mark-arc path, .point path, .js-fill, ' +
+  '.js-line, .slice path')].filter(p => !p.closest('.legend')).map(p => p.getBoundingClientRect()).filter(b => b.width > 3 && b.height > 3).length"""
+
+
+@pytest.mark.browser
+@pytest.mark.parametrize("engine", ["vega", "plotly"])
+def test_each_chart_has_marks_that_a_person_sees(engine):
+    """A specification can look right and draw an empty frame: this one looks at the picture."""
+    sync = pytest.importorskip("playwright.sync_api")
+    build = pytest.importorskip("yamlboard.charts_plotly" if engine == "plotly" else "yamlboard.charts").build
+    r = Report.model_validate(REPORT)
+    frames = {"two values": result(5, 90, 40), "one value": result(5, 90, teams=("t1",)), "below zero": result(-10, 20, 5)}
+    blank = []
+    with sync.sync_playwright() as play:
+        browser = getattr(play, os.environ["YAMLBOARD_TEST_BROWSER"]).launch()
+        page = browser.new_page(viewport={"width": 700, "height": 500})
+        page.set_content("<div id=c style='width:600px;height:400px'></div>")
+        if engine == "plotly":
+            import plotly.offline
+
+            page.add_script_tag(content=plotly.offline.get_plotlyjs())
+        else:
+            for name in ("vega", "vega-lite"):
+                page.add_script_tag(path=Path(charts.__file__).parent / "vega" / f"{name}.min.js")
+        for what, df in frames.items():
+            for kind in [k for k in ChartType if not k.cards]:
+                for color in ("team", None):
+                    for fmt in (ChartFormat(), *([LOG] if what != "below zero" else [])):
+                        x = "team" if kind.one_dimension else "cat"
+                        rows = df if color or kind.one_dimension else df.groupby("cat", as_index=False).sum(numeric_only=True)
+                        split = None if kind.one_dimension else color
+                        _, fmt2, _ = charts.instead(rows, kind, r, x, [SUM], split, fmt)
+                        made = build(rows, kind, r, x, [SUM], split, fmt=fmt2)
+                        if engine == "plotly":
+                            page.evaluate("f => Plotly.newPlot('c', f.data, {...f.layout, width: 600, height: 400})", json.loads(made.to_json()))
+                        else:
+                            page.evaluate("""async s => { const v = new vega.View(vega.parse(vegaLite.compile(s).spec), {renderer: 'svg',
+                              container: '#c'}); await v.runAsync(); }""", {**made.to_dict(), "width": 500, "height": 300})
+                        if not page.evaluate(SEEN):
+                            blank.append((what, kind.value, split, "log" if fmt is LOG else "linear"))
+        browser.close()
+    assert blank == []

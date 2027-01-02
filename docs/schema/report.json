@@ -466,7 +466,7 @@
         },
         "log": {
           "default": false,
-          "description": "A log scale: zero and negative values are left out",
+          "description": "A log scale: zero and negative values are left out. Not for stacked charts and areas, which stay linear",
           "maximum": 1,
           "minimum": 0,
           "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
