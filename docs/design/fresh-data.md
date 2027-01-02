@@ -229,7 +229,7 @@ There is no "start page" setting today: a board opens on the reader's last repor
   - The age of the data is the oldest `data_at`. A day counts from its first instant.
   - Read ahead, a report that joins takes its turn on each of its databases at once, and holds none while it waits. Who asked first goes first, but a
     report that waits for one database lets three pages of the others pass, then goes next; not if that database has been busy for 10 seconds, as one that hangs must not stop
-    the others. Once it has its turn and one of them hangs, it does hold the others, until that one's time limit.
+    the others. Once it has its turn and one of them hangs, it does hold the others, until that one's time limit. It also waits for readers, up to 10 s, while it holds them all.
 - **DuckDB files** run one statement at a time: a look waits behind a long query, and that wait is not counted in its 5 seconds.
 
 ## Later: pages ready with row rights

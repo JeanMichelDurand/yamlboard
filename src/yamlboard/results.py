@@ -100,7 +100,7 @@ class Results:
         the epoch, the reader's last refresh); else made now. Each caller gets a copy of their own, or an error of their own.
         ``numbers`` must have been read before this call: what is made now may be newer than they say, never older. ``wait``: the most
         seconds for a result that another one is making, the datasource's ``timeout``; past it, ``TimeLimit``. None: until it is there.
-        ``age``: how old, in seconds, what was just made is already, as it was made from rows that were kept.
+        ``age``: how old, in seconds, what was just made is already, as it was made from rows that were kept; with ``from_end``, since they were there.
         ``from_end``: ``seconds`` count from when it is made, not asked, for a query that can last longer than they do."""
         name, interrupted = (key, tuple(numbers.values())), False
         while True:
@@ -138,8 +138,8 @@ class Results:
         try:
             with abandoned_when(threading.Event()):  # others may wait for it: ``running`` says when nobody does, not this page
                 made = make()
-            earlier = max(0.0, age(made) - (self._clock() - began))  # before this was asked: rows read while it ran are of this run
-            began = (self._clock() if from_end else began) - earlier
+            now = self._clock()
+            began = now - age(made) if from_end else min(began, now - age(made))
             run.data = pickle.dumps(made, protocol=5)
         except BaseException as e:
             run.error = _own(e)  # not ``e``, which leads to this page's frames

@@ -614,3 +614,31 @@ def test_on_request_rows_loaded_before_are_as_old_as_they_are(data, looks, loads
     clock.later(101)
     with pytest.raises(NotRun):
         asked(mine, only=True, sql="select max(units) as u from ({}) r")
+
+
+@pytest.mark.parametrize("version", [True, False])
+@pytest.mark.parametrize("seconds", [200, 20], ids=["longer than the cache", "shorter"])
+def test_on_request_the_figures_stay_when_the_columns_loaded_the_rows(data, looks, loads, clock, monkeypatch, seconds, version):  # noqa: F811
+    data.both(cache="5m", **({} if version else {"t": {}}))
+    if not version:
+        (data.root / "datasources.yml").write_text(yaml.safe_dump({"default": {"url": f"duckdb:///{data.file}"}, "shop": {"url": f"sqlite:///{data.stock_file}"}}))
+    known(data, looks, loads)
+    sources.forget()
+    real = sources._load_source
+    monkeypatch.setattr(sources, "_load_source", lambda s, notes: clock.later(seconds) or real(s, notes))
+    mine, ws = {}, Workspace.open(data.root)
+
+    def read(only):
+        ask = Ask("sales", "a", mine, {}, only)
+        report, place = ws.reports["sales"], data.place()
+        board.fetch(place, f"select max(units) as u from ({JOIN}) r", {}, report.cache, ask)
+        if not only:
+            clock.later(15)  # past the least that a load serves
+        return board.fetch(place, SQL.format(JOIN), {}, report.cache, ask)
+    read(only=False)
+    assert sorted(loads) == ["s", "t"], "one load for all the statements of a request"
+    clock.later(270)
+    assert read(only=True).n[0] == 30
+    clock.later(20)
+    with pytest.raises(NotRun):
+        read(only=True)

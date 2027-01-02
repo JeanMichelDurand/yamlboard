@@ -98,7 +98,7 @@ def engine_at(place: Place) -> Engine:
     check_wanted("a load of sources")
     under = place.under
     seconds, slot, refreshed = (under.seconds, 0, 0) if under else place.slot or (0, 0, 0)
-    key = (seconds, refreshed, *named(place), under and under.numbers)
+    key = (seconds, refreshed, *named(place), under and (under.numbers, under.from_ready))
     with _LOCK:
         now = time.time()
         late = under is not None and _moved(dict(under.numbers), now)
@@ -125,9 +125,9 @@ def engine_at(place: Place) -> Engine:
         # Not dropped half way when the page is gone: a rerun of the page asks for the same rows.
         with abandoned_when(threading.Event()), running.making(load.question):
             engine, load.size = _load(place)
-        read_at(engine, load.began)
         load.asked = time.time()
-        ends = (slot + 1) * seconds if under is None else 0 if late else load.began + seconds
+        read_at(engine, load.began, load.asked)
+        ends = (slot + 1) * seconds if under is None else 0 if late else (load.asked if under.from_ready else load.began) + seconds
         load.until = max(ends, load.asked + SERVES)
         load.engine = engine
         return engine

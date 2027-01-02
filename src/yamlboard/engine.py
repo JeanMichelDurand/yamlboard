@@ -188,7 +188,7 @@ _PINGED = ("postgresql", "mysql", "mariadb", "oracle", "mssql", "redshift")
 
 
 # When the rows of an engine were read, for one that holds a copy of them (``sources``): seconds since the epoch.
-_READ_AT: weakref.WeakKeyDictionary[Engine, float] = weakref.WeakKeyDictionary()
+_READ_AT: weakref.WeakKeyDictionary[Engine, tuple[float, float]] = weakref.WeakKeyDictionary()
 
 
 class Abandoned(Exception):
@@ -1056,15 +1056,16 @@ def execute(engine: Engine, statement: Statement,
     return result, run_id
 
 
-def read_at(engine: Engine, when: float) -> None:
-    """The rows ``engine`` holds were read from their databases at ``when``: what ``run`` says of its results."""
-    _READ_AT[engine] = when
+def read_at(engine: Engine, when: float, ready: float) -> None:
+    """The rows ``engine`` holds were asked of their databases at ``when``, and all there at ``ready``: what ``run`` says of its results."""
+    _READ_AT[engine] = when, ready
 
 
 def run(engine: Engine, statement: Statement) -> pd.DataFrame:
     """Run a statement (``execute``). Timestamps come back in UTC, and the run's id in the result's
     ``attrs["run_id"]``, so that a run on screen can be found in the log. ``attrs["read_at"]``: when the
-    database was asked, in seconds since the epoch, which a result kept in a cache keeps."""
+    database was asked, in seconds since the epoch, which a result kept in a cache keeps. ``attrs["ready_at"]``:
+    when the rows it was made from were all there, if they were loaded before."""
     asked = 0.0
 
     def read(con: Connection, sql: TextClause, binds: dict[str, Any]) -> pd.DataFrame:
@@ -1074,7 +1075,10 @@ def run(engine: Engine, statement: Statement) -> pd.DataFrame:
 
     df, run_id = execute(engine, statement, read)
     df.attrs["run_id"] = run_id
-    df.attrs["read_at"] = _READ_AT.get(engine, asked)
+    if loaded := _READ_AT.get(engine):
+        df.attrs["read_at"], df.attrs["ready_at"] = loaded
+    else:
+        df.attrs["read_at"] = asked
     return df
 
 

@@ -70,12 +70,12 @@ See [Read again when the data changes](../how-to/cache.md#read-again-when-the-da
 | With a `version`, for the first reader after new data | 3.9 s | 3.8 to 3.9 s | 12 | 1.0 s |
 | With a `version`, and prepared | 1.0 s | 0.9 to 1.0 s | 0 | 1.0 s |
 
-So a `version` alone does not help the first reader, and preparing takes away the time of the queries, whatever it is. The second that remains is the page itself.
+So a `version` alone does not help the first reader, and preparing takes away the time of these queries. The page was opened once its round had ended: before that, a reader waits for them. The second that remains is the page itself.
 
 The results kept under a version have 64 MB. Full, they took 76 MB of the process with 10,765 results of 200 rows, and 69 MB with 129 results of 20,000 rows (three columns).
 
 On 2027-01-02, one reader, with yamlboard 1.18 in development, Streamlit 1.69.0, PostgreSQL 16 and Chromium on the same cloud machine with 4 CPUs (Intel Xeon). A network between
-them adds its own time. The script, which needs a PostgreSQL of its own, is `uv run --extra postgres --group browser python tests/load/fresh.py`.
+them adds its own time. The script, which needs a PostgreSQL of its own, is `YAMLBOARD_TEST_PG_URL=… uv run --extra postgres --group browser python tests/load/fresh.py --rows 10000000`.
 
 ## What 1.12.0 changed
 

@@ -441,6 +441,7 @@ class Under:
     numbers: tuple[tuple[Any, int], ...]  # of each version, by what tells it from another (``versions``)
     seconds: int  # the most they are reused
     after: int = 0  # the reader's last refresh, in ns since the epoch: rows read before are not for them
+    from_ready: bool = False  # ``seconds`` count from when they are there, not asked for: a report on request, whose load can last longer
 
 
 @dataclass(frozen=True)

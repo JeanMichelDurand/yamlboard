@@ -1462,14 +1462,24 @@ def _result_key(by_time: Callable[..., Any], place: q.Place, *args: Any) -> str 
     return results.key(by_time.__name__, _where(place), *args, times.today(_zone(place)), time.gmtime()[:3])  # SQL can read the day
 
 
-def _under(place: q.Place, numbers: Mapping[Any, int], seconds: int, after: int) -> q.Place:
+def _under(place: q.Place, numbers: Mapping[Any, int], seconds: int, after: int, from_ready: bool = False) -> q.Place:
     """``place`` as a result under these versions asks for it: a joined report's rows are loaded under them as well."""
-    return place if isinstance(place, str) else replace(place, under=q.Under(tuple(numbers.items()), seconds, after))
+    return place if isinstance(place, str) else replace(place, under=q.Under(tuple(numbers.items()), seconds, after, from_ready))
 
 
 def _age(made: Any) -> float:
     """How old the rows are that a result was made from: a joined report's are loaded once for many."""
-    return max(0.0, time.time() - made.attrs.get("read_at", time.time())) if isinstance(made, pd.DataFrame) else 0.0
+    return _since(made, "read_at")
+
+
+def _ready(made: Any) -> float:
+    """The same, from when they were all there: for a report on request, whose time begins then. The load can be another statement's, as the
+    columns'."""
+    return _since(made, "ready_at")
+
+
+def _since(made: Any, when: str) -> float:
+    return max(0.0, time.time() - made.attrs.get(when, time.time())) if isinstance(made, pd.DataFrame) else 0.0
 
 
 def _reused(fn: Callable[..., T], by_time: Callable[..., T], place: q.Place, own: int | None, *args: Any) -> T:
@@ -1521,7 +1531,7 @@ def _on_request(fn: Callable[..., T], by_time: Callable[..., T], place: q.Place,
         raise on_request.NotRun(asked in found)
 
     def make() -> T:
-        made = fn(_under(place, numbers, seconds, 0) if known else _now(place, ttl, cache_key(own=own)), *args)
+        made = fn(_under(place, numbers, ttl, 0, True) if ttl else _now(place, 0, None), *args)
         if whole and isinstance(made, pd.DataFrame):
             made.attrs["versions"] = _numbers_by_source(place, numbers)
         return made
@@ -1530,7 +1540,7 @@ def _on_request(fn: Callable[..., T], by_time: Callable[..., T], place: q.Place,
     try:
         if key:
             made = KEPT.get(key, {}, seconds, 0, make, getattr(place, "timeout", None), from_end=True,
-                            **({} if isinstance(place, str) else {"age": _age}))
+                            **({} if isinstance(place, str) else {"age": _ready}))
         else:
             with running.asking(None):
                 made = make()
