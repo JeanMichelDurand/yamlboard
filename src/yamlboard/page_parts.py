@@ -29,10 +29,13 @@ def param_widget(p: Parameter, report: Report, values: Mapping[str, Any] | None 
     key = f"report_param:{report.id}:{p.name}"
     label = p.title + (" *" if p.required else "")
     try:  # the value last run on the Query page, where the bind may have had another type
-        tested = q.coerce(p.type, values.get(p.name))
+        tested = q.typed(p, values.get(p.name)) if p.multiple else q.coerce(p.type, values.get(p.name))
     except (TypeError, ValueError):
         tested = None
-    default = tested if tested is not None else q.coerce(p.type, p.default)
+    default = tested if tested is not None else q.typed(p, p.default) if p.multiple else q.coerce(p.type, p.default)
+    if p.multiple:
+        return st.multiselect(label, [str(v) for v in default or ()], default=[str(v) for v in default or ()], accept_new_options=True,
+                              placeholder=tr("Type a value, then Enter"), key=key)
     if p.type.temporal:
         starts = {r.start for r in report.ranges}
         today = times.today(report.time_zone)

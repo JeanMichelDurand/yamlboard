@@ -24,7 +24,7 @@ from yamlboard import refs, times
 from yamlboard.charts import PALETTE
 from yamlboard.dialects import Dialect
 from yamlboard.engine import dialect_of, run
-from yamlboard.query import Statement
+from yamlboard.query import Statement, expanded
 from yamlboard.schema import Aggregation, AggregationDef, FieldDef, FieldType, custom_measures, sql_binds
 
 PREVIEW_ROWS = 100
@@ -154,7 +154,7 @@ def preview(engine: Engine, sql: str, params: Mapping[str, Any] | None = None,
         raise ValueError(f"no value for :{', :'.join(sorted(missing))}")
     if not 0 < limit <= MAX_PREVIEW_ROWS:
         raise ValueError(f"limit must be between 1 and {MAX_PREVIEW_ROWS}")
-    stmt = Statement(preview_sql(sql, limit, engine), {k: v for k, v in params.items() if k in sql_binds(sql)})
+    stmt = Statement(*expanded(preview_sql(sql, limit, engine), {k: v for k, v in params.items() if k in sql_binds(sql)}))
     df = run(engine, stmt)
     if dialect_of(engine).name == "sqlite":
         df = df.copy(deep=False)  # pandas 2 keeps the columns already read, without what attrs gets later

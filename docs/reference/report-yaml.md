@@ -185,6 +185,7 @@ A value bound into the report's SQL as `:name`.
 | `default` | any | none | The value the board opens with |
 | `local_time` | boolean | `false` | A timestamp the SQL compares with a column that already holds the time of the board's `time_zone`, not UTC. Without a `time_zone`, no effect |
 | `choices` | [parameters[].choices, result_columns[].choices](#choices) | none | A list to pick its value from, searched as the reader types. Needs a `sql` of its own |
+| `multiple` | boolean | `false` | Several values of its `choices` may be picked, 1,000 at most. The SQL takes them as `IN (:name)` or `NOT IN (:name)`, and the parameter is `required`. Without `choices`, no effect |
 
 ## parameters[].choices, result_columns[].choices {#choices}
 

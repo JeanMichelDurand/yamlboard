@@ -571,6 +571,9 @@ class Parameter(_Clocked):
         "A timestamp the SQL compares with a column that already holds the time of the board's `time_zone`, not UTC. "
         "Without a `time_zone`, no effect"))
     choices: ChoicesDef | None = F(None, description="A list to pick its value from, searched as the reader types. Needs a `sql` of its own")
+    multiple: bool = F(False, description=(
+        "Several values of its `choices` may be picked, 1,000 at most. The SQL takes them as `IN (:name)` or `NOT IN (:name)`, and the parameter "
+        "is `required`. Without `choices`, no effect"))
 
     @field_validator("type", mode="before")
     @classmethod
@@ -582,10 +585,17 @@ class Parameter(_Clocked):
     def _choices(cls, v: Any) -> Any:
         return ChoicesDef.read(v) or None  # an empty one has no `sql`
 
+    @field_validator("multiple", mode="before")
+    @classmethod
+    def _multiple(cls, v: Any) -> Any:
+        return v is True  # before 1.18, the key was ignored, whatever it held
+
     @model_validator(mode="after")
     def _timed(self) -> Parameter:
         if self.local_time and self.type is not FieldType.TIMESTAMP:
             raise ValueError(Said(f"parameter {self.name!r}: `local_time` needs a timestamp, not {self.type.value}", ("local_time",)))
+        if self.multiple and not self.choices:
+            self.__dict__["multiple"] = False
         return self
 
     @property
@@ -1269,7 +1279,7 @@ def sql_binds(sql: str) -> set[str]:
 # Row-level security: ``:reader_<name>`` binds the signed-in reader's values (access.yml ``reader``), a list, and
 # only as ``IN (:reader_x)`` or ``NOT IN (:reader_x)``: the query builder expands it into one bind per value.
 READER_PREFIX = "reader_"
-_READER_IN = re.compile(r"\bIN\s*\(\s*:(reader_\w+)\s*\)", re.IGNORECASE)
+_LIST_IN = re.compile(r"\bIN\s*\(\s*:(\w+)\s*\)", re.IGNORECASE)
 
 
 # What each database calls its clock, on the SQL without its texts and comments.
@@ -1291,12 +1301,15 @@ def reader_binds(sql: str) -> list[str]:
                               if b.startswith(READER_PREFIX)))
 
 
-def _reader_outside_in(sql: str) -> list[str]:
-    """The reader binds ``sql`` uses other than as ``IN (:reader_x)``."""
+def _outside_in(sql: str) -> list[str]:
+    """The binds ``sql`` uses other than as ``IN (:x)``."""
     code = _LITERALS.sub(" ", sn.scanned(sql))
-    used = [b for b in _BIND.findall(code) if b.startswith(READER_PREFIX)]
-    inside = _READER_IN.findall(code)
+    used, inside = _BIND.findall(code), _LIST_IN.findall(code)
     return sorted({b for b in used if used.count(b) > inside.count(b)})
+
+
+def _reader_outside_in(sql: str) -> list[str]:
+    return [b for b in _outside_in(sql) if b.startswith(READER_PREFIX)]
 
 
 def unused(report: Report, data: Any) -> list[Said]:
@@ -1310,6 +1323,8 @@ def unused(report: Report, data: Any) -> list[Said]:
         for i, (raw, item) in enumerate(zip(data[key] or (), items, strict=False) if key else ()):
             if item.choices is None and isinstance(raw, dict) and raw.get("choices") is not None:
                 out.append(Said(f"{kind} {item.name!r}: choices is not used: it is not a list to search", (key, i, "choices")))
+            if kind == "parameter" and isinstance(raw, dict) and raw.get("multiple") and not item.multiple:
+                out.append(Said(f"{kind} {item.name!r}: multiple is not used: it is `true`, on a parameter that has `choices`", (key, i, "multiple")))
     return out
 
 
@@ -1357,10 +1372,11 @@ def _choices_problems(report: Report) -> list[str]:
                 wrong(f"{name!r} is searched but not shown: a reader could guess what it holds. Add it to `show`", "search", allowed=c.shown)
         if report.sources and c.datasource is None:
             wrong("the report joins several `sources`: name the `datasource` of this `sql`", "sql")
-        others = [f.name for f in fields.values() if f.filterable and f.name != item.name] if on_field else [n for n in params if n != item.name]
+        others = [f.name for f in fields.values() if f.filterable and f.name != item.name] if on_field else [
+            n for n in params if n != item.name and n not in ranged]
         for column, name in c.narrowed_by.items():
             if name not in others:
-                wrong(f"{name!r} is not another {'filterable field' if on_field else 'parameter'} of the report", "narrowed_by", allowed=others)
+                wrong(f"{name!r} is not another {'filterable field' if on_field else 'parameter'} of the report" + (", or is the end of a range" if name in ranged else ""), "narrowed_by", allowed=others)
             elif column == c.value:
                 wrong(f"{column!r} is the value to choose: another column narrows the list", "narrowed_by")
         if stray := sorted(b for b in sql_binds(c.sql) if not b.startswith(READER_PREFIX)):
@@ -1853,6 +1869,15 @@ class Report(_Model):
             if outside := _reader_outside_in(sql):
                 problems.append(Said(f"{where}reader values are lists, used only as IN (:{outside[0]}) or NOT IN (…): "
                                      f"{', '.join(':' + b for b in outside)}", at))
+            problems += [Said(f"{where}parameter {b!r} is `multiple`, a list: write it IN (:{b}) or NOT IN (:{b})", at)
+                         for b in _outside_in(sql) if b in by_name and by_name[b].multiple]
+        for p in self.parameters:
+            if p.multiple and not p.required:
+                problems.append(Said(f"parameter {p.name!r}: `multiple` needs `required: true`: with no value, the SQL would keep no row, which reads "
+                                     "as an empty report. For a list that may be left empty, use a field's filter", (*self.place_of(p), "multiple")))
+            for n, s in self.sources.items():
+                if p.multiple and s.request and p.name in s.request.parameters:
+                    problems.append(Said(f"sources.{n}.request: parameter {p.name!r} is `multiple`, and a request takes one value", ("sources", n, "request")))
         if used - params:
             where = "sql or a request" if any(s.request for s in self.sources.values()) else "sql"
             problems.append(Said(f"{where} uses undeclared parameters: {', '.join(sorted(used - params))}",

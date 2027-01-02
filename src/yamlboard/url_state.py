@@ -5,7 +5,7 @@ The keys are the session-state keys of the same settings, so the browser's store
 
 - ``<rid>:filters``: the filters as JSON, ``[{"field": ..., "op": ..., "values": [...]}]`` (``settings.filter_entries``);
 - ``<rid>:period:<start>``: a range's period by name (``last_7_days``, ``custom``);
-- ``<rid>:param:<name>``: a parameter's value as text, ISO-8601 for dates. Only a value that differs from the
+- ``<rid>:param:<name>``: a parameter's value as text, ISO-8601 for dates, several as a JSON list. Only a value that differs from the
   report's default is written.
 
 A value the report does not allow now (a field gone, a value not of its type, an unknown period) is left out, and
@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 from yamlboard import query as q
 from yamlboard import settings, times
 from yamlboard.i18n import tr
-from yamlboard.schema import FieldType, Grain, Report
+from yamlboard.schema import FieldType, Grain, Parameter, Report
 
 if TYPE_CHECKING:
     from yamlboard.dashboards import Settings, Variable
@@ -97,6 +97,12 @@ def _param(ftype: FieldType, text: str) -> Any:
     return value
 
 
+def _params(p: Parameter, text: str) -> tuple[Any, ...]:
+    if (values := q.typed(p, text)) is None:
+        raise ValueError("empty")
+    return values
+
+
 def read(report: Report, query: Mapping[str, str]) -> Link:
     """The settings ``query`` (the page's query parameters) gives ``report``, each checked against it."""
     rid, link = report.id, Link()
@@ -118,13 +124,15 @@ def read(report: Report, query: Mapping[str, str]) -> Link:
         if (text := query.get(param_key(rid, p.name))) is None:
             continue
         try:
-            link.params[p.name] = _param(p.type, text)
+            link.params[p.name] = _params(p, text) if p.multiple else _param(p.type, text)
         except (TypeError, ValueError):
             link.skipped.append(tr("{parameter}: {value} is not a valid {type}", parameter=p.title, value=repr(text), type=q.type_name(p.type)))
     return link
 
 
 def _text(value: Any) -> str:
+    if isinstance(value, tuple):
+        return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
     if isinstance(value, bool):
         return "true" if value else "false"
     return str(times.iso(value))

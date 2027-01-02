@@ -25,9 +25,11 @@
   before 1.64 and in yamlboard lite. Someone who types fast costs the database up to
   3.6 searches a word. The metrics count these searches apart, in `yamlboard_searches_total`. `validate`, `check`, `test` and `yamlboard mcp` check the list, and `yamlboard changes` tells it as something people
   can read. See `docs/how-to/search-a-long-list.md`, which has the indexes to create on PostgreSQL.
-- `choices` on a parameter is checked in the same way, but **the page does not show it yet**. A `choices` of an older report that holds something else
-  is still ignored, and `validate` warns. An empty one, `choices: {}`, on a field that is `filterable`, a text or a whole number, is the new key: its
-  filter now has the search box.
+- **A parameter's value is searched in the same way**, for a query that needs it, with `choices` and a `sql` of its own. `multiple: true` takes several:
+  the SQL writes `IN (:name)`, each value is bound apart, and the parameter is `required`. What is ticked applies with *Run*. In an address and with
+  `-p`, several are a JSON list.
+- A `choices` of an older report that holds something else is still ignored, and so is a `multiple` without `choices`; `validate` warns. An empty one, `choices: {}`, on a field that is `filterable`, a
+  text or a whole number, is the new key: its filter now has the search box.
 
 ### Changed
 - **On a dashboard, the charts on screen are drawn first.** With the results in the cache, the page sends the charts of one screen, leaves the browser

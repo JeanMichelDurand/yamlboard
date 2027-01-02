@@ -2803,6 +2803,20 @@
           "default": null,
           "description": "A list to pick its value from, searched as the reader types. Needs a `sql` of its own"
         },
+        "multiple": {
+          "default": false,
+          "description": "Several values of its `choices` may be picked, 1,000 at most. The SQL takes them as `IN (:name)` or `NOT IN (:name)`, and the parameter is `required`. Without `choices`, no effect",
+          "maximum": 1,
+          "minimum": 0,
+          "pattern": "^([Tt][Rr][Uu][Ee]|[Ff][Aa][Ll][Ss][Ee]|[Yy][Ee][Ss]|[Nn][Oo]|[Oo][Nn]|[Oo][Ff][Ff]|[Tt]|[Ff]|[Yy]|[Nn]|1|0)$",
+          "patternErrorMessage": "Write true or false",
+          "title": "Multiple",
+          "type": [
+            "boolean",
+            "string",
+            "integer"
+          ]
+        },
         "mapping": {
           "description": "The older name of `name`",
           "doNotSuggest": true

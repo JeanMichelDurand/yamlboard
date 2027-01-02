@@ -1,4 +1,4 @@
-"""The box where a reader searches a long list and ticks values from it: a filter's (``choices.py`` is its SQL).
+"""The box where a reader searches a long list and ticks values from it: a filter's, a parameter's (``choices.py`` is its SQL).
 
 What is typed is sent after a pause by ``st.text_input(live=…)``, from Streamlit 1.64 on; no other widget sends it, and before 1.64, so
 in lite, the box searches on Enter and says so (tried on 1.61, 1.64 and 1.69, 2027-01-02). The search reruns alone, as a fragment; a tick
@@ -146,15 +146,15 @@ def _key(value: Any) -> str:
     return hashlib.sha256(repr(value).encode("utf-8", "surrogatepass")).hexdigest()[:16]
 
 
-def pick(box: Box, key: str, chosen: Sequence[Any]) -> list[Any]:
+def pick(box: Box, key: str, chosen: Sequence[Any], one: bool = False) -> list[Any]:
     """The box, its choices, and what is ticked under them; the values ticked. ``chosen``: those at first. ``key`` starts the key of all
-    its widgets."""
+    its widgets. ``one``: a tick takes the place of the one before."""
     state: MutableMapping[str, Any] = st.session_state
     held: list[Any] = state.setdefault(f"{key}:chosen", list(chosen))
 
     def tick(value: Any, at: str) -> None:
         if state[at] and value not in held:
-            held.append(value)
+            held[:] = [value] if one else [*held, value]
         elif not state[at] and value in held:
             held.remove(value)
         state[f"{key}:ticked"] = True
