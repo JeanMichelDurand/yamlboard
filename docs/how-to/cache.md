@@ -143,7 +143,8 @@ write `--hints 0.0.0.0:9465`:
 - On Kubernetes, add the port to the container and to a Service of its own, never to the Ingress or the load balancer that the readers use.
 - With several replicas, a call reaches one. The others see the change at their next look: call each of them, or keep `every` short.
 
-An accepted call is in the log, with the address it came from. The [metrics](metrics.md) count the accepted and the refused ones.
+Accepted and refused calls are in the log, one line a second at most for each, with the address they came from and never the token that was sent. The
+[metrics](metrics.md) count them. One address has 4 calls at once at most, of 16 in all. Behind a proxy, all the calls come from the proxy's address.
 
 ### Pages ready before anybody opens them
 
@@ -184,7 +185,8 @@ When several readers ask for the same result, its query runs once and the others
 - Each replica looks for itself. At `every: 10s`, that is at most 8,640 small queries a day, and none once nobody has read one of the reports
   for 10 minutes, unless it is for a page that the board prepares.
 - **A warehouse that bills its running time** can be kept awake by a look every few seconds: write `every: 1h` there, and
-  [let the job call](#let-the-job-that-loads-the-data-call). What a look costs on Snowflake,
+  [let the job call](#let-the-job-that-loads-the-data-call). Whoever has the token can have the versions in use looked at once a second, which is the cost that
+  `every: 1h` avoids: if the token leaks, change it. What a look costs on Snowflake,
   BigQuery or Databricks was not tried.
 - The looks are not in the run log. They are in the [metrics](metrics.md).
 

@@ -595,16 +595,20 @@ def test_two_questions_never_have_one_key(one, other):
     assert results.key(one) and results.key(one) == results.key(one) != results.key(other)
 
 
-def test_a_value_of_another_type_is_not_kept(data, looks):
+def test_a_value_of_another_type_is_not_kept(data, looks, monkeypatch):
     """``repr`` cuts the middle of an array: two would have had one key."""
     import numpy as np
 
+    said = []
     a, b = np.zeros(5000), np.zeros(5000)
     b[2500] = 1
     assert repr(a) == repr(b) and results.key(a) is results.key({"x": [b]}) is results.key(object()) is None
+    monkeypatch.setattr(results.log, "debug", lambda text, *values: said.append(text % values))
     known(data, looks)
     runs = [data.fetch(sql="select 1 as n where :x is not null", binds={"x": UUID(int=1)}).attrs["run_id"] for _ in range(2)]
     assert runs[0] != runs[1] and not board.KEPT._kept
+    assert said[-1] == "a result is not kept: a value of the type UUID has no exact text"
+    assert results.key([1, "a"]) == results.key((1, "a")) != results.key([1, ["a"]])
 
 
 def waiting(store, make, n=1, **more):

@@ -180,6 +180,18 @@ def test_silent_callers_do_not_take_all_the_threads(at, looked, monkeypatch):
     assert status(answer) == 204, "and it answers again once they are gone"
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="only there is all of 127.0.0.0/8 this machine")
+def test_one_address_does_not_take_the_room_of_the_others(at, looked):
+    silent = [socket.create_connection(("127.0.0.1", at), timeout=10) for _ in range(hints.AT_ONCE)]
+    time.sleep(0.2)
+    assert sum("process_request_thread" in t.name for t in threading.enumerate()) == hints.EACH
+    with socket.create_connection(("127.0.0.1", at), timeout=10, source_address=("127.0.0.2", 0)) as s:
+        s.sendall(f"POST /look HTTP/1.1\r\nAuthorization: Bearer {TOKEN}\r\n\r\n".encode())
+        assert b" 204 " in s.recv(100)
+    for s in silent:
+        s.close()
+
+
 # --- a flood -----------------------------------------------------------------------------------------------------------
 
 
@@ -203,7 +215,28 @@ def test_a_flood_is_a_look_a_second_and_a_line_a_second(monkeypatch, caplog):
         clock[0] += 0.01
     assert len(asked) <= 1 + 11
     lines = [r.getMessage() for r in caplog.records]
-    assert 10 <= len(lines) <= 11 and all("10.0.0.9" in x and TOKEN not in x for x in lines) and " more calls" in lines[1]
+    assert 10 <= len(lines) <= 11 and all("10.0.0.9" in x and TOKEN not in x for x in lines) and " more since the last line" in lines[1]
+
+
+def test_refused_calls_are_a_line_a_second_without_what_they_sent(monkeypatch, caplog):
+    caplog.set_level(logging.INFO, "yamlboard")
+    monkeypatch.setenv(hints.TOKEN_VAR, TOKEN)
+    clock = [1000.0]
+    calls = hints._Calls(clock=lambda: clock[0])
+    for _ in range(12):
+        assert hints.answer(f"POST /look HTTP/1.1\r\nAuthorization: Bearer {NEXT}".encode(), calls, "10.0.0.9") == 401
+        clock[0] += 0.25
+    calls.told(hints.ACCEPTED, "10.0.0.8")
+    *lines, accepted = [r.getMessage() for r in caplog.records]
+    assert len(lines) == 3 and NEXT not in caplog.text
+    assert lines[1].startswith("hint from 10.0.0.9: refused") and lines[1].endswith("(3 more since the last line)")
+    assert accepted == "hint from 10.0.0.8: looking at the versions in use", "each kind has its own line"
+
+
+def test_an_error_of_ours_is_said_once_by_its_type(at, monkeypatch, caplog):
+    monkeypatch.setattr(hints, "_look", lambda: {}[TOKEN])
+    assert [post(at), post(at)] == ["", ""]
+    assert caplog.text.count("hints: a call failed: KeyError") == 1 and TOKEN not in caplog.text
 
 
 def test_before_any_page_a_call_is_accepted(monkeypatch):

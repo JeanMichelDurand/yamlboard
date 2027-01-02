@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import logging
 import pickle
 import threading
 import time
@@ -22,8 +23,10 @@ from datetime import time as day_time
 from decimal import Decimal
 from typing import Any
 
+from yamlboard import logs
 from yamlboard.engine import SourceError, TimeLimit, abandoned_when
 
+log = logging.getLogger(logs.LOGGER)
 Numbers = Mapping[Any, int]  # of each version a result depends on
 
 
@@ -66,11 +69,12 @@ def _whole(v: Any) -> str:
 
 
 def key(*parts: Any) -> str | None:
-    """What was asked, by its exact text and types: 1 is not True, and two equal days are one. None: it holds a value of another type,
-    and its result is not kept."""
+    """What was asked, by its exact text and types: 1 is not True, and two equal days are one. A list and a tuple of the same values share
+    a key: no database is asked another thing by one than by the other. None: it holds a value of another type, and its result is not kept."""
     try:
         return hashlib.sha256(_whole(parts).encode("utf-8", "surrogatepass")).hexdigest()
-    except _Unknown:
+    except _Unknown as e:
+        log.debug("a result is not kept: a value of the type %s has no exact text", e)
         return None
 
 

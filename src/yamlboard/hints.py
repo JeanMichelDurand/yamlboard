@@ -17,6 +17,7 @@ import socket
 import sys
 import threading
 import time
+from collections import Counter
 from collections.abc import Callable
 from contextlib import suppress
 from socketserver import BaseRequestHandler, ThreadingTCPServer
@@ -31,7 +32,8 @@ MAX_TOKENS = 2  # the one in use and the next one
 MAX_HEAD = 8192  # bytes of a request's first line and headers
 SECONDS = 5.0  # for all of them to come
 AT_ONCE = 16  # requests: the others are closed without an answer
-LOGGED = 1.0  # seconds between two lines of the log on accepted calls
+EACH = 4  # of them from one address, so that one caller does not take the room of the others
+LOGGED = 1.0  # seconds between two lines of the log on accepted calls, and on refused ones
 log = logging.getLogger(logs.LOGGER)
 
 ACCEPTED, REFUSED, INVALID = OUTCOMES = ("accepted", "refused", "invalid")  # the token was wrong; it was no such request
@@ -82,22 +84,36 @@ class _Calls:
     def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
         self._lock, self._clock = threading.Lock(), clock
         self.counts = dict.fromkeys(OUTCOMES, 0)
-        self._said: float | None = None
-        self._unsaid = 0
+        self._said: dict[str, float] = {}  # by outcome: when its last line was written, and the calls since
+        self._unsaid = dict.fromkeys(OUTCOMES, 0)
         self._broken = ""
+        self._failed: set[str] = set()
 
     def count(self, outcome: str) -> None:
         with self._lock:
             self.counts[outcome] += 1
 
-    def accepted(self, caller: str) -> None:
+    def told(self, outcome: str, caller: str) -> None:
+        """A line for a call ``ACCEPTED`` or ``REFUSED``, one a second at most for each. Never what it sent."""
         with self._lock:
             now = self._clock()
-            if self._said is not None and now - self._said < LOGGED:
-                self._unsaid += 1
+            if outcome in self._said and now - self._said[outcome] < LOGGED:
+                self._unsaid[outcome] += 1
                 return
-            more, self._said, self._unsaid = self._unsaid, now, 0
-        log.info("hint from %s: looking at the versions in use%s", caller, f" ({more} more calls since the last line)" if more else "")
+            more, self._said[outcome], self._unsaid[outcome] = self._unsaid[outcome], now, 0
+        also = f" ({more} more since the last line)" if more else ""
+        if outcome == ACCEPTED:
+            log.info("hint from %s: looking at the versions in use%s", caller, also)
+        else:
+            log.warning("hint from %s: refused, its token is not the board's%s", caller, also)
+
+    def failed(self, why: str) -> None:
+        """An error of ours, by its type."""
+        with self._lock:
+            new = why not in self._failed
+            self._failed.add(why)
+        if new:
+            log.error("hints: a call failed: %s", why)
 
     def unreadable(self, why: str) -> None:
         with self._lock:
@@ -142,10 +158,11 @@ def answer(head: bytes, calls: _Calls, caller: str) -> int:
         right |= hmac.compare_digest(sent, t.encode())
     if not right:
         calls.count(REFUSED)
+        calls.told(REFUSED, caller)
         return 401
     calls.count(ACCEPTED)
     _look()
-    calls.accepted(caller)
+    calls.told(ACCEPTED, caller)
     return 204
 
 
@@ -172,7 +189,14 @@ def _head(sock: socket.socket) -> bytes | int:
 def serve(host: str, port: int) -> Callable[[], None]:
     """Answer on ``host`` and ``port`` from a thread; what stops it. ``OSError``: the address cannot be listened on. ``TokenError``."""
     tokens()
-    calls, room = _Calls(), threading.BoundedSemaphore(AT_ONCE)
+    calls, lock = _Calls(), threading.Lock()
+    inside: Counter[str] = Counter()  # the requests being read, by address
+
+    def leave(caller: str) -> None:
+        with lock:
+            inside[caller] -= 1
+            if not inside[caller]:
+                del inside[caller]
 
     class Handler(BaseRequestHandler):
         def handle(self) -> None:
@@ -199,25 +223,30 @@ def serve(host: str, port: int) -> Callable[[], None]:
         allow_reuse_address = os.name != "nt"  # on Windows it would share a port in use
         daemon_threads = True
 
-        def process_request(self, request: socket.socket, client_address: object) -> None:  # type: ignore[override]
-            if room.acquire(blocking=False):
+        def process_request(self, request: socket.socket, client_address: tuple[str, int]) -> None:  # type: ignore[override]
+            with lock:
+                if room := inside.total() < AT_ONCE and inside[client_address[0]] < EACH:
+                    inside[client_address[0]] += 1
+            if room:
                 try:
-                    super().process_request(request, client_address)  # type: ignore[arg-type]
+                    super().process_request(request, client_address)
                 except BaseException:  # no thread could start
-                    room.release()
+                    leave(client_address[0])
                     raise
             else:
                 calls.count(INVALID)
                 self.shutdown_request(request)
 
-        def process_request_thread(self, request: socket.socket, client_address: object) -> None:  # type: ignore[override]
+        def process_request_thread(self, request: socket.socket, client_address: tuple[str, int]) -> None:  # type: ignore[override]
             try:
-                super().process_request_thread(request, client_address)  # type: ignore[arg-type]
+                super().process_request_thread(request, client_address)
             finally:
-                room.release()
+                leave(client_address[0])
 
         def handle_error(self, *_args: object) -> None:
-            """A client that went away: not a traceback on stderr."""
+            """No traceback on stderr: a client that went away says nothing, another error its type, once."""
+            if not isinstance(e := sys.exc_info()[1], OSError):
+                calls.failed(type(e).__name__)
 
     global _serving
     server = Server((host, port), Handler)
