@@ -213,7 +213,7 @@ def test_a_field_s_own_values(board_for):
 def test_a_label_is_read_as_it_is(board_for):
     at = typed(opened(board_for()), "[9]")
     assert listed(at) == [r"\*Pump\* \[9\] · P9 · bar"]
-    assert as_label("SITE05/A_1.7 :red[x]") == r"SITE05/A_1.7 \:red\[x\]"
+    assert as_label("SITE05/A_1.7 :red[x]") == "SITE05/A_1.7 :\u2060red\\[x\\]"
 
 
 def test_the_log_and_the_audit_trail_never_hold_what_is_typed(folder, board_for, caplog, tmp_path, monkeypatch):
@@ -260,6 +260,21 @@ def test_a_list_that_is_not_one_query_is_never_sent(folder, board_for, asked, ke
     assert not asked
     with duckdb.connect(str(folder / "shop.duckdb")) as con:
         assert con.execute("select count(*) from point").fetchone()[0] == 11
+
+
+def test_a_joined_report_s_own_values_have_the_time_of_a_search(folder, board_for, monkeypatch):
+    """Not its sources' load, which the page waits for as well."""
+    from yamlboard import board, sources
+    from yamlboard.engine import _AT_MOST
+
+    write(folder, None, sql="select customer, site, area, point, value from m", datasource=None, sources={"m": {"datasource": "shop", "sql": SQL}},
+          result_columns=[{"name": "customer", "filterable": True, "choices": {}}, {"name": "area", "filterable": True, "groupable": True}])
+    at, seen, real, load = opened(board_for(), "customer"), [], board.run, sources._load_source
+    monkeypatch.setattr(board, "run", lambda engine, stmt: seen.append(_AT_MOST.get()) or real(engine, stmt))
+    monkeypatch.setattr(sources, "_load_source", lambda *a: seen.append(("load", _AT_MOST.get())) or load(*a))
+    sources.forget()
+    assert listed(typed(at, "ana p7", "r:new:customer")) == ["Ana P7"]
+    assert seen == [("load", None), board.SEARCH_SECONDS]
 
 
 def test_a_reader_shut_out_searches_no_more(folder, board_for, asked, rerun_fragment):

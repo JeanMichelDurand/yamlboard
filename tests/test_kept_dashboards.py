@@ -159,7 +159,7 @@ def test_an_editor_shares_and_stops(page):
     click(at, "dashboard:share")
     assert at.selectbox(key="dashboard").value == "Team (shared)" and "shared with everyone" in text(at)
     seen = page(store, BEN, show="Team (shared)")
-    assert "Shared by ana@example.com" in text(seen) and not {"dashboard:share", "dashboard:delete"} & keys(seen)
+    assert "Shared by ana@\u2060example.com" in text(seen) and not {"dashboard:share", "dashboard:delete"} & keys(seen)
     click(at, "dashboard:share")
     assert "Team (shared)" not in names(page(store, BEN)) and at.selectbox(key="dashboard").value == "Team (personal)"
 

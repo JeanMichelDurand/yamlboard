@@ -56,6 +56,7 @@ from yamlboard.engine import (
     LimitedUrl,
     TimeLimit,
     Workspace,
+    at_most,
     columns_for,
     every_row,
     reader_text,
@@ -1318,7 +1319,15 @@ SEARCH_SECONDS = 5  # the most a search of a list may take, unless its datasourc
 
 
 def _searched(place: q.Place, sql: str, binds: dict[str, Any], slot: tuple[int, int]) -> pd.DataFrame:
-    return _query(place, sql, binds)  # of its own name, so a cache of its own: searches do not push the reports' results out
+    return _search(place, sql, binds)  # of its own name, so a cache of its own: searches do not push the reports' results out
+
+
+def _search(place: q.Place, sql: str, binds: dict[str, Any]) -> pd.DataFrame:
+    if isinstance(place, q.Joined):
+        engine_at(place)  # its sources are loaded for the page as well: not in a search's time
+        with at_most(SEARCH_SECONDS):
+            return _query(place, sql, binds)
+    return _query(place, sql, binds)  # its URL has the limit
 
 
 def search(place: q.Place, sql: str, binds: dict[str, Any], about: str, ttl: int | None = None, datasource: str | None = None) -> pd.DataFrame:
@@ -1331,7 +1340,7 @@ def search(place: q.Place, sql: str, binds: dict[str, Any], about: str, ttl: int
     with waited(replaced=True), logged_reader(), logs.context(searched=about), metrics.source(datasource) if datasource else contextlib.nullcontext(), logs.watch_runs() as fresh:
         try:
             with running.asking(None if slot is None else ("search", place, sql, binds, slot)):
-                df = (_query(place, sql, binds) if slot is None
+                df = (_search(place, sql, binds) if slot is None
                       else cached(_searched, cache_ttl(own=ttl))(place, sql, binds, slot))
         except Cancelled:  # by what was typed since
             raise

@@ -42,7 +42,8 @@ _QUESTION: ContextVar[_Question | None] = ContextVar("yamlboard_question", defau
 
 class Handle:
     """A statement that is running, and how to stop it. ``stop`` and ``end`` exclude each other: once a statement has ended, its
-    connection is someone else's, and no stop reaches it."""
+    connection is someone else's, and no stop reaches it. So one that ends while its stop is on the way is held until that is sent: 5 s at most
+    on PostgreSQL."""
 
     def __init__(self, stop: Callable[[], Any]) -> None:
         self._stop, self._lock, self._ended, self.sent = stop, threading.Lock(), threading.Event(), False

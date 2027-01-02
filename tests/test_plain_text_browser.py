@@ -100,6 +100,29 @@ def test_no_value_makes_a_link_or_an_image(tmp_path):
         assert _outside(page) == [] and not [u for u in asked if "e.example" in u]
 
 
+AS_WRITTEN = ["write to ana.b@mail.example now", ":material/delete: x", ":red[red] x", ":streamlit: x", ":smile: x", "at 10:30:15 :100: :+1:", "S1:B2", "a -> b <- c >= d <= e <-> f -- g",
+              "-> x", "**b** _i_ a_b `c` $x$ ~~s~~", "1. a", "- a", "# a", "[9]", "<b>h</b> &amp; &lt;"]
+
+
+def test_a_value_reads_as_it_is_written(tmp_path):
+    """Streamlit replaces some of these after the escapes are read: two values could look alike."""
+    (tmp_path / "page.py").write_text(f"""import streamlit as st
+from yamlboard.plain_text import as_label, as_text
+for v in {AS_WRITTEN!r}:
+    st.checkbox(as_label(v), key=v)
+    st.caption(as_text(v))
+st.write("the end")
+""")
+    with _served(["streamlit", "run", str(tmp_path / "page.py")], tmp_path / "log") as url, _page() as (page, _):
+        page.goto(url)
+        page.get_by_text("the end").wait_for(timeout=60_000)
+        for place in ("stCheckbox", "stCaptionContainer"):
+            shown = page.locator(f"[data-testid={place}]")
+            shown.nth(len(AS_WRITTEN) - 1).wait_for(timeout=30_000)  # each kind of widget loads its own script
+            assert [t.replace("\u2060", "").strip() for t in shown.all_inner_texts()] == AS_WRITTEN
+            assert not shown.locator("a, img, strong, em, code, del, li, h1, .katex").count()
+
+
 @pytest.mark.parametrize("advanced", [False, True])
 def test_an_address_puts_no_link_or_image_on_a_report(tmp_path, advanced):
     region = {"field": "region", "op": "in", "values": [IMAGE, LINK, BARE]}

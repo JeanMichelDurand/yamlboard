@@ -11,9 +11,12 @@
   before 1.64 and in yamlboard lite. `validate`, `check`, `test` and `yamlboard mcp` check the list, and `yamlboard changes` tells it as something people
   can read. See `docs/how-to/search-a-long-list.md`, which has the indexes to create on PostgreSQL.
 - `choices` on a parameter is checked in the same way, but **the page does not show it yet**. A `choices` of an older report that holds something else
-  is still ignored, and `validate` warns.
+  is still ignored, and `validate` warns. An empty one, `choices: {}`, on a field that is `filterable`, a text or a whole number, is the new key: its
+  filter now has the search box.
 
 ### Fixed
+- A value or a name of the data is shown as it is written where it was replaced: an email address made a link, and `:material/delete:`, `:smile:`,
+  `->` or `--` a picture or another sign. An address copied from such a text holds a character that does not show, after its `@`.
 - PostgreSQL: a `prepare_threshold` in a datasource's address made every query fail. It is read now.
 
 ## 1.17.0 (2027-01-02)

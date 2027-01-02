@@ -656,6 +656,20 @@ def limit_statements(engine: Engine, seconds: int) -> None:
     _LIMITS[engine] = seconds
 
 
+_AT_MOST: ContextVar[int | None] = ContextVar("yamlboard_at_most", default=None)
+
+
+@contextmanager
+def at_most(seconds: int) -> Iterator[None]:
+    """The statements of the block are stopped past ``seconds``, or their engine's limit if it is shorter. For an engine that others use, and
+    whose database takes a limit for each statement: for one told when it connects, ``LimitedUrl``."""
+    token = _AT_MOST.set(seconds)
+    try:
+        yield
+    finally:
+        _AT_MOST.reset(token)
+
+
 @contextmanager
 def _limited(con: Connection, dialect: Dialect, binds: Mapping[str, Any]) -> Iterator[None]:
     """The statements of the block, stopped at the engine's limit, if it has one: ``TimeLimit``. The time is the
@@ -663,7 +677,7 @@ def _limited(con: Connection, dialect: Dialect, binds: Mapping[str, Any]) -> Ite
 
     A connection that was stopped is closed, not pooled: it may be unusable, and an interrupt that came just after its
     statement ended would stop its next one."""
-    if not (seconds := _LIMITS.get(con.engine)):
+    if not (seconds := min(filter(None, (_LIMITS.get(con.engine), _AT_MOST.get())), default=None)):
         yield
         return
     timer, stopped = None, threading.Event()
