@@ -89,7 +89,7 @@ sources:
 
 - All the sources are loaded again when the version of one of them changes.
 - **Give a version to every source.** What a source without one reads could change unseen, so the whole report is then kept for the board's `--cache-ttl` at
-  most, 10 minutes by default, whatever its `cache` says. An API has no version. `version: off` on a source takes it out of its datasource's; on the report, it takes out all of them.
+  most, 10 minutes by default. **A longer `cache` then has no effect**, and `yamlboard validate` says so. An API has no version. `version: off` on a source takes it out of its datasource's; on the report, it takes out all of them.
 - The page says the age of the oldest data, when each source gives its `data_at`.
 - The rows stay in the board's memory for as long as they are used: 300 MB at most for all of these reports, beside the 64 MB of the results.
 

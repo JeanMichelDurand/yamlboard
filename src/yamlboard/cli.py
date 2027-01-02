@@ -275,7 +275,7 @@ def _version_problems(report: Report, datasources: Mapping[str, Any], text: str 
     from yamlboard import choices, one_statement, yaml_text
     from yamlboard.engine import in_memory, url_dialect
     from yamlboard.said import Said
-    from yamlboard.schema import NO_VERSION, reads_clock, version_of
+    from yamlboard.schema import CACHE_TTL, NO_VERSION, reads_clock, version_of
 
     whose = f"report {report.id!r}"
     if text is None and Path(report.path).is_file():
@@ -299,6 +299,10 @@ def _version_problems(report: Report, datasources: Mapping[str, Any], text: str 
     versioned = [(f"{where}sql", sql, (*at, "sql")) for where, at, own, url, sql in read if own is not NO_VERSION and (own or getattr(url, "version", None))]
     if versioned and report.sources:
         versioned.append(("sql", report.sql, ("sql",)))
+        without = [at for _, at, own, url, _ in read if own is NO_VERSION or not (own or getattr(url, "version", None))]
+        if without and (report.cache or 0) > CACHE_TTL:
+            notes.append(Said(f"{whose}: its source {without[0][1]!r} has no `version`, so its `cache` is not what readers get: all of its rows are kept "
+                              "for the board's `--cache-ttl` at most, 10 minutes by default", without[0]))
     if versioned:
         versioned += [(f"the sql of the choices of {f.name!r}", f.choices.sql, (*report.place_of(f), "choices", "sql"))
                       for f in report.fields if f.choices and f.choices.sql and not choices.apart(report, f)]

@@ -370,6 +370,16 @@ def test_validate(data, capsys, more, code, said):
     assert said or "reads the clock" not in found.err, "without a version, its cache says how long"
 
 
+def test_validate_says_when_the_cache_is_not_what_readers_get(data, capsys):
+    def said(**more):
+        data.both(**more)
+        assert cli.main(["validate", str(data.root)]) == 0
+        return "its source 't' has no `version`, so its `cache` is not what readers get" in capsys.readouterr().err
+
+    assert said(t={}) and said(t={"version": "off"})
+    assert not said() and not said(t={}, cache="10m") and not said(t={}, version="off"), "each has one, or the cache is what it says"
+
+
 def test_an_api_has_none(data, capsys):
     data.both(t={"sql": None, "request": {"path": "/x", "fields": {"region": "r"}}, "version": STOCK})
     assert cli.main(["validate", str(data.root)]) == 1
