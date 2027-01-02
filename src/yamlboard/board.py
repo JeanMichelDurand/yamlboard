@@ -1476,21 +1476,22 @@ def _left(ctx: Any, replaced: bool) -> float | None:
 _WAITS = itertools.count()
 
 
-def cancel() -> None:
-    """*Cancel*: nothing that this session's runs wait for is waited for any more."""
-    running.cancel_all(lambda name: isinstance(name, tuple) and name[0] == get_script_run_ctx().session_id)
+def cancel(place: str) -> None:
+    """*Cancel*: what this session waits for in ``place`` (``on_request.Ask.place``) is waited for no more."""
+    here = (get_script_run_ctx().session_id, place)
+    running.cancel_all(lambda name: isinstance(name, tuple) and name[:2] == here)
 
 
 @contextlib.contextmanager
-def waited(replaced: bool = False) -> Iterator[None]:
+def waited(replaced: bool = False, place: str = "") -> Iterator[None]:
     """What is asked of a database in the block is for this run of the page, and is stopped once nobody waits for it. The run then ends there:
-    its reader has another one, or none."""
+    its reader has another one, or none. ``place``: what ``cancel`` names."""
     ctx = get_script_run_ctx(suppress_warning=True)
     if ctx is None or ctx.script_requests is None:
         yield
         return
     try:
-        with running.watched((ctx.session_id, next(_WAITS)), lambda: _left(ctx, replaced)):
+        with running.watched((ctx.session_id, place, next(_WAITS)), lambda: _left(ctx, replaced)):
             yield
     except Cancelled:
         if _ASKER.get() is None and _left(ctx, replaced) is not None:  # not in a dashboard's thread: its page has ended
@@ -1507,7 +1508,7 @@ def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = Non
     """The result on ``place`` (``query.place``), its run logged with the signed-in reader; a result the cache serves
     is logged too. ``ttl``: the report's ``cache``, None to use the board's. Every result a reader sees comes through
     here, dashboards included: the audit trail records it before it is returned. ``ask``: of a report that runs on request."""
-    with waited(), logged_reader(), logs.watch_runs() as fresh:
+    with waited(place=ask.place if ask else ""), logged_reader(), logs.watch_runs() as fresh:
         try:
             df = _on_request(_query, _fetch, place, ttl, ask, sql, binds) if ask else _reused(_query, _fetch, place, ttl, sql, binds)
         except DB_ERRORS as e:
@@ -1574,11 +1575,16 @@ def resolved_columns(place: q.Place, definition: str, params: dict[str, Any], as
     """``definition``, the report as JSON, keys the cache on the report as it is now: the YAML reloads every
     minute, and the dev app's changes with each edit. Its ``cache`` sets how long."""
     own = Report.model_validate_json(definition).cache
-    with waited(), logged_reader():
+    with waited(place=ask.place if ask else ""), logged_reader():
         try:
             if ask:  # once known, they stay as long as the request: gone before the figures, they would take these away
                 if (name := repr((definition, params))) not in ask.columns:
-                    ask.columns[name] = _on_request(_columns, _resolved_columns, place, own, ask, definition, params)
+                    found = dict(ask.found)
+                    try:
+                        ask.columns[name] = _on_request(_columns, _resolved_columns, place, own, replace(ask, found=found), definition, params)
+                    except Exception:
+                        ask.found.update(found)  # that it failed; else the figures alone say what the request has
+                        raise
                 return dict(ask.columns[name])
             return _reused(_columns, _resolved_columns, place, own, definition, params)
         except DB_ERRORS as e:  # before any ``fetch``: a table that is gone, a database that is down

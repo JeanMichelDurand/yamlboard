@@ -37,10 +37,20 @@ A link opens the report with its filters and does not run it. There is no automa
 
 | Where | What happens |
 |---|---|
-| A dashboard | The chart says *Not run*, and its icon opens the report. So does the dashboard's HTML page. Its variables leave this report's values out |
+| A dashboard | The chart keeps its place, with its own *Run* and *Cancel*: see [below](#on-a-dashboard). Its variables leave this report's values out |
+| A dashboard's HTML page | The chart says *Not run* until it was run on the dashboard |
 | A [frame in your application](embed.md) | The same button as on the board |
 | `prepare` in `board.yml` | Leaves it out, and `yamlboard validate` says so: preparing it would run it each time the data changes |
 | A dashboard [sent by email](send-dashboards.md) | Runs it |
 | `yamlboard export`, `check`, `test`, and an alert written in the report | Run it: the command, or its schedule, is the request |
 | An [alert that a reader sets](reader-alerts.md) | Refused, as it would run the query each time it is checked |
 | yamlboard lite, `yamlboard dev` | The button, without *Cancel* in lite |
+
+## On a dashboard
+
+- Each such chart has its own *Run*. With several, *Run the 3 charts on request* is above them all.
+- The other charts do not wait for them: they have workers of their own, four at a time. Only a DuckDB file, which runs its queries one at a time, makes them wait for
+  one another.
+- A filter or the period of the dashboard brings the button back, if the chart takes it. Another grouping of the chart runs at once.
+- As on the report's page, only *Run* sends the same query twice: once the result is gone, the button is back.
+- A result that another reader with the same rights has run is shown at once. With a [`version`](cache.md), new data leaves the chart as it is and puts a *Run* icon beside it.

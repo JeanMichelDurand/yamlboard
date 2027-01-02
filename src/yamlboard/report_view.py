@@ -193,7 +193,7 @@ def show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Rep
     ``linked``: a field's ``link`` makes its values links to the reports of ``reports``, as addresses of this page.
     ``actions``: draws the page's own buttons in the row of tools beside the title, which it is given.
     Its runs are logged with the report's id, and each view's with the view (``logs.context``)."""
-    with logs.context(report=report.id), on_request.clock(report, url, source) if report.on_request else source.clock(report, url):
+    with logs.context(report=report.id), times.holding(on_request.begin(report.id, report, url, source.stands_at).at) if report.on_request else source.clock(report, url):
         _show(report, url, reports, advanced, source, defaults, on_address, actions, linked)
 
 

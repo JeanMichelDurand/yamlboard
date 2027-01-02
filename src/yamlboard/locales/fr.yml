@@ -927,7 +927,7 @@
 "{format}, {n} row": "{format}, {n} ligne"
 "{format}, {n} rows": "{format}, {n} lignes"
 "Any case": "Majuscules ou minuscules"
-":material/pause_circle: Not run: this report runs when you ask for it, on the Reports page.": ":material/pause_circle: Pas exécuté : ce rapport s'exécute quand vous le demandez, sur la page Rapports."
+"Run the {n} charts on request": "Exécuter les {n} graphiques sur demande"
 "Cancel": "Annuler"
 "Not for this report: it runs when someone asks for it, and an alert would run it each time it is checked.": "Pas pour ce rapport : il s'exécute quand quelqu'un le demande, et une alerte l'exécuterait à chaque vérification."
 "Not run: this report runs when it is asked for.": "Pas exécuté : ce rapport s'exécute quand on le demande."

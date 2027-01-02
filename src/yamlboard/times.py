@@ -55,7 +55,7 @@ def frozen() -> date | None:
     return parse_date(raw)
 
 
-_HELD_DAY: ContextVar[datetime | None] = ContextVar("yamlboard_held_day", default=None)  # ``holding``'s ``day``
+_HELD_DAY: ContextVar[datetime | None] = ContextVar("yamlboard_held_day", default=None)  # ``holding``, of an instant
 
 
 def today(zone: str | None = None) -> date:
@@ -461,11 +461,11 @@ _HELD: ContextVar[Callable[[], datetime | None] | None] = ContextVar("yamlboard_
 
 
 @contextmanager
-def holding(at: Callable[[], datetime | None] | datetime | None, day: datetime | None = None) -> Iterator[None]:
+def holding(at: Callable[[], datetime | None] | datetime | None) -> Iterator[None]:
     """In the block, in this thread, the periods that end now end at ``at``, naive UTC: a page of a report with a version, whose
     statement would else change every minute. A function is asked only if a period needs it. None, its answer too: the real clock.
-    ``day``: an instant whose day is today, for a page that stays as it was asked for past midnight."""
-    token, of_day = _HELD.set(at if callable(at) else lambda: at), _HELD_DAY.set(day)
+    Of an instant, the day is today too: a page that stays as it was asked for does past midnight."""
+    token, of_day = _HELD.set(at if callable(at) else lambda: at), _HELD_DAY.set(None if callable(at) else at)
     try:
         yield
     finally:
@@ -481,11 +481,11 @@ def held() -> datetime | None:
 
 def still(fn: Callable[..., Any]) -> Callable[..., Any]:
     """``fn``, which runs later and in another thread, with the periods as they are here: a download has those of its page."""
-    at, day = held(), _HELD_DAY.get()
+    at = held()
 
     @wraps(fn)
     def run(*args: Any, **more: Any) -> Any:
-        with holding(at, day):
+        with holding(at):
             return fn(*args, **more)
 
     return run

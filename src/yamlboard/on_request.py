@@ -19,7 +19,7 @@ from typing import Any, NamedTuple
 import streamlit as st
 
 from yamlboard import query as q
-from yamlboard import times
+from yamlboard import times, ui
 from yamlboard.i18n import tr
 from yamlboard.plain_text import as_text
 from yamlboard.schema import Report
@@ -37,6 +37,7 @@ class NotRun(Exception):
 class Ask:
     """How a statement of such a report is asked (``board.fetch``): for which request, and what that one has."""
 
+    place: str  # on the reader's pages: the report's, or a dashboard's chart
     request: str  # its own name
     found: dict[str, str]  # the results it was shown, by what was asked; "" when none was kept
     columns: dict[str, dict[str, str]]  # the types of the report's columns
@@ -47,12 +48,12 @@ class Kept(NamedTuple):
     """What a page needs of a board that keeps the results of such a report."""
 
     newer: Callable[[Any], bool]  # whether there is newer data than a result's
-    cancel: Callable[[], None]  # what this session waits for
+    cancel: Callable[[str], None]  # what this session waits for in a place, ``Ask.place``
 
 
 @dataclass
 class _Shown:
-    """What a session has on the report's page. It stays as it is, whatever comes in the database, until *Run* or another choice."""
+    """What a session has in one place. It stays as it is, whatever comes in the database, until *Run* or another choice."""
 
     at: datetime  # its clock
     asked: bool  # *Run* was pressed; else it is what others have run
@@ -61,26 +62,36 @@ class _Shown:
     columns: dict[str, dict[str, str]] = field(default_factory=dict)
     name: str = field(default_factory=lambda: uuid.uuid4().hex)
 
-    def ask(self, only: bool) -> Ask:
-        return Ask(self.name, self.found, self.columns, only)
+    def ask(self, place: str, only: bool) -> Ask:
+        return Ask(place, self.name, self.found, self.columns, only)
 
 
-# --- on the report's page -----------------------------------------------------------------------------------------------------
+# --- a place, on any page -----------------------------------------------------------------------------------------------------
 
-def press(rid: str) -> None:
-    """*Run* was pressed. An ``on_click``."""
-    st.session_state[f"{rid}:run"] = True
+def press(*names: str) -> None:
+    """*Run* was pressed, for one place or several. An ``on_click``."""
+    for name in names:
+        st.session_state[f"{name}:run"] = True
 
 
-def clock(report: Report, url: Any, source: Any) -> AbstractContextManager[None]:
-    """Around a run of the report's page, first: its clock, which is that of what is shown. Nothing shown yet: the one all the board's readers
-    have for this data, so that what one has run is found by the others."""
-    key = f"{report.id}:asked"
-    pressed, shown = st.session_state.pop(f"{report.id}:run", False), st.session_state.get(key)
+def begin(name: str, report: Report, url: Any, stands_at: Callable[[Any, int | None], datetime | None] | None) -> _Shown:
+    """What the place ``name`` shows of ``report``, first on each run of its page. Nothing yet: with the clock that all the board's readers have
+    for this data (``stands_at``), so that what one has run is found by the others."""
+    key = f"{name}:asked"
+    pressed, shown = st.session_state.pop(f"{name}:run", False), st.session_state.get(key)
     if pressed or not shown or not (shown.asked or shown.found):
-        at = source.stands_at(url, report.cache) if source.stands_at else None
+        at = stands_at(url, report.cache) if stands_at else None
         shown = st.session_state[key] = _Shown(at or times.now(), pressed)
-    return times.holding(shown.at, shown.at)
+    return shown
+
+
+def _tell(name: str) -> None:
+    """After *Cancel*, once."""
+    if st.session_state.pop(f"{name}:goes_on", False):
+        st.caption(tr("This database cannot be told to stop: the query before goes on to its end, or to its time limit."))
+
+
+# --- the report's page --------------------------------------------------------------------------------------------------------
 
 
 class Page:
@@ -99,7 +110,7 @@ class Page:
 
     def clock(self) -> AbstractContextManager[None]:
         """Around the detail, which runs again alone."""
-        return times.holding(self.state.at, self.state.at)
+        return times.holding(self.state.at)
 
     def fetch(self, place: q.Place, sql: str, binds: dict[str, Any]) -> Any:
         df = self._read(functools.partial(self.source.fetch, place, sql, binds, ttl=self.ttl))
@@ -117,11 +128,11 @@ class Page:
         if not self.source.kept:
             return self._run(read)
         try:
-            return read(ask=self.state.ask(only=True))
+            return read(ask=self.state.ask(self.rid, only=True))
         except NotRun as e:
             if e.had:
                 raise
-            return self._run(functools.partial(read, ask=self.state.ask(only=False)))
+            return self._run(functools.partial(read, ask=self.state.ask(self.rid, only=False)))
 
     def _run(self, read: Callable[[], Any]) -> Any:
         if not self.state.asked:
@@ -144,7 +155,7 @@ class Page:
     def _cancel(self) -> None:
         if st.session_state.pop(f"{self.rid}:asked", None) and not self.stops:
             st.session_state[f"{self.rid}:goes_on"] = True
-        self.source.kept.cancel()
+        self.source.kept.cancel(self.rid)
 
     def _run_button(self) -> None:
         self.drawn += 1
@@ -153,8 +164,7 @@ class Page:
     def prompt(self) -> None:
         """In place of what is not there."""
         with st.container(border=True):
-            if st.session_state.pop(f"{self.rid}:goes_on", False):
-                st.caption(tr("This database cannot be told to stop: the query before goes on to its end, or to its time limit."))
+            _tell(self.rid)
             st.markdown(tr("This report runs when you ask for it."))
             self._run_button()
 
@@ -166,6 +176,53 @@ class Page:
         except NotRun:
             self.prompt()
             st.stop()
+
+
+# --- a dashboard's chart ------------------------------------------------------------------------------------------------------
+
+
+class Chart:
+    """One run of the page, for one of its charts. Its statements are asked in threads: nothing is drawn there."""
+
+    def __init__(self, name: str, state: _Shown, cancel: Callable[[str], None]) -> None:
+        self.name, self.state, self._cancel = name, state, cancel
+
+    def choose(self, choices: object) -> None:
+        """What the chart is for, its grouping apart. Another one than before: it is not asked any more."""
+        if self.state.choices not in (None, repr(choices)):
+            self.state.asked, self.state.found, self.state.columns = False, {}, {}
+        self.state.choices = repr(choices)
+
+    def ask(self, only: bool) -> Ask:
+        return self.state.ask(self.name, only)
+
+    def prompt(self) -> None:
+        _tell(self.name)
+        st.caption(tr("This report runs when you ask for it."))
+        st.button(tr("Run"), icon=":material/play_arrow:", key=f"{self.name}:run_it", on_click=press, args=(self.name,))
+
+    def again(self) -> None:
+        """Beside a chart whose data is not the last."""
+        st.button(ui.icon("play_arrow", tr("Run")), key=f"{self.name}:run_it", type="tertiary", on_click=press, args=(self.name,),
+                  help=tr("Newer data is there: this is what was run before."))
+
+    @contextmanager
+    def waiting(self, stops: bool) -> Iterator[None]:
+        """``stops``: as ``Page``'s."""
+        row = st.container(horizontal=True, vertical_alignment="center")
+        st.empty()  # in place of the button that was under it, which would stay there, grey
+        with row:
+            st.button(tr("Cancel"), icon=":material/stop_circle:", key=f"{self.name}:cancel", on_click=self._left, args=(stops,))
+            with st.spinner(tr("Running the report…"), show_time=True):
+                yield
+
+    def _left(self, stops: bool) -> None:
+        if st.session_state.pop(f"{self.name}:asked", None) and not stops:
+            st.session_state[f"{self.name}:goes_on"] = True
+        self._cancel(self.name)
+
+
+# --- a filter's values --------------------------------------------------------------------------------------------------------
 
 
 def typed(of: Any, key: str, held: list[Any]) -> list[Any] | None:
