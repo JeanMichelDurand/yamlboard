@@ -1,3 +1,5 @@
+from pathlib import Path
+
 import duckdb
 import pandas as pd
 import pytest
@@ -7,6 +9,8 @@ from yamlboard import query as q
 from yamlboard.dialects import DIALECTS
 from yamlboard.schema import Aggregation as A
 from yamlboard.schema import ReportError, parse_report
+
+EXAMPLES = Path(__file__).parents[1] / "examples" / "reports"
 
 DUCK = DIALECTS["duckdb"]
 
@@ -216,3 +220,14 @@ def test_a_link_reads_its_only_row_s_label_else_its_measure():
     edges = pd.DataFrame({"yb_source": list("abc"), "yb_target": list("bcd"), "yb_n": [1, 2, 1], "yb_m": [5.0, 6.0, 7.0],
                           "yb_label": ["lock", "lock", None]})
     assert graphs.link_texts(edges, True) == ["lock", "6", "7"] and graphs.link_texts(edges, False) == ["lock", "", ""]
+
+
+def test_the_hierarchy_example_draws_each_unit_once_under_its_parent():
+    report = parse_report((EXAMPLES / "organization.yml").read_text(encoding="utf-8"))
+    st = q.graph_edges(report, DUCK, {}, (), q.Measure("people_in_all", A.MAX))
+    edges = duckdb.execute(st.sql, st.binds).df()
+    rows = duckdb.sql(report.sql).df()
+    assert len(edges) == len(rows) - 1 == 23 and set(edges["yb_n"]) == {1}      # a tree: one link per unit but the top
+    assert rows["unit"].is_unique and sorted(rows["level"].unique()) == [1, 2, 3, 4]
+    top = rows[rows["parent"].isna()]
+    assert top["people_in_all"].tolist() == [rows["people"].sum()]              # nobody left out, nobody twice

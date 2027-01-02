@@ -239,6 +239,12 @@ graph:
 The database groups the rows by pair of nodes: one edge each, weighed by the measure picked, the heaviest 1,000 at
 most. A lineage or a dependency graph is a SQL that returns one row per link.
 
+**A hierarchy table**, where each row holds the id of the row above it (an organization, a parts list, a chart of accounts),
+draws as a tree: the SQL joins the table to itself, the parent's name as `source` and the row's own as `target`. A node is
+known by its name, so two rows with one name would be one node: show a path or a code then.
+[`examples/reports/organization.yml`](https://github.com/JeanMichelDurand/yamlboard/blob/main/examples/reports/organization.yml)
+also finds each row's level and path, and adds up each branch.
+
 ## Gantt charts
 
 A `gantt` section names the fields that start, end and name a bar, and offers the Gantt view: a schedule, read-only.

@@ -1,0 +1,53 @@
+# The Graph view on a hierarchy table: one row per unit, with the id of the unit above it, as a chart of accounts, a parts
+# list or a folder tree is often kept. `tree` walks it down from the top, `below` adds up each branch. The SQL fakes a
+# company in DuckDB, so the example runs anywhere. To use your own table, put it in place of the `units` rows.
+id: organization
+title: Company units
+description: Who belongs to what, and how many people with everything below
+sql: |
+  with recursive units(id, parent_id, unit, people) as (
+    values
+      (1, null, 'Company', 4),
+      (10, 1, 'Operations', 3), (11, 1, 'Technology', 3), (12, 1, 'Sales', 4), (13, 1, 'Finance', 6),
+      (20, 10, 'Production', 5), (21, 10, 'Logistics', 4), (22, 10, 'Quality', 9),
+      (23, 11, 'Software', 4), (24, 11, 'Infrastructure', 3), (25, 11, 'Data', 7),
+      (26, 12, 'Europe', 3), (27, 12, 'Americas', 11), (28, 12, 'Customer support', 14),
+      (30, 20, 'Assembly', 42), (31, 20, 'Maintenance', 12), (32, 21, 'Warehouse', 23), (33, 21, 'Transport', 16),
+      (34, 23, 'Web', 9), (35, 23, 'Mobile', 6), (36, 24, 'Network', 5), (37, 24, 'Databases', 4),
+      (38, 26, 'France', 8), (39, 26, 'Germany', 7)
+  ),
+  tree as (
+    select id, unit, people, cast(null as varchar) as parent, 1 as level, unit as path, cast(null as varchar) as branch
+    from units where parent_id is null
+    union all
+    select u.id, u.unit, u.people, t.unit, t.level + 1, t.path || ' / ' || u.unit, coalesce(t.branch, u.unit)
+    from units u join tree t on u.parent_id = t.id
+  ),
+  below as (  -- every unit with itself and each unit under it, at any depth
+    select id as top, id from units
+    union all
+    select b.top, u.id from below b join units u on u.parent_id = b.id
+  )
+  select t.parent, t.unit, t.branch, t.level, t.path, t.people, s.people_in_all
+  from tree t
+  join (select b.top, cast(sum(u.people) as integer) as people_in_all from below b join units u on u.id = b.id group by b.top) s
+    on s.top = t.id
+result_columns:
+  - {name: parent, label: Part of, filterable: true, groupable: true}
+  - {name: unit, label: Unit, filterable: true, groupable: true}
+  - {name: branch, label: Branch, filterable: true, groupable: true,
+     colors: {Operations: "#EB6834", Technology: "#2A78D6", Sales: "#1BAF7A", Finance: "#EDA100"}}
+  - {name: level, label: Level, type: integer, filterable: true, groupable: true}
+  - {name: path, label: Path, filterable: true}
+  - {name: people, label: People, type: integer, measures: [sum]}
+  # No sum here: a unit's people are counted again in each unit above it.
+  - {name: people_in_all, label: People with the units below, type: integer, measures: [max]}
+graph:
+  source: parent         # the unit above; the top one has none, so no arrow leads to it
+  target: unit
+  target_kind: branch
+view:
+  measures: [{field: people_in_all, aggregation: max}]
+readme: |
+  <p>Each arrow goes from a unit to one below it. Its number, and its width, are the people of that unit with everything under
+  it. Filter on Branch to see one part only.</p>

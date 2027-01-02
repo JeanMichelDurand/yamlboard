@@ -5,6 +5,8 @@
 ### Added
 - `explore` in a report is the start of a page to look for rows in a large table: a log, the steps of an order. The file can hold it, and `validate` and `check` test it, but
   **no page shows it yet**. An `explore` that an older report holds for its own use is still ignored, and `validate` warns. `check` runs its queries, and refuses a report whose `sql` does not limit its rows to the period. See `docs/design/explore.md`.
+- **An example with a hierarchy table**, where each row holds the id of the row above it: a company's units, drawn as a tree by the Graph view, each with the
+  people of its whole branch. It runs anywhere: `examples/reports/organization.yml`.
 
 ## 1.18.0 (2027-01-02)
 
