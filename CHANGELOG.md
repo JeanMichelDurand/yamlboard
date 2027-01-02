@@ -19,12 +19,16 @@
   on `outcome!="ok"` should leave it out**.
 - **A filter on a long list is searched as the reader types.** `choices` on a field: a few letters find its values among millions, by a name or
   by the start of an id, with other columns beside. The search runs in the database, with the reader's row rights. It starts on Enter on Streamlit
-  before 1.64 and in yamlboard lite. `validate`, `check`, `test` and `yamlboard mcp` check the list, and `yamlboard changes` tells it as something people
+  before 1.64 and in yamlboard lite. Someone who types fast costs the database up to
+  3.6 searches a word. The metrics count these searches apart, in `yamlboard_searches_total`. `validate`, `check`, `test` and `yamlboard mcp` check the list, and `yamlboard changes` tells it as something people
   can read. See `docs/how-to/search-a-long-list.md`, which has the indexes to create on PostgreSQL.
 - `choices` on a parameter is checked in the same way, but **the page does not show it yet**. A `choices` of an older report that holds something else
-  is still ignored, and `validate` warns.
+  is still ignored, and `validate` warns. An empty one, `choices: {}`, on a field that is `filterable`, a text or a whole number, is the new key: its
+  filter now has the search box.
 
 ### Fixed
+- A value or a name of the data is shown as it is written where it was replaced: `:material/delete:`, `:smile:`,
+  `->` or `--` made a picture or another sign. A copied `->`, `--` or `>=` that stands between spaces holds a character that does not show, as a web address did already.
 - PostgreSQL: a `prepare_threshold` in a datasource's address made every query fail. It is read now.
 
 ## 1.17.0 (2027-01-02)

@@ -26,7 +26,8 @@ from yamlboard.source import Source
 LIVE = "live" in inspect.signature(st.text_input).parameters
 # Between the last key and the search. Streamlit ends one run of a fragment before the next, so a search sent too soon is waited for, unless
 # the board can stop it (``board.search``, ``Dialect.stops``).
-PAUSE, LONGER = "150ms", "250ms"
+# 100 ms, with 20 choices, is what it takes to have them on screen within 200 (docs/design/search-and-request.md). Its price: about four searches a word.
+PAUSE, LONGER = "100ms", "250ms"
 TALL = 6  # choices shown without scrolling
 HEIGHT = 260
 NOT_LISTED = mark("not in the list")
@@ -102,16 +103,22 @@ class Box:
         return list(out.values())
 
     def search(self, text: str) -> tuple[list[Row], bool]:
-        """The choices that have ``text``, and whether there are more. One that is exactly it comes first, wherever it is among them."""
+        """The choices that have ``text``, and whether there are more. One that is exactly it comes first."""
         c, (place, columns) = self.item.choices, self._where()
         dialect = self.source.dialect(place)
         found = self._ask(place, choices.search(self.report, self.item, dialect, text, self.params, self.filters, self._reader(), columns))
         rows, more = self._rows(found), len(found) > c.limit
         exact = [r for r in rows if r.value == text or r.label == text]
-        if more and not exact and (stmt := choices.exact(self.report, self.item, dialect, text, self.params, self.filters, self._reader(), columns)):
-            exact = self._rows(self._ask(place, stmt))
         rest = sorted((r for r in rows if r not in exact), key=lambda r: (r.label.casefold(), str(r.value)))
         return [*exact, *rest][:c.limit], more
+
+    def past(self, text: str, rows: Sequence[Row]) -> list[Row]:
+        """The choice whose value is ``text``, when ``rows`` are only some of those found and it is not among them: a statement of its own."""
+        place, columns = self._where()
+        if any(str(r.value) == text for r in rows):
+            return []
+        stmt = choices.exact(self.report, self.item, self.source.dialect(place), text, self.params, self.filters, self._reader(), columns)
+        return self._rows(self._ask(place, stmt)) if stmt else []
 
     def named(self, values: Sequence[Any]) -> dict[Any, Row | None]:
         """The rows of ``values``, chosen already; None: not in the list as it is narrowed now, for this reader. Empty when the values are
@@ -201,7 +208,20 @@ def _search(box: Box, key: str, held: Sequence[Any], tick: Any) -> None:
         return
     status.caption(tr("More than {n}: keep typing.", n=number(c.limit)) if more else trn("{n} choice", "{n} choices", len(rows)))
     with st.container(height=HEIGHT if len(rows) > TALL else "content", border=len(rows) > TALL, gap="xsmall"):
+        first = st.container(gap="xsmall") if more else None
         for row in rows:
-            at = f"{key}:pick:{_key(row.value)}"
-            st.session_state[at] = row.value in held
-            st.checkbox(row.text, key=at, on_change=tick, args=(row.value, at))
+            _choice(row, key, held, tick)
+    if first is not None:  # once the others are there: a slow list is read twice, and nobody waits for the second time
+        try:
+            found = box.past(text, rows)
+        except (q.NotAllowed, q.ColumnMismatch, *box.source.errors):
+            return
+        for row in found:
+            with first:
+                _choice(row, key, held, tick)
+
+
+def _choice(row: Row, key: str, held: Sequence[Any], tick: Any) -> None:
+    at = f"{key}:pick:{_key(row.value)}"
+    st.session_state[at] = row.value in held
+    st.checkbox(row.text, key=at, on_change=tick, args=(row.value, at))

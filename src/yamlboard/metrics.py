@@ -43,6 +43,7 @@ class _Series:
     buckets: list[int] = field(default_factory=lambda: [0] * (len(BUCKETS) + 1))
     seconds: float = 0.0
     hits: int = 0
+    searches: dict[str, int] = field(default_factory=lambda: dict.fromkeys(OUTCOMES, 0))
 
 
 _on = False
@@ -81,6 +82,9 @@ def ran(seconds: float, outcome: str = OK) -> None:
         return
     with _LOCK:
         s = _series()
+        if logs.current().get("searched"):  # of a list, as a reader types: short of its 5 seconds, it is no report that fails
+            s.searches[outcome] += 1
+            return
         s.outcomes[outcome] += 1
         s.buckets[bisect_left(BUCKETS, seconds)] += 1
         s.seconds += seconds
@@ -131,7 +135,7 @@ def render(sessions: Callable[[], int | None] = _sessions) -> str:
     if (count := sessions()) is not None:
         metric("yamlboard_active_sessions", "gauge", "Browser tabs connected to this board.",
                [f"yamlboard_active_sessions {count}"])
-    queries, durations, hits = [], [], []
+    queries, durations, hits, searches = [], [], [], []
     with _LOCK:
         for (report, datasource), s in sorted(_SERIES.items()):
             of = {"report": report, "datasource": datasource}
@@ -142,11 +146,13 @@ def render(sessions: Callable[[], int | None] = _sessions) -> str:
                 durations.append(f"yamlboard_query_duration_seconds_bucket{_labels(**of, le=bound)} {total}")
             durations += [f"yamlboard_query_duration_seconds_sum{_labels(**of)} {s.seconds:.6f}",
                           f"yamlboard_query_duration_seconds_count{_labels(**of)} {total}"]
+            searches += [f"yamlboard_searches_total{_labels(**of, outcome=o)} {n}" for o, n in s.searches.items()]
             hits.append(f"yamlboard_cache_hits_total{_labels(**of)} {s.hits}")
     metric("yamlboard_queries_total", "counter", "Queries run on a datasource, by how they ended.", queries)
     metric("yamlboard_query_duration_seconds", "histogram", "Time a query took on its datasource, failed ones included.",
            durations)
     metric("yamlboard_cache_hits_total", "counter", "Results served from the cache, without a query.", hits)
+    metric("yamlboard_searches_total", "counter", "Searches in a list to choose from, by how they ended. Not among the queries.", searches)
     if (called := getattr(sys.modules.get("yamlboard.hints"), "counts", lambda: None)()) is not None:
         metric("yamlboard_hints_total", "counter", "Calls to `--hints`: accepted, refused for their token, or not a call to it.",
                [f"yamlboard_hints_total{_labels(outcome=o)} {n}" for o, n in called.items()])

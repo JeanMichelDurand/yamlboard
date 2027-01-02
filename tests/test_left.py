@@ -57,30 +57,89 @@ def test_not_at_once_when_its_next_run_may_ask_for_the_same():
         assert stopped.wait(5)
 
 
-def test_a_page_that_cannot_be_asked_keeps_its_statement():
+def test_a_page_that_cannot_be_asked_keeps_its_statement(caplog):
+    caplog.set_level("INFO", "yamlboard")
     page, stopped = Page(), threading.Event()
     page.grace = "?"
     with Threads() as threads:
         threads.submit(waiting, page, stopped)
         assert not stopped.wait(0.5)
+        assert caplog.text.count("could not be asked") == 1, "not at each look"
         page.grace = 0
         assert stopped.wait(5)
 
 
-def test_few_threads_whatever_the_number_of_statements():
-    """Of a database that does not answer: each stop takes its time."""
-    sent, go, handles = [], threading.Event(), []
-    for _ in range(40):
-        handles.append(running.Handle(lambda: (sent.append(1), go.wait(20))))
-    before = threading.active_count()
-    running._stop(handles)
-    until(lambda: len(sent) == running.SENDERS)
-    time.sleep(0.5)
-    assert len(sent) == running.SENDERS and threading.active_count() <= before + running.SENDERS + 1
-    go.set()
-    until(lambda: all(h.sent for h in handles))
+@pytest.fixture
+def dead():
+    """``dead(n, where)``: statements that do not end, on a datasource where a stop takes its time. How many stops were begun."""
+    begun, go, handles = [], threading.Event(), []
+
+    def make(n, where):
+        new = [running.Handle(lambda: (begun.append(where), go.wait(30)), where) for _ in range(n)]
+        handles.extend(new)
+        running._stop(new)
+        return new
+
+    yield make, begun
     for h in handles:
-        h.end()
+        h._ended.set()  # not `end`, which waits for the stop on its way
+    go.set()
+    until(lambda: not running._LANES)
+
+
+def test_a_datasource_that_does_not_answer_holds_no_other_s_stops(dead):
+    """Each of its own in turn, and one stop a statement in the queue, whatever the time it has waited."""
+    make, begun = dead
+    for n in range(6):
+        make(200 if n == 0 else 40, f"dead {n}")
+    time.sleep(1)  # past the first times a stop is sent again
+    stopped, start = threading.Event(), time.perf_counter()
+    running._stop([running.Handle(stopped.set, "healthy")])
+    assert stopped.wait(10) and time.perf_counter() - start < 1
+    assert sorted(begun) == sorted(f"dead {n}" for n in range(6) for _ in range(running.SENDERS))
+    assert len(running._LANES["dead 0"].waiting) == 200 - running.SENDERS and not [a for a in running._AGAIN if str(a[-1].where).startswith("dead")]
+    assert len([t for t in threading.enumerate() if t.name == "yamlboard-cancel"]) <= 6 * running.SENDERS + 1
+
+
+def test_the_pages_are_still_looked_at_after_a_mistake(monkeypatch, caplog):
+    real, raised = running.cancel, []
+
+    def cancel(name):
+        if not raised:
+            raised.append(name)
+            raise RuntimeError("once")
+        return real(name)
+
+    monkeypatch.setattr(running, "cancel", cancel)
+    page, stopped = Page(), threading.Event()
+    with Threads() as threads:
+        threads.submit(waiting, page, stopped)
+        page.grace = 0
+        assert stopped.wait(5) and raised
+    assert "could not be looked at: RuntimeError" in caplog.text
+
+
+def test_a_thread_that_dies_is_replaced(monkeypatch):
+    monkeypatch.setattr(threading, "excepthook", lambda _: None)
+    real, died = running._look_once, threading.Event()
+
+    def once():
+        if not died.is_set():
+            died.set()
+            raise SystemExit
+        return real()
+
+    page, stopped = Page(), threading.Event()
+    monkeypatch.setattr(running, "_look_once", once)
+    with Threads() as threads:
+        other, done = Page(), threading.Event()
+        threads.submit(waiting, other, done)
+        assert died.wait(5)
+        until(lambda: not running._looking)
+        threads.submit(waiting, page, stopped)
+        page.grace = other.grace = 0
+        assert stopped.wait(5)
+        done.set()
 
 
 def context(ran=()):
@@ -105,6 +164,13 @@ def test_what_streamlit_says_of_a_run():
     assert board._left(box, True) is None
     box.script_requests.request_rerun(RerunData(fragment_id="search"))
     assert board._left(box, True) == 0 and board._left(box, False) is None, "a detail's next page waits, as before"
+
+
+def test_a_streamlit_that_does_not_say_it_is_told_once(caplog):
+    board._unreadable.cache_clear()
+    page = SimpleNamespace(script_requests=SimpleNamespace(_state=None), fragment_ids_this_run=[])
+    assert board._left(page, True) is None is board._left(page, False)
+    assert caplog.text.count("does not say when a page is left") == 1
 
 
 def test_a_search_that_is_replaced_ends_its_run_and_says_nothing(monkeypatch):

@@ -82,6 +82,16 @@ def test_a_query_an_error_a_time_limit_and_a_cancelled_one(on):
         f"yamlboard_query_duration_seconds_count{{{at}}}": 4}
 
 
+def test_a_search_in_a_list_has_a_counter_of_its_own(on):
+    """So that an alert on time limits does not ring for two letters typed."""
+    metrics.declare({"sales": "shop"})
+    with logs.context(report="sales", searched="customer"):
+        metrics.ran(5, metrics.TIMEOUT)
+        metrics.ran(0.01)
+    at = 'report="sales",datasource="shop"'
+    assert values() == {f'yamlboard_searches_total{{{at},outcome="{o}"}}': 1 for o in ("ok", "timeout")}
+
+
 def test_the_series_of_a_report_start_together_at_0(on):
     with logs.context(report="sales"):
         metrics.hit()

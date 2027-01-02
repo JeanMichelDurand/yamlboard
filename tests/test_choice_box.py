@@ -199,7 +199,7 @@ def test_a_search_is_kept_for_the_same_reader_only(board_for, asked):
 def test_a_value_past_the_limit_is_found_by_its_key(folder, board_for):
     write(folder, {"min_length": 1, "sql": LIST["sql"] + " order by id desc"})
     at = typed(opened(board_for()), "P")
-    assert listed(at)[0] == "Zone · P" and len(listed(at)) == 4
+    assert listed(at)[0] == "Zone · P" and len(listed(at)) == 5  # above the four drawn first
 
 
 def test_a_field_s_own_values(board_for):
@@ -260,6 +260,21 @@ def test_a_list_that_is_not_one_query_is_never_sent(folder, board_for, asked, ke
     assert not asked
     with duckdb.connect(str(folder / "shop.duckdb")) as con:
         assert con.execute("select count(*) from point").fetchone()[0] == 11
+
+
+def test_a_joined_report_s_own_values_have_the_time_of_a_search(folder, board_for, monkeypatch):
+    """Not its sources' load, which the page waits for as well."""
+    from yamlboard import board, sources
+    from yamlboard.engine import _AT_MOST
+
+    write(folder, None, sql="select customer, site, area, point, value from m", datasource=None, sources={"m": {"datasource": "shop", "sql": SQL}},
+          result_columns=[{"name": "customer", "filterable": True, "choices": {}}, {"name": "area", "filterable": True, "groupable": True}])
+    at, seen, real, load = opened(board_for(), "customer"), [], board.run, sources._load_source
+    monkeypatch.setattr(board, "run", lambda engine, stmt: seen.append(_AT_MOST.get()) or real(engine, stmt))
+    monkeypatch.setattr(sources, "_load_source", lambda *a: seen.append(("load", _AT_MOST.get())) or load(*a))
+    sources.forget()
+    assert listed(typed(at, "ana p7", "r:new:customer")) == ["Ana P7"]
+    assert seen == [("load", None), board.SEARCH_SECONDS]
 
 
 def test_a_reader_shut_out_searches_no_more(folder, board_for, asked, rerun_fragment):

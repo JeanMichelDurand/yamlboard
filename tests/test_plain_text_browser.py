@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -98,6 +99,41 @@ def test_no_value_makes_a_link_or_an_image(tmp_path):
         page.wait_for_timeout(1000)
         assert page.get_by_text("Sign in again").count() and page.locator("code", has_text="code").count() > 20
         assert _outside(page) == [] and not [u for u in asked if "e.example" in u]
+
+
+AS_WRITTEN = ["write to ana.b@mail.example now", ":material/delete: x", ":red[red] x", ":streamlit: x", ":smile: x", "at 10:30:15 :100: :+1:", "a:red b", ":blue-badge[x]", ":small[x]", ":violet-background[x]", "x:smile:y", "a -> b <- c >= d <= e <-> f -- g",
+              "-> x", "**b** _i_ a_b `c` $x$ ~~s~~", "1. a", "- a", "# a", "[9]", "<b>h</b> &amp; &lt;"]
+
+COPIED = ["ana.b@mail.example", "env:prod", "ERR:timeout", "S1:B2", "10:30", "10:30:15", "aa:bb:cc:us:dd", "2001:db8:0:1", "/var/log/app_1.log", r"C:\temp\x.csv",
+          "+33 6 12 34 56 78", "(514) 555-0100", "a-b--c", "x>=3", ":smile:", ":material/delete:", ":red[x]"]
+
+
+@pytest.mark.parametrize("text", COPIED)
+def test_what_is_copied_holds_nothing_that_does_not_show(text):
+    from yamlboard.plain_text import as_label, as_text, without_links
+
+    for clean in (as_label, as_text, without_links):
+        assert re.sub(r"\\([!-/:-@[-`{-~])", r"\1", clean(text)) == text
+
+
+def test_a_value_reads_as_it_is_written(tmp_path):
+    """Streamlit replaces some of these after the escapes are read: two values could look alike."""
+    (tmp_path / "page.py").write_text(f"""import streamlit as st
+from yamlboard.plain_text import as_label, as_text
+for v in {AS_WRITTEN + COPIED!r}:
+    st.checkbox(as_label(v), key=v)
+    st.caption(as_text(v))
+st.write("the end")
+""")
+    with _served(["streamlit", "run", str(tmp_path / "page.py")], tmp_path / "log") as url, _page() as (page, _):
+        page.goto(url)
+        page.get_by_text("the end").wait_for(timeout=60_000)
+        for place in ("stCheckbox", "stCaptionContainer"):
+            shown = page.locator(f"[data-testid={place}]")
+            shown.nth(len(AS_WRITTEN + COPIED) - 1).wait_for(timeout=30_000)  # each kind of widget loads its own script
+            texts = [t.strip() for t in shown.all_inner_texts()]
+            assert [t.replace("\u2060", "") for t in texts[:len(AS_WRITTEN)]] == AS_WRITTEN and texts[len(AS_WRITTEN):] == COPIED
+            assert not shown.locator("a:not([href^='mailto:']), img, strong, em, code, del, li, h1, .katex").count()
 
 
 @pytest.mark.parametrize("advanced", [False, True])

@@ -64,6 +64,7 @@ from yamlboard.engine import (
     LimitedUrl,
     TimeLimit,
     Workspace,
+    at_most,
     check_wanted,
     columns_for,
     every_row,
@@ -1399,15 +1400,25 @@ def as_of(df: pd.DataFrame, zone: str | None = None) -> str:
 STAYS = 2.0  # seconds a statement goes on after its page is rerun, a choice: the new run may ask for the same rows, and then waits for them too
 
 
+@functools.cache
+def _unreadable() -> None:
+    """Once."""
+    log = logging.getLogger(logs.LOGGER)
+    log.warning("this version of Streamlit (%s) does not say when a page is left: its queries go on to their end", st.__version__)
+
+
 def _left(ctx: Any, replaced: bool) -> float | None:
     """For ``running.watched``: the seconds after which nobody waits for what this run of a page asks; None: its reader does. Streamlit asks a
     run to stop when the page is rerun, and when the tab is closed. ``replaced``: as soon as the same fragment is to run again, which waits
     for this run to end."""
     requests = ctx.script_requests
-    state = getattr(getattr(requests, "_state", None), "name", "")
+    if not (hasattr(requests, "_state") and hasattr(requests, "_rerun_data")):
+        _unreadable()
+        return None
+    state = requests._state.name
     if state == "STOP":
         return STAYS
-    if replaced and state == "RERUN" and set(ctx.fragment_ids_this_run or ()) & set(getattr(getattr(requests, "_rerun_data", None), "fragment_id_queue", ())):
+    if replaced and state == "RERUN" and set(ctx.fragment_ids_this_run or ()) & set(requests._rerun_data.fragment_id_queue):
         return 0
     return None
 
@@ -1456,7 +1467,15 @@ SEARCH_SECONDS = 5  # the most a search of a list may take, unless its datasourc
 
 
 def _searched(place: q.Place, sql: str, binds: dict[str, Any], slot: tuple[int, int]) -> pd.DataFrame:
-    return _query(place, sql, binds)  # of its own name, so a cache of its own: searches do not push the reports' results out
+    return _search(place, sql, binds)  # of its own name, so a cache of its own: searches do not push the reports' results out
+
+
+def _search(place: q.Place, sql: str, binds: dict[str, Any]) -> pd.DataFrame:
+    if isinstance(place, q.Joined):
+        engine_at(place)  # its sources are loaded for the page as well: not in a search's time
+        with at_most(SEARCH_SECONDS):
+            return _query(place, sql, binds)
+    return _query(place, sql, binds)  # its URL has the limit
 
 
 def search(place: q.Place, sql: str, binds: dict[str, Any], about: str, ttl: int | None = None, datasource: str | None = None) -> pd.DataFrame:
@@ -1467,7 +1486,7 @@ def search(place: q.Place, sql: str, binds: dict[str, Any], about: str, ttl: int
         place = LimitedUrl.within(place, SEARCH_SECONDS)
     with waited(replaced=True), logged_reader(), logs.context(searched=about), metrics.source(datasource) if datasource else contextlib.nullcontext(), logs.watch_runs() as fresh:
         try:
-            df = _reused(_query, _searched, place, ttl, sql, binds)
+            df = _reused(_search, _searched, place, ttl, sql, binds)
         except Cancelled:  # by what was typed since
             raise
         except DB_ERRORS as e:
