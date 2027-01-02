@@ -22,6 +22,7 @@ Packed = tuple[list[tuple[bytes, bytes]], bytes]
 
 FOLDERS = ("static/js", "static/css")
 LEAST = 1000  # bytes: a smaller file fits in one packet as it is
+LONGEST = 5  # seconds for the server to hand over a file, which takes it milliseconds: after that it is sent as it is
 NEVER = (b"range", b"if-none-match", b"if-modified-since")  # the answer may not be the file
 
 
@@ -49,6 +50,7 @@ class Compressed:
         self.app, self.paths = app, paths
         self._kept: dict[str, Packed] = {}
         self._making: dict[str, asyncio.Task[Packed | None]] = {}
+        self._left: set[str] = set()  # the files that stay as they are
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         if scope["type"] != "http" or scope["method"] != "GET" or (path := scope["path"]) not in self.paths or scope.get("raw_path", path.encode()) != path.encode():
@@ -58,8 +60,8 @@ class Compressed:
         if not accepts(b",".join(value for name, value in scope["headers"] if name == b"accept-encoding")) or any(h in asked for h in NEVER):
             await self.app(scope, receive, self._varies(send))
             return
-        if (kept := self._kept.get(path) or await self._made(scope, path)) is None:
-            await self.app(scope, receive, send)
+        if (kept := self._kept.get(path) or (None if path in self._left else await self._made(scope, path))) is None:
+            await self.app(scope, receive, self._varies(send))
             return
         headers, packed = kept
         await send({"type": "http.response.start", "status": 200, "headers": headers})
@@ -83,28 +85,35 @@ class Compressed:
 
     async def _make(self, scope: Any, path: str) -> Packed | None:
         with contextlib.suppress(Exception):  # each will have its own, as without this
-            if (made := await self._compress(*await self._answer(scope))) is not None:
+            start, body = await asyncio.wait_for(self._answer(scope), LONGEST)
+            if (made := await self._compress(start, body)) is not None:
                 self._kept[path] = made
                 return made
+            if start.get("status") == 200:  # else it may be another the next time
+                self._left.add(path)
         return None
 
     async def _answer(self, scope: Any) -> tuple[Any, bytes]:
         """The file, asked for in nobody's name: many may get it."""
         start: Any = {}
         parts: list[bytes] = []
+        whole = asyncio.Event()
 
         async def keep(message: Any) -> None:
             if message["type"] == "http.response.start":
                 start.update(message)
             elif message["type"] == "http.response.body":
                 parts.append(bytes(message.get("body", b"")))
+                if not message.get("more_body"):
+                    whole.set()
 
         body = [{"type": "http.request", "body": b"", "more_body": False}]
 
         async def receive() -> Any:
             if body:
                 return body.pop()
-            return await asyncio.Event().wait()  # nobody leaves: Streamlit 1.69 listens for it, and is cancelled once it has answered
+            await whole.wait()  # Streamlit 1.69 listens meanwhile for who leaves: nobody, before the end
+            return {"type": "http.disconnect"}
 
         # ``http.response.pathsend`` would hand over a path, not the bytes.
         plain = {**scope, "headers": [(k, v) for k, v in scope["headers"] if k == b"host"],

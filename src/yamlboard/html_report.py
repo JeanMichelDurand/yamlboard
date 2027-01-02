@@ -121,15 +121,16 @@ def _inlined(chart: Any, df: pd.DataFrame | None = None) -> Any:
 
 def specification(df: pd.DataFrame, kind: ChartType, report: Report, x: q.Group, measures: Sequence[q.Measure],
                   color: q.Group | None, colors: Mapping[str, str] | None, fmt: ChartFormat,
-                  measure_colors: Mapping[str, str] | None) -> dict[str, Any]:
-    """The board's chart (``charts.build``) as a Vega-Lite specification, with the columns it draws and no other."""
+                  measure_colors: Mapping[str, str] | None, named: Mapping[str, str] | None = None) -> dict[str, Any]:
+    """The board's chart (``charts.build``) as a Vega-Lite specification, with the columns it draws and no other. ``named``: the values
+    that the legend of the one on screen names, where there are many; None: the largest."""
     share = (charts.LINE, charts.PART, charts.WHOLE, charts.LINE_NAME)
     drawn = [x.field, *([color.field] if color else []), *(m.alias for m in measures), *share]
     df = df[[c for c in df.columns if c in drawn]]
     split = color and color.field
     chart = charts.build(df, kind, report, x.field, measures, split, x.grain, color and color.grain, colors, fmt=fmt,
-                         legend_width=WIDTH - 80, measure_colors=measure_colors)
-    height = max(HEIGHT, charts.bars_height(df, kind, report, x.field, measures, split, WIDTH - 80) or 0)
+                         legend_width=WIDTH - 80, measure_colors=measure_colors, named=charts.on_this_side(named))
+    height = max(HEIGHT, charts.bars_height(df, kind, report, x.field, measures, split, WIDTH - 80, colors) or 0)
     spec = _inlined(charts.drawable(chart.copy(deep=True))).to_dict()
     spec.pop("$schema", None)
     locale = {k: v for k, v in spec.pop("config", {}).items() if k == "locale"}  # the rest is the page's (``html_file``)
@@ -230,12 +231,14 @@ def card(report: Report, kind: ChartType, df: pd.DataFrame, rows: Sequence[q.Gro
          measures: Sequence[q.Measure], fmt: ChartFormat, *, chart_df: pd.DataFrame | None = None,
          totals: pd.DataFrame | None = None, was: kpi.Compared | None = None, colors: Mapping[str, str] | None = None,
          measure_colors: Mapping[str, str] | None = None, notes: Sequence[str] = (), truncated: bool = False,
-         drawn: bool = True, limit: int = MAX_ROWS, hidden: int = 0, unfilled: bool = False) -> Card:
+         drawn: bool = True, limit: int = MAX_ROWS, hidden: int = 0, unfilled: bool = False,
+         named: Mapping[str, str] | None = None) -> Card:
     """A result as the board draws it: ``kind`` and ``fmt`` are those of ``charts.instead``, and ``notes`` has what it says.
     ``df``: its rows, by ``rows`` and ``columns``; ``chart_df``: with their empty cells
     (``charts.fill``), None to draw ``df``; ``totals``: the measures over a split first one, by row group; ``was``: a KPI
     card's period before; ``truncated``: the result itself was cut; ``drawn``: False for the numbers alone;
-    ``hidden``: the partial groups left out; ``unfilled``: ``chart_df`` lacks its empty cells, which are too many."""
+    ``hidden``: the partial groups left out; ``unfilled``: ``chart_df`` lacks its empty cells, which are too many;
+    ``named``: see ``specification``."""
     shown = measures[:1] if kind.one_dimension else measures
     x, color = (rows[0] if rows else None), (columns[0] if columns else None)
     heading = charts.title(report, measures, x and x.field, x and x.grain, color and color.field, color and color.grain)
@@ -252,7 +255,7 @@ def card(report: Report, kind: ChartType, df: pd.DataFrame, rows: Sequence[q.Gro
     if x is None or df.empty or why or not drawn:
         return Card(heading, table=numbers, notes=notes if len(df) else [*notes, tr("No rows.")])
     spec = specification(df if chart_df is None else chart_df, kind, report, x, shown, None if kind.one_dimension else color,
-                         colors, fmt, measure_colors)
+                         colors, fmt, measure_colors, named)
     if any(np.isinf(f[m.alias].astype(float)).any() for f in (df, totals) if f is not None for m in shown if m.alias in f):
         notes.append(known(INFINITE))
     if unfilled:
@@ -268,12 +271,14 @@ def card(report: Report, kind: ChartType, df: pd.DataFrame, rows: Sequence[q.Gro
 @dataclass(frozen=True)
 class Read:
     """What a chart's statements returned: its rows, those of the measures over a split first one, the extent of each date
-    period when the partial ones are hidden, and a KPI card's period before."""
+    period when the partial ones are hidden, and a KPI card's period before. ``named``: what the legend on screen names
+    (``specification``)."""
 
     df: pd.DataFrame
     totals: pd.DataFrame | None = None
     spans: Mapping[q.Group, pd.DataFrame] = field(default_factory=dict)
     was: kpi.Compared | None = None
+    named: Mapping[str, str] | None = None
 
 
 def fetch(report: Report, plan: Plan, params: Mapping[str, Any], place: q.Place, url: Any, dialect: Dialect,
@@ -331,7 +336,7 @@ def planned(report: Report, plan: Plan, params: Mapping[str, Any], got: Read, li
     hidden, df, totals = len(df) - len(whole(df)), whole(df), None if totals is None else whole(totals)
     return card(report, plan.kind, df, rows, columns, plan.shown, plan.fmt, chart_df=chart_df, totals=totals, was=got.was,
                 colors=mine, measure_colors=over, notes=said, truncated=truncated, limit=limit,
-                hidden=hidden, unfilled=unfilled)
+                hidden=hidden, unfilled=unfilled, named=got.named)
 
 
 def about(report: Report, plan: Plan, params: Mapping[str, Any], read: float | None) -> str:

@@ -14,7 +14,9 @@ measure: the chart leaves a gap there and a line breaks, unless the chart's form
 from __future__ import annotations
 
 import base64
+import itertools
 import json
+import textwrap
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from datetime import datetime, timedelta
@@ -564,15 +566,15 @@ def palette(report: Report, field: str | None, values: list[str],
     return {v: chosen.get(v, hues[i % len(hues)]) for i, v in enumerate(values)}
 
 
-NAMED = 8  # the split values a legend names, and the colours it has for them: past that, colours were used twice
+NAMED = 8  # the split values a legend names by itself, and the colours it has for them: past that, colours were used twice
 
 
 def largest(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Sequence[q.Measure], color: str | None,
             x_grain: Grain | None = None, color_grain: Grain | None = None, colors: Mapping[str, str] | None = None,
             before: Mapping[str, str] | None = None) -> dict[str, str] | None:
-    """The split values that a chart of more than ``NAMED`` names, in legend order, each with its colour: those given a colour
-    (``colors``, the report's), then those named ``before`` that are still there, in the same colour, then the largest, by
-    the sum of their absolute values. None: a chart that names them all, or has no split."""
+    """The split values that a chart of more than ``NAMED`` names, in legend order, each with its colour: all those given one
+    (``colors``, the report's), then up to ``NAMED`` those named ``before`` that are still there, in the same colour, and the largest,
+    by the sum of their absolute values. None: a chart that names them all, or has no split."""
     if kind.one_dimension or not color or (several(kind, measures) and not keeps_split(kind, measures, color)):
         return None
     if df[color].nunique(dropna=False) <= NAMED:  # most charts: nothing else to work out
@@ -585,11 +587,24 @@ def largest(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures:
     sums = pd.to_numeric(df[measures[0].alias]).abs().groupby(texts.to_numpy()).sum()
     by_size = sorted(values, key=lambda v: -float(sums.get(v, 0)))  # as large: in legend order
     given = {**field.colors, **(colors or {})}
+    chosen = [v for v in values if v in given]
     kept = {v: hue for v, hue in (before or {}).items() if v in sums.index and v not in given}
-    picked = {*[*dict.fromkeys((*(v for v in by_size if v in given), *kept, *by_size))][:NAMED]}
-    free = [h for h in theme.series() if h not in {kept[v] for v in kept if v in picked}]
-    hues = iter(free or theme.series())
-    return {v: given.get(v) or kept.get(v) or next(hues) for v in values if v in picked}
+    rest = [v for v in dict.fromkeys((*(v for v in by_size if v in kept), *by_size)) if v not in given]
+    picked = {*chosen, *rest[:max(0, NAMED - len(chosen))]}
+    if len(picked) == len(values):
+        return None
+    taken = {given[v].upper() for v in chosen}  # a colour given to one is no other's, its owner's until then either
+    hues = {v: hue for v, hue in kept.items() if v in picked and hue.upper() not in taken}
+    taken |= {hue.upper() for hue in hues.values()}
+    free = itertools.cycle([h for h in theme.few() if h.upper() not in taken] or theme.few())
+    return {v: given.get(v) or hues.get(v) or next(free) for v in values if v in picked}
+
+
+def on_this_side(named: Mapping[str, str] | None) -> dict[str, str] | None:
+    """``named`` (``largest``) as a reader of one side of the theme saw it, for a file that is drawn on another: the same values,
+    each in the colour of the same place."""
+    here, there = theme.few(), {h: i for side in reversed(theme.current().sides) for i, h in enumerate(theme.few(side))}
+    return {v: here[there[h] % len(here)] if h in there and h not in here else h for v, h in named.items()} if named else None
 
 
 def few_hues(report: Report, field: str, values: Iterable[str], named: Mapping[str, str], colors: Mapping[str, str] | None = None) -> dict[str, str]:
@@ -603,20 +618,26 @@ def few_title(named: int, total: int) -> str:
     return tr("{n} of {total} named, the others in grey", n=number(named), total=number(total))
 
 
+def _clear(used: Collection[str], candidates: Sequence[str]) -> Sequence[str]:
+    """``candidates`` for a line over values in the colours ``used``: its greys last where some are in grey (``few_hues``)."""
+    return theme.coloured_first(candidates) if theme.others() in used else candidates
+
+
 def over_palette(report: Report, measures: Sequence[q.Measure], used: Iterable[str],
                  colors: Mapping[str, str] | None = None) -> dict[str, str]:
     """The colours of the measures drawn over a split one, by their key: the user's, else the first of the theme's
     that looks like no split value's (``used``) and no other line's."""
     taken, hues = list(used), {}
     for key in (measure_key(report, m) for m in measures):
-        hues[key] = theme.apart(taken, [*theme.series(), theme.line(), theme.ink()])
+        hues[key] = theme.apart(taken, _clear(taken, [*theme.series(), theme.line(), theme.ink()]))
         taken.append(hues[key])
     return {key: (colors or {}).get(key, hue) for key, hue in hues.items()}
 
 
 def line_color(report: Report, color: str | None, values: list[str], colors: Mapping[str, str] | None) -> str:
     """The share line's colour over columns split by ``color`` into ``values``."""
-    return theme.apart(palette(report, color, values, colors).values(), [theme.line(), *theme.series(), theme.ink()])
+    used = palette(report, color, values, colors).values()
+    return theme.apart(used, _clear(used, [theme.line(), *theme.series(), theme.ink()]))
 
 
 def family(kind: ChartType, chart: ChartType | None = None) -> ChartType:
@@ -1038,6 +1059,8 @@ def narrow_legends(chart: Any, width: int) -> Any:
             if not isinstance(legend, alt.Legend) or not isinstance(columns := legend._get("columns"), int):
                 continue
             labels = scale._get("domain") if isinstance(scale, alt.Scale) else None
+            if isinstance(few := legend._get("values"), list):
+                labels = few
             if not isinstance(labels, list) or not labels:
                 continue
             entry = round(24 + 6.7 * max(len(str(v)) for v in labels))
@@ -1054,15 +1077,17 @@ MAX_LABELS = 200  # past that, 2,800 px of bars: the chart keeps its height, and
 
 
 def bars_height(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Sequence[q.Measure],
-                color: str | None = None, width: int = LEGEND_WIDTH) -> int | None:
+                color: str | None = None, width: int = LEGEND_WIDTH, colors: Mapping[str, str] | None = None) -> int | None:
     """The least height, in pixels, at which every bar of a chart that runs across has its label; None: another chart,
-    or too many bars."""
+    or too many bars. ``colors``: those given to split values, which the legend then names."""
     bars = df[x].nunique(dropna=False)
     if kind not in BARS or bars > MAX_LABELS:
         return None
     dim, values = legend(df, kind, report, x, color, measures=measures)
     few = len(values) > NAMED and color is not None and (not several(kind, measures) or keeps_split(kind, measures, color))
-    rows = (-(-(NAMED if few else len(values)) // fit_legend(values, width).columns) + few) if dim else 0  # and its title's
+    shown = max(NAMED, sum(v in {**report.field_map[color].colors, **(colors or {})} for v in values)) if few and color else len(values)
+    titled = 0 if shown == len(values) else len(title_lines(few_title(shown, len(values)), width))
+    rows = (-(-shown // fit_legend(values, width).columns) + titled) if dim else 0
     if keeps_split(kind, measures, color):
         rows += 1  # the other measures' names
     return bars * BAR_PX + AXIS_PX + rows * LEGEND_ROW_PX
@@ -1080,13 +1105,19 @@ def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.
     if named and color:
         _, values = legend(df, kind, report, x, color, x_grain, color_grain)
         colors = few_hues(report, color, values, named, colors)
-        if kind is ChartType.LINE and pd.api.types.is_datetime64_any_dtype(df[x]):  # drawn first, so under the others
+        if kind is ChartType.LINE:  # drawn first, so under the others: the axis has an order of its own
             f = report.field_map[color]
             df = df.iloc[_text(df[color], f.type.temporal, color_grain, report.first_day, f.zone).isin(list(named)).to_numpy().argsort(kind="stable")]
     chart = _chart(df, kind, report, x, measure, color, x_grain, color_grain, colors, *args, **kwargs)
     if named and color:
         _name_few(chart, color, list(named), len(values), kwargs.get("legend_width", LEGEND_WIDTH))
     return _written(chart, report, dates, measures)
+
+
+def title_lines(text: str, width: int) -> list[str]:
+    """A legend's title for a legend of ``width`` pixels: on two lines where it may not fit, as the browser cuts it. A character takes 7
+    pixels, and the axis a quarter of a chart this narrow (Chromium, 2027-01-02)."""
+    return [text] if len(text) * 7 <= width * 0.75 else textwrap.wrap(text, max(len(text) * 3 // 5, 12))
 
 
 def _name_few(chart: Any, color: str, named: list[str], total: int, width: int) -> None:
@@ -1096,7 +1127,7 @@ def _name_few(chart: Any, color: str, named: list[str], total: int, width: int) 
         if shade is alt.Undefined or shade._get("shorthand") != f"{color}:N" or not isinstance(shade._get("legend"), alt.Legend):
             continue
         fitted = fit_legend(named, width)
-        fitted.values, fitted.title, fitted.titleAnchor = named, few_title(len(named), total), "start"
+        fitted.values, fitted.title, fitted.titleAnchor = named, title_lines(few_title(len(named), total), width), "start"
         fitted.titleLimit = width  # else 180 pixels
         shade.legend = fitted
         mark = unit.mark if isinstance(unit.mark, str) else unit.mark.type
@@ -1137,7 +1168,8 @@ def _chart(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q
         _, values = legend(df, kind, report, x, color, x_grain, color_grain)
         name, *_ = share_titles(report, measures[0], line)
         widths = [min(len(str(v)) * LABEL_PX, legend_width / 3) + SWATCH_PX for v in (*values, name)]
-        beside = max(widths[:-1], default=0) * len(values) + widths[-1] <= legend_width
+        named = min(len(values), sum(c != theme.others() for c in palette(report, color, values, colors).values()))  # the grey ones have no entry
+        beside = max(widths[:-1], default=0) * named + widths[-1] <= legend_width
         return _over(chart, line, kind, report, x, measures[0], color, x_grain, selectable, fmt,
                      "top" if beside else "bottom", legend_width, line_color(report, color, values, colors), order)
     if not selectable:

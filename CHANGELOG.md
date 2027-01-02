@@ -44,9 +44,9 @@
   settings; a period that ends now is filled again every quarter of an hour, or every minute in a chart by minute. What is not kept yet is filled in half the time. The figures are the same.
   Same machine, medians of 15 openings.
 - **A chart split into more than eight values names the eight largest, and draws the others in grey.** With a hundred, the legend took nearly all the height, and each colour
-  served a dozen values. Largest is by the sum of the absolute values shown. A value given a colour, by the report or by a reader, keeps it and goes first; the eight
-  that a reader sees stay, each in its colour, while they are still shown. The figures do not change, and every name is in the tooltip and in the *Table*. With both
-  chart engines, and in the HTML pages and the PDFs printed from them. To name another value, give it a colour.
+  served a dozen values. Largest is by the sum of the absolute values shown. Every value given a colour, by the report or by a reader, keeps it and is named, past eight too; those
+  that a reader sees named stay, each in its colour, while they are still shown. The figures do not change, and every name is in the tooltip and in the *Table*. With both
+  chart engines, and in the HTML pages, which name the same as the screen, and the PDFs printed from them. To name another value, give it a colour.
 - **Plotly's charts are kept too**, as Vega-Lite's are since 1.17.0, in the same 32 MB. To open a dashboard of 10 charts the server takes 110 ms of its CPU in
   place of 280, and 150 in place of 1,630 with 100 series a chart. That is the server's time: a reader sees these charts no sooner, as the browser still has Plotly
   to run. With 100 series, the last chart on screen comes after 2.9 s, where Vega-Lite takes 0.4. Medians of 8 openings, 4 before.

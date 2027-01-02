@@ -219,6 +219,24 @@ def test_a_click_low_on_an_open_dashboard_waits_for_no_screen_above(board, monke
     assert drawn[-1] == drawn[0]  # it opens again, at its top
 
 
+def test_reset_colours_where_a_legend_names_a_few(board, monkeypatch):
+    """Of a dashboard being edited: the chart's own colour comes back, and no other stays."""
+    from tests.test_app import legend_colours
+
+    monkeypatch.setattr(charts, "NAMED", 2)
+    board.run()
+    board.button(key="dashboard:edit").click().run()
+    before = legend_colours(board)
+    other = next(v for v in ("South", "East", "West") if v not in before)
+    d = next(d for d in dashboards.load_dir(DASHBOARDS)[0] if d.name == "Overview")
+    prefix = f"dash:{d.label}:{d.sig}:"
+    board.session_state[prefix + "colors"] = {"region": {other: "#123456"}}
+    board.run()
+    assert legend_colours(board)[other] == "#123456" and "North" in before
+    board.button(key=prefix + "color_reset").click().run()
+    assert legend_colours(board) == before and not board.exception
+
+
 def test_no_dashboard_says_how_to_make_one(board, monkeypatch, tmp_path):
     (tmp_path / "datasources.yml").write_text((EXAMPLES / "datasources.yml").read_text())
     monkeypatch.setenv("YAMLBOARD_REPORTS", str(tmp_path))

@@ -62,15 +62,17 @@ NAMED = "yb:named"  # the session's: the split values each chart last named, wit
 def named(where: str, df: Any, kind: Any, report: Any, x: str, measures: Any, color: str | None, x_grain: Any, color_grain: Any,
           colors: Any = None) -> dict[str, str] | None:
     """``charts.largest`` for the chart at ``where`` on the page: those it named before stay while they are shown, so that a colour
-    does not pass from one to another as the period changes."""
+    does not pass from one to another as the period changes. Not those that were given a colour: taken back, it is gone."""
     import streamlit as st
 
     from yamlboard import charts
 
-    kept, about = st.session_state.setdefault(NAMED, {}), (where, report.id, color, theme_side())
-    found = charts.largest(df, kind, report, x, charts._measures(measures), color, x_grain, color_grain, colors, kept.get(about))
-    if found:
-        kept[about] = found
+    shown = charts._measures(measures)
+    kept, about = st.session_state.setdefault(NAMED, {}), (where, report.id, color, shown[0].alias, theme_side())
+    found = charts.largest(df, kind, report, x, shown, color, x_grain, color_grain, colors, kept.get(about))
+    if found and color:
+        given = {**report.field_map[color].colors, **(colors or {})}
+        kept[about] = {v: hue for v, hue in found.items() if v not in given}
     return found
 
 
@@ -126,7 +128,8 @@ def show(*args: Any, key: str | None = None, on_pick: Callable[[Any], None] | No
         st.info(why, icon=":material/functions:")
         return
     df, kind, report, x, measure, color = (*args, None)[:6]
-    least = charts.bars_height(df, kind, report, x, charts._measures(measure), color, legend_width or charts.LEGEND_WIDTH)
+    colors = args[8] if len(args) > 8 else kwargs.get("colors")
+    least = charts.bars_height(df, kind, report, x, charts._measures(measure), color, legend_width or charts.LEGEND_WIDTH, colors)
     limit = PAGE_LIMIT if height == "content" else height
     if least and least > (PAGE_HEIGHT if height == "content" else height):  # as high as its labels need, scrolling past the limit
         with st.container(height=limit, border=False) if least > limit else st.container():
