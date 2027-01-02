@@ -284,7 +284,7 @@ def in_memory(url: str) -> bool:
 def _watched(report: Report, url: str) -> str:
     """``url`` with the versions the report's results depend on: its datasource's and its own. The same ``url`` when there is none."""
     own = report.version
-    if own is NO_VERSION or in_memory(url):
+    if own is NO_VERSION:
         return url
     found = [v for v in (getattr(url, "version", None),
                          own and VersionQuery(f"{report.datasource}/{report.id}", own.sql, own.every)) if v]

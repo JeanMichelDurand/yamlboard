@@ -285,9 +285,37 @@ def test_off_takes_a_report_out(data):
     assert watched(data) == []
 
 
-def test_a_duckdb_in_memory_is_not_watched(data):
+def test_the_guides_version_of_parquet_files(data, looks, tmp_path):
+    """On a DuckDB in memory, as it is written in the guide but for the folder."""
+    guide = (Path(__file__).parent.parent / "docs" / "how-to" / "cache.md").read_text(encoding="utf-8")
+    block = next(b for b in guide.split("```yaml")[1:] if "read_blob" in b).partition("```")[0]
+    files = tmp_path / "data"
+    files.mkdir()
+
+    def write(name, n):
+        duckdb.sql(f"copy (select {n} as n) to '{files / name}' (format parquet)")
+
+    write("a.parquet", 1)
+    (data.root / "datasources.yml").write_text(block.replace("data/", f"{files}/").replace("files:\n", "default:\n", 1))
+    sql = f"select sum(n)::integer as n from '{files}/*.parquet'"
+    data.report("sales", sql="select 'x' as region, 1 as amount")
+    data.fetch(sql=sql)
+    looks.pass_()
+    assert data.total(sql=sql) == 1 and data.fetch(sql=sql).attrs["versions"]
+    write("b.parquet", 5)
+    assert data.total(sql=sql) == 1
+    looks.pass_(11)
+    assert data.total(sql=sql) == 6
+    (files / "a.parquet").unlink()
+    looks.pass_(11)
+    assert data.total(sql=sql) == 5
+
+
+def test_a_version_of_a_table_in_memory_goes_by_time(data, looks):
     (data.root / "datasources.yml").write_text(yaml.safe_dump({"default": {"url": "duckdb:///:memory:", "version": VERSION}}))
-    assert watched(data) == []
+    data.fetch(sql="select 1 as n")
+    looks.pass_()
+    assert "versions" not in data.fetch(sql="select 1 as n").attrs
 
 
 @pytest.mark.parametrize("value", [3, "1.2", "select 1", [1]])
@@ -417,13 +445,13 @@ def test_validate_refuses_a_wrong_version(data, capsys, version, said, where):
     assert said in capsys.readouterr().err
 
 
-def test_validate_refuses_a_version_with_sources_or_in_memory(data, capsys):
+def test_validate_refuses_a_version_with_sources_and_warns_in_memory(data, capsys):
     data.report("joined", version={"sql": "select 1 as v"}, sources={"s": {"datasource": "default", "sql": "select 1 as n"}})
     assert cli.main(["validate", str(data.root)]) == 1
     assert "a report with `sources` has none of its own" in capsys.readouterr().err
     (data.root / "joined.yml").unlink()
     (data.root / "datasources.yml").write_text(yaml.safe_dump({"default": {"url": "duckdb:///:memory:", "version": VERSION}}))
-    assert cli.main(["validate", str(data.root), "--format", "json"]) == 1
+    assert cli.main(["validate", str(data.root), "--format", "json"]) == 0
     answer = json.loads(capsys.readouterr().out)
     assert "DuckDB in memory" in json.dumps(answer) and "datasources.yml" in json.dumps(answer)
 

@@ -274,15 +274,15 @@ def _version_problems(report: Report, datasources: Mapping[str, Any], text: str 
     if own := report.version or None:
         dialect = url_dialect(url)
         if in_memory(url):
-            wrong.append(Said(f"{whose}: version: {IN_MEMORY}", ("version",)))
-        elif why := one_statement.problem(own.sql, dialect.name if dialect else None):
+            notes.append(Said(f"{whose}: version: {IN_MEMORY}", ("version",)))
+        if why := one_statement.problem(own.sql, dialect.name if dialect else None):
             (wrong if why.certain else notes).append(Said(f"{whose}: version.sql: {why}", ("version", "sql"), bare=str(why)))
     if (own or getattr(url, "version", None)) and reads_clock(report.sql):
         notes.append(Said(f"{whose}: sql reads the clock, so its result changes with no new data: a `cache` longer than that is too long",
                           ("sql",)))
 
 
-IN_MEMORY = "a DuckDB in memory has none: each of its connections is a database of its own"
+IN_MEMORY = "on a DuckDB in memory it can read files, not tables: each connection is a database of its own"
 
 
 def _datasource_versions(datasources: Mapping[str, Any]) -> tuple[list[Said], list[Said]]:
@@ -297,8 +297,8 @@ def _datasource_versions(datasources: Mapping[str, Any]) -> tuple[list[Said], li
             continue
         dialect = url_dialect(url)
         if in_memory(url):
-            wrong.append(Said(f"datasource {name!r}: version: {IN_MEMORY}", (name, "version")))
-        elif why := one_statement.problem(version.sql, dialect.name if dialect else None):
+            notes.append(Said(f"datasource {name!r}: version: {IN_MEMORY}", (name, "version")))
+        if why := one_statement.problem(version.sql, dialect.name if dialect else None):
             (wrong if why.certain else notes).append(Said(f"datasource {name!r}: version.sql: {why}", (name, "version", "sql"), bare=str(why)))
     return wrong, notes
 

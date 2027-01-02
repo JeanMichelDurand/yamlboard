@@ -56,7 +56,8 @@ prepare:
   such as `cache: 1d`, once the version is known to see every change. It is not done alone: a `version` on a datasource reaches all its reports, those on tables
   the load does not write too. `cache: off` and `--cache-ttl 0` still turn everything off, the looks and the preparing too.
 - `validate` warns when the SQL of a report with a version reads the clock (`now()`, `current_date`): its result changes with no new data.
-- A DuckDB in memory has no `version`, and `validate` refuses it: each thread there has a database of its own.
+- On a DuckDB in memory, a version can read files (Parquet, CSV), which are the same for every connection, but not tables: each connection is a
+  database of its own. One that names a table fails, and the report goes by time. `validate` warns of it.
 - An API has no `version` in 1.18. Its rows are kept by time.
 - **Upgrade the boards first.** 1.17 ignores `version` in a report, but refuses a `datasources.yml` that has one (both checked).
 

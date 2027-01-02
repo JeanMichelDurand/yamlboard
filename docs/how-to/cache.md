@@ -81,6 +81,19 @@ too. There is no way to keep only the report's own: `version: off` takes it out 
 | `max(updated_at), count(*)` | New and changed rows, and most deletions. Not a row whose transaction began earlier and was committed later |
 | `max(day)` | New days only. **A correction of the past is missed** |
 
+For Parquet or CSV files that DuckDB reads, take their number, their size and when they were last written. It does not read what is in them:
+
+```yaml
+# datasources.yml
+files:
+  url: "duckdb:///:memory:"
+  version:
+    sql: select count(*) as files, sum(size) as bytes, max(last_modified) as data_at from read_blob('data/*.parquet')
+```
+
+It sees a file that is added, removed or written again. It misses one replaced by a file of the same size that is not newer. Write a file under another
+name and rename it once it is whole, or a report can read half of it. On a DuckDB in memory, a version can read files only, not a table: `validate` reminds you of it.
+
 - **The version must be written with the data, or after it.** Written before, the board would read the old rows and keep them as the new ones.
 - **It must come from the same server as the data.** If one address leads to several copies of a database, the version can come from one that is ahead,
   and the rows from one that is late.
@@ -101,7 +114,7 @@ If the query fails, is too slow, or gives no row, several rows or only empty val
   BigQuery or Databricks was not tried.
 - The looks are not in the run log. They are in the [metrics](metrics.md).
 
-Not yet: a report that [joins several datasources](join-datasources.md), an API and a DuckDB in memory are kept by time. An open page does not change by itself: the
+Not yet: a report that [joins several datasources](join-datasources.md) and an API are kept by time. An open page does not change by itself: the
 next click shows the new data, or the auto-refresh timer, which then runs the queries only if the data changed.
 
 **Update every board before you write `version` in `datasources.yml`**: yamlboard 1.17 and older refuse the file.
