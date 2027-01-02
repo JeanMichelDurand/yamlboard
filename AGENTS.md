@@ -42,6 +42,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/yaml_text.py` | Reads the YAML that people write: `load`, whose error gives the reason and the line and quotes nothing of the file. A file that is loaded to be used, or whose error is shown, goes through it |
 | `src/yamlboard/engine.py` | Datasources, running statements (always rolled back), the run log |
 | `src/yamlboard/sources.py` | Reports with `sources:`: loads each one's rows, typed and limited, into the DuckDB that joins them; `engine_at(query.place(…))` is how a page or a command gets its engine (`docs/design/sources.md`); server-only |
+| `src/yamlboard/versions.py` | The version of the data, a small query looked at every few seconds (`docs/design/fresh-data.md`): a number, or None when no recent look confirms it. Take it before the query whose result is kept under it, never after. No Streamlit, no database; server-only |
 | `src/yamlboard/rest.py` | The HTTP client of API datasources (`api:` in `datasources.yml`, a source's `request:`): sign-in, values encoded in the request, paging, limits, secrets kept out of errors. Knows nothing of reports; standard library only |
 | `src/yamlboard/flux.py` | InfluxDB 2 for `rest.py`: a Flux query's values as syntax-tree literals (never text), and annotated CSV as rows |
 | `src/yamlboard/neo4j.py` | What a `cypher` request sends to Neo4j's Query API and how its typed answer becomes rows; `rest.py` calls it. Pure |
