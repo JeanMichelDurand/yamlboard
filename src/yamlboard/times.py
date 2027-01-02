@@ -17,9 +17,11 @@ import os
 import re
 import time
 from calendar import monthrange
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import date, datetime, timedelta, timezone
-from functools import lru_cache
+from functools import lru_cache, wraps
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, available_timezones
@@ -452,6 +454,43 @@ def now(zone: str | None = None) -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None, second=0, microsecond=0)
 
 
+_HELD: ContextVar[Callable[[], datetime | None] | None] = ContextVar("yamlboard_held_now", default=None)
+
+
+@contextmanager
+def holding(at: Callable[[], datetime | None] | datetime | None) -> Iterator[None]:
+    """In the block, in this thread, the periods that end now end at ``at``, naive UTC: a page of a report with a version, whose
+    statement would else change every minute. A function is asked only if a period needs it. None, its answer too: the real clock."""
+    token = _HELD.set(at if callable(at) else lambda: at)
+    try:
+        yield
+    finally:
+        _HELD.reset(token)
+
+
+def held() -> datetime | None:
+    """The instant that ``holding`` gave; None: the real clock."""
+    at = None if frozen() else _HELD.get()
+    return at() if at else None
+
+
+def still(fn: Callable[..., Any]) -> Callable[..., Any]:
+    """``fn``, which runs later and in another thread, with the periods as they are here: a download has those of its page."""
+    at = held()
+
+    @wraps(fn)
+    def run(*args: Any, **more: Any) -> Any:
+        with holding(at):
+            return fn(*args, **more)
+
+    return run
+
+
+def period_now(zone: str | None = None) -> datetime:
+    """``now``, or the instant that stands for it (``holding``): where a period ends."""
+    return held() or now(zone)
+
+
 def as_of(when: float | None, zone: str | None = None) -> str:
     """``as of 14:32 UTC``, with its day when that is not today: when a result was read from the database, in seconds
     since the epoch. Empty without one. The real clock's, whatever day the board's is set to. ``zone``: the board's,
@@ -498,7 +537,7 @@ def _calendar(name: str, today: date) -> tuple[date, date]:
 
 def period_bounds(name: str, days: bool, at: datetime | None = None, zone: str | None = None,
                   local: bool = False) -> tuple[Any, Any]:
-    """The start and end of a period ending ``at`` (default: ``now()``), or of one of ``CALENDAR`` around it.
+    """The start and end of a period ending ``at`` (default: ``period_now()``), or of one of ``CALENDAR`` around it.
 
     ``days``: for date parameters, the start's day to today; else two naive UTC instants. In a ``zone``, days are counted
     there: *last 7 days* starts at the same time of its clock. ``local``: two times of that clock in place of instants, for a
@@ -506,7 +545,7 @@ def period_bounds(name: str, days: bool, at: datetime | None = None, zone: str |
     """
     import pandas as pd
 
-    end = at or now(zone)
+    end = at or period_now(zone)
     if not days and not local and name == "last_hour":
         return end - timedelta(hours=1), end
     there = wall(end, zone)

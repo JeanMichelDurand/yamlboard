@@ -105,6 +105,8 @@ minute the version was first seen, and moves in steps of 10 minutes from there, 
 until 14:42:20, then 14:42. So such a report is ready for the 10 minutes after new data, not for longer. Dates and whole periods, such as *this month*, are not concerned.
 
 - The page shows the two bounds it used: *last hour, 13:32 to 14:32*. A download of every row uses the same ones.
+- It is never of the day before: at midnight, in the board's zone, it moves to the first minute of the day.
+- If the machine's time is set to another one, "now" is the current minute until the next change of the data.
 - Without a usable number, "now" is the current minute. Exports, alerts and mailings by command always use the real one.
 
 ## Looking

@@ -464,7 +464,7 @@ def test_a_look_that_waits_for_its_turn_is_not_slow_and_begins_when_it_is_sent(f
     get(found, base)
     began = clock.wall() + 3 + LIMIT + 2 + 1
     found.turn()
-    assert got[0] and got[1] is None and got[2] and get(found, base) == versions.Known(a.number, began, a.first)
+    assert got[0] and got[1] is None and got[2] and get(found, base) == versions.Known(a.number, began, a.first, first_at=a.first_at)
 
 
 # --- a call ------------------------------------------------------------------------------------------------------------

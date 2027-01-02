@@ -101,6 +101,13 @@ name and rename it once it is whole, or a report can read half of it. On a DuckD
 
 In each of these cases, `cache` is what ends the mistake.
 
+### Periods that end now
+
+*Last hour* or *Last 7 days* on a date with a time ends at the current minute, so its query would change every minute and nothing could be reused. With a version,
+"now" stands still for 10 minutes on the board's pages: it is the minute when the new data was first seen, then 10 minutes later, and so on. The page shows where its
+period ends, and its downloads have the same one. Days and whole periods, such as *This month*, do not change. Exports, alerts and emails
+made by a command always use the real time.
+
 ### When the version is not known
 
 If the query fails, is too slow, or gives no row, several rows or only empty values, its reports are kept by time, as without a version: for the board's `--cache-ttl`, or for their

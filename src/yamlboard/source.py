@@ -4,9 +4,11 @@ controls come from here."""
 
 from __future__ import annotations
 
+import functools
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import pandas as pd
@@ -58,6 +60,13 @@ class Source:
 
     # When a result was read, in words, and on the board what is known of its data since.
     as_of: Callable[[pd.DataFrame, str | None], str] = lambda df, zone: times.as_of(df.attrs.get("read_at"), zone)
+
+    # What stands for now in a report's periods: given where it reads and its cache. None, its answer too: now is now.
+    stands_at: Callable[[q.Place, int | None], datetime | None] | None = None
+
+    def clock(self, report: Report, place: q.Place) -> AbstractContextManager[None]:
+        """Around what reads and shows ``report``'s periods."""
+        return times.holding(functools.partial(self.stands_at, place, report.cache) if self.stands_at else None)
 
     @contextmanager
     def shown_errors(self) -> Iterator[None]:

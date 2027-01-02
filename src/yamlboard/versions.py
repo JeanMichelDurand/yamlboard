@@ -18,9 +18,9 @@ import itertools
 import logging
 import threading
 import time
-from collections.abc import Callable, Hashable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from datetime import time as day_time
 from decimal import Decimal
 from uuid import UUID
@@ -38,6 +38,7 @@ GAP = 1.0  # seconds between two looks, however many calls come
 AGAIN = (5.0, 30.0)  # seconds after a call, the other looks: the job can call before others see what it committed
 CONFIRMED = 60.0  # seconds a number holds after the look that gave it began, at least
 LATE = 2 * LIMIT  # seconds a look may be late, its own time included: the number holds for that past the next one
+HELD = 600.0  # seconds that "now" stands still on a page, from the first look at new data (``stands_at``)
 CALLED = LIMIT + GAP  # seconds a call may wait for its look before the number, which may be old, is not used any more
 FORGOTTEN = 86400.0  # seconds after its last use that a version leaves the memory: the longest a result is kept
 _REASONS = 20  # logged for one version until it is known again
@@ -47,6 +48,18 @@ DATA_AT = "data_at"  # the column that says how old the data is
 Row = Sequence[tuple[str, object]]  # its columns by pairs: `max(a), max(b)` gives two of one name
 Ask = Callable[[Callable[[bool], None]], list[Row]]  # told False when it waits for its turn, True once it sends its query
 _numbers = itertools.count(1)  # one for the process: a version forgotten and met again never has a number of before
+
+
+def stands_at(known: Iterable[Known], now: float, wall: float) -> datetime | None:
+    """The minute, naive UTC, that stands for now on a page with these versions: that of the last change, then a step of ``HELD`` on
+    each time it is over. Counted on the monotonic clock (``now``). None: the machine's own (``wall``) was set since, and this would not be now."""
+    last = max(known, key=lambda k: k.first, default=None)
+    if last is None:
+        return None
+    at = last.first_at // 60 * 60 + (now - last.first) // HELD * HELD
+    if not -60 <= wall - at <= HELD + 120:  # a minute for the one it is cut to, one for two clocks that do not agree
+        return None
+    return datetime.fromtimestamp(at, timezone.utc).replace(tzinfo=None)
 
 
 class NoVersion(ValueError):
@@ -61,6 +74,7 @@ class Known:
     since: float  # when the last look that gave it began, in seconds since the epoch
     first: float  # when the first one did, on the monotonic clock
     data_at: date | datetime | None = None
+    first_at: float = 0.0  # the same in seconds since the epoch
 
 
 @dataclass(frozen=True)
@@ -181,10 +195,10 @@ class Version:
                 self.past[self.known.number] = self.known
                 while len(self.past) > _PAST:
                     del self.past[next(iter(self.past))]
-            self.known = Known(next(_numbers), self._wall, began, data_at)
+            self.known = Known(next(_numbers), self._wall, began, data_at, self._wall)
             log.info("version of %s: number %s", self.name, self.known.number)
         else:
-            self.known = Known(self.known.number, self._wall, self.known.first, data_at)
+            self.known = Known(self.known.number, self._wall, self.known.first, data_at, self.known.first_at)
             if self._told:
                 log.info("version of %s: known again, number %s", self.name, self.known.number)
         self._told.clear()
@@ -314,6 +328,10 @@ class Versions:
                 looker.changed.wait(until - now)
                 now = self._clock()
             return found
+
+    def stands_at(self, known: Iterable[Known]) -> datetime | None:
+        """``stands_at``, now."""
+        return stands_at(known, self._clock(), self._wall())
 
     def keep(self, wanted: Mapping[Hashable, set[Hashable]]) -> None:
         """Look at these queries of each datasource though nobody uses them, and at no other: the prepared pages'. Only those that

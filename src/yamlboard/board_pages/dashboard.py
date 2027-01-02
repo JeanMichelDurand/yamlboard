@@ -23,7 +23,7 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor, as_completed
 from contextlib import AbstractContextManager
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import pandas as pd
@@ -88,6 +88,7 @@ from yamlboard.board import (
     resolved_columns,
     sends_dashboards,
     shown_errors,
+    stands_at,
     storage,
     workspace,
 )
@@ -1064,6 +1065,12 @@ class Pending:
     line: DeltaGenerator | None = None  # the caption under its title, which reads ``said``
     said: str = ""
     dashboard_id: str | None = None  # of one the storage keeps
+    now: Callable[[], datetime | None] | None = None  # what stands for now in its periods (``clock``)
+
+
+def clock(cell: Cell) -> Callable[[], datetime | None] | None:
+    """What stands for now in the periods of a cell's report, the same for its titles, its queries and its chart (``times.holding``)."""
+    return None if (report := cell_report(cell)) is None else lambda: stands_at(ws.url(report), report.cache)
 
 
 def frame(cell: Cell) -> Pending | None:
@@ -1118,7 +1125,7 @@ def frame(cell: Cell) -> Pending | None:
     slot.container(height=cell.height, border=False).caption(tr(":material/hourglass_top: Running query…"))
     cell_px = PAGE_PX * min(cell.width, state[P + "columns"]) // state[P + "columns"] - CARD_PADDING_PX
     return Pending(slot, report, plan, params, q.place(report, ws.url(report), params), cell.height, dashboard.label,
-                   cell_px, cell.key, table, line, said, stored.entry.id if stored else None)
+                   cell_px, cell.key, table, line, said, stored.entry.id if stored else None, clock(cell))
 
 
 def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event,
@@ -1127,8 +1134,8 @@ def result(p: Pending, ctx: ScriptRunContext | None, gone: threading.Event,
     probed, then its queries. Runs in a worker thread, given the page's context so that the cache and the
     session's refresh count are the page's; dropped before it starts once ``gone``. ``asker``: ``board.for_cells``."""
     add_script_run_ctx(threading.current_thread(), ctx)
-    with asker(), abandoned_when(gone), logs.context(report=p.report.id, view="Dashboard", dashboard=p.dashboard,
-                                           dashboard_id=p.dashboard_id):
+    with asker(), abandoned_when(gone), times.holding(p.now), logs.context(report=p.report.id, view="Dashboard", dashboard=p.dashboard,
+                                                                 dashboard_id=p.dashboard_id):
         cmap = resolved_columns(p.place, p.report.own.model_dump_json(), p.params)
         rows, columns = p.plan.groups()
         dialect = dialect_at(p.place)
@@ -1254,7 +1261,8 @@ def draw(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
     colour drawn, when the dashboard can colour them (not a single series, nor a chart
     with no rows)."""
     try:
-        return draw_result(p, future)
+        with times.holding(p.now):
+            return draw_result(p, future)
     except q.ColumnMismatch as e:  # this chart's own: the others are drawn
         st.error(without_links(str(e)), icon=":material/error:")
         return None
@@ -1396,6 +1404,7 @@ def as_page(read: dict[int | str, tuple[Pending, tuple[pd.DataFrame, dict]]]) ->
     title = {c.key: title_of(c) for c in shown}
     keys = [c.key for c in shown]
     name, about = dashboard.name, dashboard.description
+    at = {key: p.now and p.now() for key, (p, _) in read.items()}  # the file says the periods that its figures are of
 
     def one(key: int | str) -> html_file.Card:
         if key not in read:
@@ -1409,7 +1418,8 @@ def as_page(read: dict[int | str, tuple[Pending, tuple[pd.DataFrame, dict]]]) ->
         spans = dict(extra)
         got = html_report.Read(df, spans.pop("totals", None), was=spans.pop("was", None), spans=spans)
         try:
-            return html_dashboard.drawn(title[key], p.report, p.plan, p.params, got)
+            with times.holding(at[key]):
+                return html_dashboard.drawn(title[key], p.report, p.plan, p.params, got)
         except q.ColumnMismatch:  # its own, as on the page: the others are drawn
             return html_dashboard.told(title[key], tr("This chart could not be shown."))
 
@@ -1433,7 +1443,7 @@ for cells in dashboards.grid_rows(shown, columns):
     used = sum(c.width for c in cells)
     slots = st.columns([c.width for c in cells] + ([columns - used] if used < columns else []))
     for j, cell in enumerate(cells):
-        with slots[j].container(border=True), shown_errors():
+        with slots[j].container(border=True), shown_errors(), times.holding(clock(cell)):
             if (p := frame(cell)) is not None:
                 pending.append(p)
 

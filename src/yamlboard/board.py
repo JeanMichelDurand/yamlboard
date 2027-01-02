@@ -15,6 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractContextManager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Any, NoReturn, TypeVar
 from urllib.parse import urlsplit
@@ -193,7 +194,7 @@ def _latest(folder: str) -> _Folder:
 def settle() -> None:
     """First in each run of the page: the folder as all of this run shows it, on a deployed copy that of one version. A part that
     reruns alone keeps it (``recheck``)."""
-    st.session_state.pop(LOOKED, None)
+    _look_again()
     if deployed.on():
         _settle_version()
     folder = reports_dir()
@@ -632,7 +633,7 @@ def whole(report: Report, place: q.Place, rows: q.EveryRow, announced: int, ttl:
                             fields=", ".join(report.field_map[f].title for f in unsorted)))
         return ui.Noted(content, " ".join(notes)) if notes else content
 
-    build = later(read)
+    build = later(times.still(read))
 
     def built() -> Any:
         with ThreadPoolExecutor(1, thread_name_prefix="yamlboard-file") as thread:  # not Streamlit's, which would keep the session
@@ -1070,7 +1071,7 @@ def recheck(report: Report | None) -> None:
     """For a fragment, which reruns without ``gate``: rerun the whole page, so that ``gate`` decides, when it would no
     longer give this reader what the page was drawn with (their rights, their values), or when ``report``, as the page
     was given it, was changed or taken from them (None: a fragment on no report in particular). It looks at the folder as it is now (``_latest``), a minute old at most. Nothing on a page ``gate`` does not guard (the dev app)."""
-    st.session_state.pop(LOOKED, None)  # drawn with the version of the data as it is now
+    _look_again()  # drawn with the version of the data as it is now
     if not _unchanged(report):
         st.rerun(scope="app")
 
@@ -1195,6 +1196,7 @@ MAX_CACHE_TTL = 86400
 RESULTS_BYTES = 64 * 2**20
 CLICKED = "yb:refresh:clicked"  # in the session: when the button last did (ns)
 LOOKED = "yb:versions"  # in the session: the versions of the data this run of the page has read, so that its charts agree
+STANDS = "yb:now"  # in the session: what stands for now on this run of the page, by the versions (``stands_at``)
 REFRESH = "yb:refresh"  # in the session: when auto-refresh or the refresh button last asked for new rows (ns); 0: never
 
 
@@ -1285,6 +1287,24 @@ def _versions(place: q.Place, ttl: int) -> dict[Any, versions.Known] | None:
             return None
         out[datasource, sql] = known
     return out
+
+
+def _look_again() -> None:
+    """A run of the page starts: what the one before read of the versions is of then."""
+    st.session_state.pop(LOOKED, None)
+    st.session_state.pop(STANDS, None)
+
+
+def stands_at(place: q.Place, own: int | None) -> datetime | None:
+    """What stands for now in the periods of a report on ``place``, whose ``cache`` is ``own``, the same for all of a page run: their
+    statement would else change every minute, and nothing read ahead would be found. None: no version is known, now is now."""
+    if not (watched := getattr(place, "watched", ())) or not (known := _versions(place, cache_ttl(own=own))):
+        return None
+    read, key = st.session_state.setdefault(STANDS, {}), (address_of(place), watched)
+    if key not in read:
+        at = VERSIONS.stands_at(known.values())
+        read.setdefault(key, at and max(at, times.day_start(times.today(place.zone), place.zone)))  # no later than the day it is
+    return read[key]
 
 
 def _reused(fn: Callable[..., T], by_time: Callable[..., T], place: q.Place, own: int | None, *args: Any) -> T:
@@ -1384,7 +1404,7 @@ def db_error(e: Exception) -> None:
 
 SOURCE = Source(fetch, resolved_columns, dialect_at, DB_ERRORS, db_error, refresh, auto_refresh,
                 reader=reader_values, recheck=recheck, refused=refused_request, recorded=_recorded, whole=whole,
-                html=html_report.write, as_of=as_of)
+                html=html_report.write, as_of=as_of, stands_at=stands_at)
 
 
 def shown_errors() -> AbstractContextManager[None]:

@@ -190,7 +190,7 @@ def show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Rep
     ``linked``: a field's ``link`` makes its values links to the reports of ``reports``, as addresses of this page.
     ``actions``: draws the page's own buttons in the row of tools beside the title, which it is given.
     Its runs are logged with the report's id, and each view's with the view (``logs.context``)."""
-    with logs.context(report=report.id):
+    with logs.context(report=report.id), source.clock(report, url):
         _show(report, url, reports, advanced, source, defaults, on_address, actions, linked)
 
 
@@ -1127,11 +1127,11 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
             for a page, whatever side this reader sees."""
             picked = st.session_state.get(f"{rid}:colors", {})
             drawn_as = as_kind or view.chart  # the pivot alone: its numbers, in the report's chart
-            return later(functools.partial(
+            return later(times.still(functools.partial(
                 source.html, report, dict(params), list(filters), drawn_as, df, rows, columns, chosen, fmt,
                 chart_df=chart_df if charted else None, totals=totals, was=was if kind and kind.cards else None,
                 colors=picked.get(dim or charts.SERIES), measure_colors=picked.get(charts.MEASURE), notes=said,
-                truncated=truncated, drawn=charted, hidden=hidden, unfilled=unfilled))
+                truncated=truncated, drawn=charted, hidden=hidden, unfilled=unfilled)))
 
         with st.container(border=True):
             card_header(heading, joined(
@@ -1413,7 +1413,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     def detail_view() -> None:
         if source.recheck:
             source.recheck(given)
-        with logs.context(report=rid, view="Detail"):  # a fragment rerun calls this alone, outside show's context
+        with logs.context(report=rid, view="Detail"), source.clock(report, place):  # a fragment rerun calls this alone, outside show's context
             detail_rows()
         if source.drawn:
             source.drawn(rid)

@@ -365,8 +365,8 @@ class _Clocked(_Model):
         return None if self.type is not FieldType.TIMESTAMP or self.local_time else self._board  # type: ignore[attr-defined]
 
     def now(self) -> datetime:
-        """Now, as its values are written."""
-        now = times.now(self._board)
+        """Now, as its values are written: where its periods end (``times.period_now``)."""
+        now = times.period_now(self._board)
         return now if self.zone else times.wall(now, self._board)
 
     def period(self, name: str, days: bool) -> tuple[Any, Any]:

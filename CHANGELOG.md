@@ -6,7 +6,8 @@
 - **The cache follows the data.** `version` in `datasources.yml`, or in a report, is a small query whose answer changes when the data does. The board asks it every
   few seconds, and reads a report again when the answer changes, not when a time is over. The page says how old the data is. If the query fails, the
   reports are kept by time, as before. Reports without a `version` do not change. Not yet for reports that join several datasources. Tried on
-  DuckDB, PostgreSQL and MariaDB. **Update every board before you write it in `datasources.yml`**: older versions refuse the file. See `docs/how-to/cache.md`.
+  DuckDB, PostgreSQL and MariaDB. **Update every board before you write it in `datasources.yml`**: older versions refuse the file. On a page whose
+  report has a version, a period that ends now (*last hour*) ends at the same minute for 10 minutes, and the page shows which. See `docs/how-to/cache.md`.
 - **The job that loads the data can tell the board to look now.** `yamlboard run --hints 9465` opens a port of its own, off by default and on this machine only,
   where a call with a token makes the board ask for the version at once. It carries no data. See `docs/how-to/cache.md`.
 
