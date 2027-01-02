@@ -89,7 +89,7 @@ class Compressed:
             if (made := await self._compress(start, body)) is not None:
                 self._kept[path] = made
                 return made
-            if start.get("status") == 200:  # else it may be another the next time
+            if start.get("status") == 200:  # until the board starts again; any other answer may not be the same the next time
                 self._left.add(path)
         return None
 
@@ -118,7 +118,16 @@ class Compressed:
         # ``http.response.pathsend`` would hand over a path, not the bytes.
         plain = {**scope, "headers": [(k, v) for k, v in scope["headers"] if k == b"host"],
                  "extensions": {k: v for k, v in (scope.get("extensions") or {}).items() if k != "http.response.pathsend"}}
-        await self.app(plain, receive, keep)
+        asking, ended = asyncio.ensure_future(self.app(plain, receive, keep)), asyncio.ensure_future(whole.wait())
+        try:
+            await asyncio.wait({asking, ended}, return_when=asyncio.FIRST_COMPLETED)
+            if not whole.is_set():
+                await asking  # its error, or an answer cut short
+                raise EOFError("an answer without an end")
+        finally:  # the whole file is enough: what the server does after it is not waited for
+            for task in (asking, ended):
+                task.cancel()
+            asking.add_done_callback(lambda task: task.cancelled() or task.exception())  # seen: not one for the log
         return start, b"".join(parts)
 
     @staticmethod

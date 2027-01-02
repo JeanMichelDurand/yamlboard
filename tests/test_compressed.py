@@ -238,14 +238,27 @@ def test_an_app_that_never_ends_keeps_nobody(monkeypatch):
     """Each then has the file as the server gives it to them."""
     class Hangs(Files):
         async def __call__(self, scope, receive, send):
-            await super().__call__(scope, receive, send)
             if b"cookie" not in dict(scope["headers"]):  # ours
                 await asyncio.Event().wait()
+            await super().__call__(scope, receive, send)
 
     monkeypatch.setattr(compressed, "LONGEST", 0.05)
     files = Hangs()
     got, _ = ask_together(files, (), 3)
-    assert all(b"".join(m.get("body", b"") for m in messages[1:]) == SCRIPT for messages in got) and len(files.asked) == 4
+    assert all(b"".join(m.get("body", b"") for m in messages[1:]) == SCRIPT for messages in got) and len(files.asked) == 3
+
+
+def test_an_app_that_stays_after_the_whole_file_is_not_waited_for(monkeypatch):
+    class Stays(Files):
+        async def __call__(self, scope, receive, send):
+            await super().__call__(scope, receive, send)
+            if b"cookie" not in dict(scope["headers"]):  # ours
+                await asyncio.Event().wait()
+
+    monkeypatch.setattr(compressed, "LONGEST", 0.5)
+    files = Stays()
+    got, _ = ask_together(files, (), 3)
+    assert all(dict(messages[0]["headers"])[b"content-encoding"] == b"gzip" for messages in got) and len(files.asked) == 1
 
 
 def test_two_headers_are_read_as_one():
