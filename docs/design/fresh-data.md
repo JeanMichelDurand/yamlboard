@@ -182,7 +182,7 @@ asks when it opens with its default parameters and filters. What is already ther
 - **Readers first.** One statement at a time per datasource, after those of the readers that run there, 10 seconds at most. Each datasource has its own rounds: one that hangs does not stop the others.
 - A page that fails is read again a minute later, then after twice as long each time, half an hour at most: one error at night must not leave a page unprepared all day,
   nor a broken one load the database.
-- A new day alone waits up to a minute, by chance, so that the replicas do not all ask at midnight.
+- A new day alone waits up to a minute, by chance, so that the replicas do not all ask at midnight. A page that fails does not change that for the others.
 - Ready means that the results are in the store when the round ends. If some had no room there, the log says so once.
 - **It ends.** New data during a round does not start the list again: it goes on under the new version, then does **one** more pass, for the pages
   done under the old one. Whatever comes after waits for the next round, which starts a minute after the last one ended at the soonest. So data that changes all the

@@ -1,5 +1,6 @@
 import gc
 import json
+import logging
 from pathlib import Path
 
 import pytest
@@ -254,11 +255,18 @@ def test_basic_mode_hides_the_pivot_and_the_sql_not_the_sort(app):
     assert "Pivot" in app.segmented_control(key="sales:mode:advanced").options and app.code
 
 
-def test_log_dir_is_written(log_dir):
+def test_log_dir_is_written(tmp_path, monkeypatch):
     from yamlboard import logs
 
-    logs.setup()  # once per process: the dev app's tests may have run first
-    assert list(log_dir.glob("yamlboard*.log"))
+    log = logging.getLogger(logs.LOGGER)
+    monkeypatch.setenv("YAMLBOARD_LOG_DIR", str(tmp_path))
+    monkeypatch.setattr(log, "handlers", [])  # it is set up once per process: another test has done it, for a folder of its own
+    monkeypatch.setattr(log, "propagate", log.propagate)
+    monkeypatch.setattr(log, "_yamlboard_setup", False, raising=False)
+    logs.setup(stderr=False)
+    assert list(tmp_path.glob("yamlboard*.log"))
+    for h in log.handlers:
+        h.close()
 
 
 def test_imported_settings_apply(app, ws):

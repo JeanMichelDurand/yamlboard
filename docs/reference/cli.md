@@ -98,7 +98,7 @@ to Streamlit.
 | `--audit FILE` | `YAMLBOARD_AUDIT` | Where the [audit trail](../how-to/audit-trail.md) is written, on `run`, `export` and `compare`; `-`: standard output (default: none) |
 | | `YAMLBOARD_LOG_LEVEL` | `WARNING` keeps only the failures |
 | `--cache-ttl SECONDS` | `YAMLBOARD_CACHE_TTL` | How long a query result is reused: 600 s on `run` and `dev`, 60 s on the dev app's *File* page; a report's `cache:` wins; `0`: off, for every report |
-| | `YAMLBOARD_RESULTS_MB` | On `run`: the memory, in megabytes, of the results kept under a [version of the data](../how-to/cache.md#read-again-when-the-data-changes), and of the reports that [run on request](../how-to/run-on-request.md). Default: 64 |
+| | `YAMLBOARD_RESULTS_MB` | On `run`: the memory, in megabytes, of each replica for the results kept under a [version of the data](../how-to/cache.md#read-again-when-the-data-changes), and for the reports that [run on request](../how-to/run-on-request.md). Default: 64 |
 | `--max-rows N` | `YAMLBOARD_MAX_ROWS` | [The most rows](../how-to/export.md#how-many-rows) in a file of a report's rows, on `run`, `dev` and `export`: 100,000 by default, 1,000,000 at most |
 | `--today DAY` | `YAMLBOARD_TODAY` | The board's today, for data that stops on a known day |
 | `--charts ENGINE` | `YAMLBOARD_CHARTS` | What draws the charts: `vega` (default) or [`plotly`](../how-to/plotly.md), on `run` and `dev`; `lite` takes the option only |

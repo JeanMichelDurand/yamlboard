@@ -110,6 +110,32 @@ reader:
     assert "report 'sales' is not prepared" not in found
 
 
+def test_a_chart_that_gives_the_parameters_itself_is_prepared(folder, capsys, monkeypatch):
+    """The report's own page opens on dates that its rule refuses; the dashboard's dates are right."""
+    folder.report("old", sql="select region, amount from sales where date '2026-01-15' between :since and :until", cache="1d", parameters=[
+        {"name": "since", "type": "date"}, {"name": "until", "type": "date"}], ranges=[{"start": "since", "end": "until"}],
+        rules=[{"param": "until", "rule": "max", "value": "2026-01-31"}])
+    dates = {"period": "custom", "start": "2026-01-01", "end": "2026-01-31"}
+    dashboard(folder, "D", "old", settings=dates)
+    board_yml(folder, prepare={"dashboards": ["D"], "reports": ["old"]})
+    code, found = validate(folder, capsys)
+    assert code == 0 and "prepare: reports: 'old': not prepared: it shows nothing" in found and "dashboards: 'D'" not in found, found
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(folder.root))
+    _, pages = board.pages_to_prepare(None)
+    assert [(one.page, one.dashboard is not None) for one, _ in pages] == [("D", True)]
+    dashboard(folder, "D", "old", {"report": "old", "settings": {"period": "last_month"}}, settings=dates)
+    assert "dashboards: 'D': report 'old' is not prepared" in validate(folder, capsys)[1], "one chart of the two"
+
+
+@pytest.mark.parametrize("size", ["0", "-5", "abc", "1.5", "64MB", "9999999", "²"])
+def test_a_wrong_memory_is_the_default_when_no_command_checked_it(monkeypatch, size):
+    """As in Streamlit Cloud, where the entry file starts the board."""
+    said = []
+    monkeypatch.setenv("YAMLBOARD_RESULTS_MB", size)
+    monkeypatch.setattr(logs.logging.getLogger(logs.LOGGER), "handle", lambda r: said.append(r.getMessage()))
+    assert board._results_mb() == 64 and len(said) == 1 and "64 is used" in said[0]
+
+
 def test_a_joined_report_is_not_prepared_yet(folder, capsys):
     folder.report("joined", sql="select * from s", sources={"s": {"datasource": "default", "sql": "select region, amount from sales"}})
     board_yml(folder, prepare={"reports": ["joined"]})
@@ -480,6 +506,7 @@ def test_the_memory_of_the_results_is_a_number_of_megabytes(folder, monkeypatch,
     monkeypatch.setattr(cli, "_call", lambda cmd, env: 0)
     if fine:
         assert cli.main(["run", str(folder.root)]) == 0
+        assert board._results_mb() == int(size or 64)
     else:
         with pytest.raises(SystemExit, match="a number of megabytes"):
             cli.main(["run", str(folder.root)])

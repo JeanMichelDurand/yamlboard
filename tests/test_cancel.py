@@ -279,9 +279,14 @@ def test_a_cancel_as_the_statement_ends_reaches_nobody_else(name, tmp_path):
     with Threads(3) as threads:
         others = [threads.submit(bob) for _ in range(2)]
         try:
+            took = []  # by one that nobody stops, among the others: this machine's own pace
+            for i in range(20):
+                start = time.perf_counter()
+                threads.submit(asked, "ana", -1 - i, lambda: run(engine, q.Statement("SELECT 2 AS n", {}))).result(20)
+                took.append(time.perf_counter() - start)
             for i in range(300):
                 ana = threads.submit(asked, "ana", i, lambda: run(engine, q.Statement("SELECT 2 AS n", {})))
-                end = time.perf_counter() + (i % 30) * 0.0001
+                end = time.perf_counter() + (i % 30) / 10 * sorted(took)[10]  # up to three times as long
                 while time.perf_counter() < end:
                     pass
                 running.cancel("ana")

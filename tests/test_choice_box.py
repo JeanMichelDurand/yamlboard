@@ -217,17 +217,19 @@ def test_a_label_is_read_as_it_is(board_for):
     assert as_label("see HTTP://e.example") == "see HTTP\\://\u2060e.example"  # no link
 
 
-def test_the_log_and_the_audit_trail_never_hold_what_is_typed(folder, board_for, caplog, tmp_path, monkeypatch):
+def test_the_log_and_the_audit_trail_never_hold_what_is_typed(folder, board_for, tmp_path, monkeypatch):
     write(folder, {"min_length": 1})
     monkeypatch.setenv(audit.VAR, str(tmp_path / "audit.jsonl"))
     at = opened(board_for())
-    caplog.clear()
-    with caplog.at_level(logging.INFO, "yamlboard"):
-        typed(at, "P")  # more than the limit: looked up by its key too
-        typed(at, "pump 7")
-    binds = [r.getMessage().split("-- binds: ")[1] for r in caplog.records if "yb_s_" in r.getMessage()]
+    log, said, ear = logging.getLogger("yamlboard"), [], logging.Handler()  # not ``caplog``: what it hears depends on the tests before
+    monkeypatch.setattr(ear, "emit", lambda r: said.append(r.getMessage()))
+    monkeypatch.setattr(log, "handlers", [*log.handlers, ear])
+    monkeypatch.setattr(log, "level", logging.INFO)
+    typed(at, "P")  # more than the limit: looked up by its key too
+    typed(at, "pump 7")
+    binds = [m.split("-- binds: ")[1] for m in said if "yb_s_" in m]
     assert len(binds) == 3 and all("<searched: 1 characters>" in b for b in binds[:2]) and "<searched: 6 characters>" in binds[2]
-    assert "pump 7" not in caplog.text.lower() and "'P'" not in caplog.text
+    assert "pump 7" not in "\n".join(said).lower() and "'P'" not in "\n".join(said)
     lines = [json.loads(line) for line in (tmp_path / "audit.jsonl").read_text().splitlines()]
     searches = [e for e in lines if e["event"] == "read" and e["view"] is None and e["rows"] is None]
     assert len(searches) == 1 and searches[0]["report"] == "r" and "pump" not in json.dumps(lines).lower()
