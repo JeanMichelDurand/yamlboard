@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **The chart you pick is the chart you get.** Since 1.12, a stacked, 100% or area chart, a pie or a donut of an average, a distinct
+  count, a minimum, a maximum or a median was drawn as plain columns, bars or lines, with a small line under it. It is now drawn as picked, on the Reports page,
+  in dashboards, files and emails, with a warning above it where the sum of its parts is not a real total. See `docs/how-to/aggregations.md`.
+- A stacked or 100% chart picked with no split looked as if nothing had happened: the page says to pick a field in *Split by*. It
+  also says when the split has only one value.
+- A log scale on stacked columns or bars, or on an area, gave an empty chart. They are drawn on a linear scale, and the page says so.
+- A pie or a 100% chart of numbers below zero has a warning: a share of them means nothing.
+- In a stack of more than eight values, those drawn in grey are together at its end. They were scattered between the coloured ones.
+
 ## 1.18.0 (2027-01-02)
 
 ### Added

@@ -133,6 +133,9 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
   loaded into pandas to filter there.
 - **`run` and `dev` wait light.** The command stays in memory as long as its app: `cli.py`, `store_cmd.py` and `times.py` import
   nothing heavy at module level, and a command imports what it alone needs (`tests/test_light_run.py`).
+- **What a person picks is what they get.** Never draw, filter or save something else in silence, even when the choice makes
+  little sense: do it and warn above it, or refuse and say why in its place. A control that changes nothing is a bug.
+  `tests/test_every_choice_shows.py` picks each chart type with each kind of measure.
 - **UTC inside** (`times.py`): ISO-8601 in and out, naive datetimes are UTC.
 - **Pure modules stay pure.** `schema`, `query`, `dialects`, `discover`, `files`, `dbt`, `dashboards`, `settings`, `charts`
   import no Streamlit at module level and are tested without it. Streamlit code lives in the pages and `report_view`.
@@ -175,6 +178,9 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 - `pkill -f` with a pattern that matches your own shell kills it: stop a server by its pid.
 
 ## Releases
+
+Before a release, somebody uses the demo of yamlboard lite as a reader does, without reading the code: every chart type, split,
+measure and filter of a report and a dashboard, looking at what changes on the screen.
 
 Set `version` in `pyproject.toml` and `__version__` in `src/yamlboard/__init__.py`, `uv lock`, date its section in
 `CHANGELOG.md` and bring the pins of README, `action.yml`, `docs/` and `examples/` to it (`tests/test_docs.py` names those left behind), merge to `main`, push a

@@ -887,6 +887,8 @@ def chart_settings(cell: Cell) -> None:
                 state[k + "chart"] = state[k + "e:chart"]
 
             st.selectbox(tr("Chart"), list(ChartType), key=k + "e:chart", format_func=chart_name, on_change=set_chart)
+            if why := charts.unsplit_stack(plan.kind, report, plan.measures, plan.column):
+                st.caption(ui.warned(why))
 
         def pick(label: str, name: str, value: str | None, fields: list[str], none: str, **more: Any) -> None:
             state[k + f"e:{name}"] = UNSET if value is None else value
@@ -1334,7 +1336,6 @@ def draw_result(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
                                     x.grain, color and color.grain)
     plan = replace(plan, kind=kind, fmt=fmt, measures=plan.shown)
     df, said = charts.add_share(df, plan.kind, report, x.field, plan.shown, color and color.field, plan.fmt, truncated)
-    said = [note, *said] if note else said
     spans = dict(spans)
     totals = spans.pop("totals", None)
     result = df  # without its empty cells
@@ -1369,6 +1370,10 @@ def draw_result(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
     over = charts.over_palette(report, plan.shown[1:], hues.values(),
                                plan.colors.get(charts.MEASURE)) if plan.kept else {}
     offer_table(p, len(df), lambda: chart_table.numbers(df, report, rows + columns, plan.shown, plan.kind, plan.fmt), dashboards.chart_title(plan, report))
+    one = charts.unsplit_stack(plan.kind, report, plan.shown, color.field, result) if color and p.key == state.get(P + "selected") else None
+    for text in (note, one):  # the second for whoever sets this chart: its editor does not know the rows
+        if text:
+            st.caption(ui.warned(text))
     chart_engine.show(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain,
                       color and color.grain, mine, fmt=plan.fmt, measure_colors=over, named=named,
                       legend_width=p.width, height=p.height,

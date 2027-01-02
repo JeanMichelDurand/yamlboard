@@ -1,4 +1,4 @@
-"""No false totals: what is drawn of a measure whose parts do not add up, and ``view.parts_add_up``, with which the author of
+"""What the board says of a chart whose parts do not add up, drawn as picked, and ``view.parts_add_up``, with which the author of
 a report says that they do. Its figures are worked by hand."""
 
 import json
@@ -67,18 +67,24 @@ def instead(kind, m=PEOPLE, r=None, color="team", df=None, x="cat", fmt=PLAIN):
 
 # --- the rule ------------------------------------------------------------------------------------------------------
 
+TOTAL = "does not add up: compare the parts, their sum is not a real total."
+SHARES = "does not add up: each share is of the sum of the parts shown, not of a real total."
+
+
 @pytest.mark.parametrize("m", FALSE)
-@pytest.mark.parametrize("kind, color, drawn", [
-    (ChartType.PIE, None, ChartType.BAR), (ChartType.DONUT, None, ChartType.BAR),
-    (ChartType.COLUMN_PERCENT, "team", ChartType.COLUMN), (ChartType.BAR_PERCENT, "team", ChartType.BAR),
-    (ChartType.COLUMN_PERCENT, None, ChartType.COLUMN),
-    (ChartType.COLUMN_STACKED, "team", ChartType.COLUMN), (ChartType.BAR_STACKED, "team", ChartType.BAR),
-    (ChartType.AREA, "team", ChartType.LINE)])
-def test_another_chart_and_a_line_that_says_so(m, kind, color, drawn):
-    got, fmt, said = instead(kind, m, color=color)
-    assert got is drawn and fmt == PLAIN
-    assert said.startswith(f"{charts.measure_label(report(), m)} does not add up: drawn ")
-    assert instead(got, m, color=color) == (got, PLAIN, None)  # nothing left to replace
+@pytest.mark.parametrize("kind, color, warning", [
+    (ChartType.PIE, None, SHARES), (ChartType.DONUT, None, SHARES), (ChartType.COLUMN_PERCENT, "team", SHARES),
+    (ChartType.BAR_PERCENT, "team", SHARES), (ChartType.COLUMN_STACKED, "team", TOTAL),
+    (ChartType.BAR_STACKED, "team", TOTAL), (ChartType.AREA, "team", TOTAL)])
+def test_the_chart_picked_and_a_line_that_warns(m, kind, color, warning):
+    assert instead(kind, m, color=color) == (kind, PLAIN, f"{charts.measure_label(report(), m)} {warning}")
+
+
+@pytest.mark.parametrize("m", FALSE)
+def test_an_unsplit_stack_has_one_part_a_bar_and_nothing_that_does_not_add_up(m):
+    for kind in (ChartType.COLUMN_PERCENT, ChartType.BAR_STACKED):
+        assert instead(kind, m, color=None) == (kind, PLAIN, None)
+        assert charts.unsplit_stack(kind, report(), [m], None).startswith("Nothing to stack yet")
 
 
 @pytest.mark.parametrize("kind", list(ChartType))
@@ -87,21 +93,21 @@ def test_a_sum_and_a_count_keep_their_chart(kind, m):
     assert instead(kind, m, color=None if kind.one_dimension else "team") == (kind, PLAIN, None)
 
 
-def test_a_pie_by_date_becomes_columns():
+def test_a_pie_by_date_stays():
     df = pd.DataFrame({"day": pd.to_datetime(["2026-01-01", "2026-02-01"]), AVG.alias: [1.0, 2.0]})
-    assert instead(ChartType.PIE, AVG, x="day", color=None, df=df)[0] is ChartType.COLUMN
+    assert instead(ChartType.PIE, AVG, x="day", color=None, df=df)[0] is ChartType.PIE
 
 
-def test_a_stack_of_one_part_a_bar_has_no_total_and_stays():
+def test_a_stack_of_one_part_a_bar_has_no_total_to_warn_of():
     one = rows(MAX, two=False)
     assert instead(ChartType.BAR_STACKED, MAX, df=one) == (ChartType.BAR_STACKED, PLAIN, None)
-    assert instead(ChartType.COLUMN_PERCENT, MAX, df=one)[0] is ChartType.COLUMN  # 100% whatever the number
-    assert instead(ChartType.AREA, MAX, df=one)[0] is ChartType.LINE  # two areas, one on the other between two points
-    assert instead(ChartType.AREA, MAX, df=one.head(1))[0] is ChartType.AREA
+    assert instead(ChartType.COLUMN_PERCENT, MAX, df=one)[2]  # 100% whatever the number
+    assert instead(ChartType.AREA, MAX, df=one)[2]  # two areas, one on the other between two points
+    assert instead(ChartType.AREA, MAX, df=one.head(1))[2] is None
     empty = pd.DataFrame({"cat": ["a", "a", None, None], "team": ["x", "y", "x", None], MAX.alias: [1, None, 2, None]})
-    assert instead(ChartType.BAR_STACKED, MAX, df=empty)[0] is ChartType.BAR_STACKED  # a part with no value is none
+    assert instead(ChartType.BAR_STACKED, MAX, df=empty)[2] is None  # a part with no value is none
     empty[MAX.alias] = [1, None, 2, 3]
-    assert instead(ChartType.BAR_STACKED, MAX, df=empty)[0] is ChartType.BAR  # no category, no team: values too
+    assert instead(ChartType.BAR_STACKED, MAX, df=empty)[2]  # no category, no team: values too
 
 
 def test_of_several_measures_only_those_that_do_not_add_up_leave_the_stack():
@@ -114,40 +120,37 @@ def test_of_several_measures_only_those_that_do_not_add_up_leave_the_stack():
     kind, fmt, said = instead(ChartType.COLUMN_PERCENT, [count, SUM, AVG, MAX], r, None, df)
     assert kind is ChartType.COLUMN_PERCENT and "do not add up: drawn as lines" in said
     assert fmt.axis_of(AVG.alias) is AxisSide.SECONDARY  # not on the shares' axis
-    assert instead(ChartType.COLUMN_STACKED, [SUM, AVG], r, None, df)[0] is ChartType.COLUMN  # nothing left to stack
-    assert instead(ChartType.BAR_STACKED, [count, SUM, AVG], r, None, df)[0] is ChartType.BAR  # no line across
+    assert instead(ChartType.COLUMN_STACKED, [SUM, AVG], r, None, df) == (
+        ChartType.COLUMN_STACKED, PLAIN, f"Average of N {TOTAL}")  # one that adds up is no stack
+    assert instead(ChartType.BAR_STACKED, [count, SUM, AVG], r, None, df)[0] is ChartType.BAR_STACKED  # no line across
 
 
 def test_each_axis_has_its_own_stack():
     df = pd.DataFrame({"cat": ["a"], SUM.alias: [6], AVG.alias: [2.0], MAX.alias: [3]})
     fmt = ChartFormat(series={AVG.alias: Series(None, AxisSide.SECONDARY)})
     assert instead(ChartType.COLUMN_STACKED, [SUM, AVG], color=None, df=df, fmt=fmt) == (ChartType.COLUMN_STACKED, fmt, None)
-    assert instead(ChartType.COLUMN_STACKED, [SUM, AVG, MAX], color=None, df=df, fmt=fmt)[0] is ChartType.COLUMN
+    assert instead(ChartType.COLUMN_STACKED, [SUM, AVG, MAX], color=None, df=df, fmt=fmt)[2]
 
 
-@pytest.mark.parametrize("kind, own, drawn", [
-    (ChartType.COLUMN_STACKED, None, ChartType.COLUMN), (ChartType.COLUMN_STACKED, ChartType.AREA, ChartType.LINE),
-    (ChartType.AREA, None, ChartType.LINE), (ChartType.AREA, ChartType.AREA, ChartType.LINE),
-    (ChartType.COLUMN, ChartType.AREA, ChartType.LINE), (ChartType.COLUMN_PERCENT, None, ChartType.COLUMN)])
-def test_the_first_measure_split_alone_has_parts(kind, own, drawn):
+@pytest.mark.parametrize("kind, own", [
+    (ChartType.COLUMN_STACKED, None), (ChartType.COLUMN_STACKED, ChartType.AREA), (ChartType.AREA, None),
+    (ChartType.AREA, ChartType.AREA), (ChartType.COLUMN, ChartType.AREA), (ChartType.COLUMN_PERCENT, None)])
+def test_the_first_measure_split_alone_has_parts(kind, own):
     ms, fmt = [AVG, MAX], ChartFormat(series={AVG.alias: Series(own)})
     df = rows(AVG).assign(**{MAX.alias: 9})
     got, after, said = instead(kind, ms, df=df, fmt=fmt)
-    assert said.startswith("Average of N does not") and charts.marks(got, ms, after, "team")[AVG.alias] is drawn
-    assert not got.stacked
+    assert said.startswith("Average of N does not") and (got, after) == (kind, fmt)
     assert instead(kind, [SUM, MAX], df=rows(SUM).assign(**{MAX.alias: 9}))[2] is None  # a line over it: its own value
 
 
 @pytest.mark.parametrize("engine", ["charts", "charts_plotly"])
-def test_both_engines_draw_side_by_side(engine):
+def test_both_engines_stack_it(engine):
     build = pytest.importorskip(f"yamlboard.{engine}").build
-    kind = instead(ChartType.COLUMN_STACKED)[0]
+    made = build(rows(), instead(ChartType.COLUMN_STACKED)[0], report(), "cat", PEOPLE, "team")
     if engine == "charts":
-        spec = build(rows(), kind, report(), "cat", PEOPLE, "team").to_dict()
-        assert spec["encoding"]["xOffset"]["field"] == "team" and "__total" not in json.dumps(spec["encoding"])
-        assert "xOffset" not in build(rows(), ChartType.COLUMN_STACKED, report(), "cat", PEOPLE, "team").to_dict()["encoding"]
+        assert made.to_dict()["encoding"]["y"]["stack"] is True and "xOffset" not in made.to_dict()["encoding"]
     else:
-        assert build(rows(), kind, report(), "cat", PEOPLE, "team").layout.barmode == "group"
+        assert made.layout.barmode == "relative"
 
 
 # --- the author's word ---------------------------------------------------------------------------------------------
@@ -163,7 +166,7 @@ def test_the_author_says_that_they_add_up(m, kind, color):
 def test_never_a_median_nor_a_percentile(kind):
     color = None if kind.one_dimension else "team"
     r = report(MEDIAN, chart=kind.value, parts_add_up=True)
-    assert not instead(kind, MEDIAN, r, color)[0].stacked and instead(kind, MEDIAN, r, color)[2]
+    assert instead(kind, MEDIAN, r, color)[2]
     assert "of N cannot be added up" in charts.adds_up(r, kind, P90, color, x="cat")
     with pytest.raises(ValueError, match="p90 of 'n' cannot be added up"):
         report(P90, chart=kind.value, parts_add_up=True)
@@ -203,10 +206,11 @@ def test_the_share_line_and_the_order_of_the_bars():
     share = ChartFormat(share=Share("team", ("x",)), sort_by_value=True)
     df = pd.DataFrame({"cat": ["a", "b", "b"], "team": ["x", "x", "y"], PEOPLE.alias: [5, 3, 4]})
     known = report(parts_add_up=True)
-    for r, line, order in ((report(), False, ["a", "b"]), (known, True, ["b", "a"])):
+    for r, line, order in ((report(), False, ["b", "a"]), (known, True, ["b", "a"])):
         out, said = charts.add_share(df, ChartType.COLUMN_STACKED, r, "cat", [PEOPLE], "team", share)
         assert (charts.LINE in out) is line and bool(said) is not line
         assert charts.by_value(df, ChartType.COLUMN_STACKED, r, "cat", PEOPLE, share, "team") == order
+    assert charts.by_value(df, ChartType.COLUMN, report(), "cat", PEOPLE, share, "team") == ["a", "b"]  # side by side: the highest part
     assert out[charts.LINE].round(1).tolist() == [100, 42.9, 42.9]
 
 
@@ -235,11 +239,11 @@ def test_the_word_holds_at_the_views_grain_and_coarser_ones(said, held):
         kept = grain in held
         assert bool(q.vouched(pie, ChartType.PIE, [PEOPLE], "day", None, grain)) is kept, grain
         kind, _, note = charts.instead(days, ChartType.PIE, pie, "day", [PEOPLE], None, ChartFormat(), grain)
-        assert (kind is ChartType.PIE and note is None) is kept
+        assert kind is ChartType.PIE and (note is None) is kept
         kind, _, note = charts.instead(days, ChartType.COLUMN_STACKED, split, "cat", [PEOPLE], "day", ChartFormat(), None, grain)
-        assert (kind is ChartType.COLUMN_STACKED and note is None) is kept
+        assert kind is ChartType.COLUMN_STACKED and (note is None) is kept
         order = charts.by_value(two, ChartType.COLUMN_STACKED, split, "cat", PEOPLE, sort, "day", grain)
-        assert order == (["b", "a"] if kept else ["a", "b"])
+        assert order == ["b", "a"]  # by the height of the stack
     assert not q.vouched(pie, ChartType.PIE, [PEOPLE], "day", None)  # a caller that does not say
 
 
@@ -271,7 +275,7 @@ def test_the_yaml_keeps_the_word_at_its_grain():
 def test_validate_proposes_the_key_where_parts_can_add_up(name, proposed):
     note = q.view_note(report(chart="area", rows=["day"], measures=[{"field": "n", "aggregation": name}]))
     assert note.startswith("view.chart: the parts of an area chart are added up")
-    assert note.endswith("; if these parts do add up, set view.parts_add_up: true" if proposed else "it is drawn as another chart")
+    assert note.endswith("; if these parts do add up, set view.parts_add_up: true" if proposed else "their sum is not a real total")
 
 
 def test_validate_asks_for_the_grain():
@@ -304,7 +308,7 @@ def write(folder, **view):
 @pytest.mark.parametrize("view, warned", [
     ({}, "where a bar has several parts; if these parts do add up, set view.parts_add_up: true"),
     ({"parts_add_up": True}, None), ({"chart": "column"}, None),
-    ({"chart": "pie", "measures": [{"field": "n", "aggregation": "median"}], "parts_add_up": True}, "it is drawn as another chart"),
+    ({"chart": "pie", "measures": [{"field": "n", "aggregation": "median"}], "parts_add_up": True}, "their sum is not a real total"),
     ({"measures": [{"field": "n", "aggregation": "sum"}]}, None)])
 def test_validate_warns_and_accepts(folder, capsys, view, warned):
     write(folder, **view)
@@ -334,39 +338,42 @@ def specs(at):
 
 
 def said(at):
-    return [c.value for c in at.caption if "not add up" in c.value]
+    """The warnings, each with its sign and above its chart."""
+    found = [c.value for c in at.caption if "not add up" in c.value]
+    assert all(c.startswith(":material/warning: **") for c in found)
+    return [c.removeprefix(":material/warning: **").removesuffix("**").replace("\\", "") for c in found]
 
 
-SIDE_BY_SIDE = "Distinct count of N does not add up: drawn side by side, not stacked."
+STACK, PIE = f"Distinct count of N {TOTAL}", f"Distinct count of N {SHARES}"
 
 
 def test_the_page(folder):
     write(folder)
     at = board()
-    assert said(at) == [SIDE_BY_SIDE] and "xOffset" in json.dumps(specs(at))
+    assert said(at) == [STACK] and "xOffset" not in json.dumps(specs(at))
     at.selectbox(key="r:chart").set_value(ChartType.PIE).run()
-    assert not at.exception and said(at) == ["Distinct count of N does not add up: drawn as bars, not as a pie."]
-    assert '"arc"' not in json.dumps(specs(at)) and at.selectbox(key="r:chart").value is ChartType.PIE  # what was picked stays
+    assert not at.exception and said(at) == [PIE]
+    assert '"arc"' in json.dumps(specs(at)) and at.selectbox(key="r:chart").value is ChartType.PIE  # what was picked stays
     write(folder, parts_add_up=True)
     at = board()
     assert not said(at) and "xOffset" not in json.dumps(specs(at))
     at.selectbox(key="r:col").set_value("day").run()
     at.selectbox(key="r:row").set_value("team").run()
-    assert not at.exception and said(at) == [SIDE_BY_SIDE]  # a value may be there on two days
+    assert not at.exception and said(at) == [STACK]  # a value may be there on two days
 
 
 def test_a_reader_picks_a_finer_grain(folder):
     write(folder, rows=["day"], columns=[], chart="pie", grains={"day": "month"}, parts_add_up=True)
     at = board()
-    for grain, lines in ((M, []), (D, ["Distinct count of N does not add up: drawn as columns, not as a pie."]), (Y, [])):
+    for grain, lines in ((M, []), (D, [PIE]), (Y, [])):
         at.selectbox(key="r:grain:day").set_value(grain).run()
-        assert not at.exception and said(at) == lines and ('"arc"' in json.dumps(specs(at))) is (not lines)
+        assert not at.exception and said(at) == lines and '"arc"' in json.dumps(specs(at))
 
 
 def test_a_link_and_a_saved_view(folder):
     link = {"report": "R", "r:chart": "Stacked bar"}
     saved = json.dumps({"yamlboard_settings": 1, "reports": {"r": {"chart": "bar-stacked"}}})
-    for key, lines in ((False, [SIDE_BY_SIDE]), (True, [])):
+    for key, lines in ((False, [STACK]), (True, [])):
         write(folder, parts_add_up=key)
         at = board(link)
         assert said(at) == lines and at.selectbox(key="r:chart").value == "bar-stacked"
@@ -383,13 +390,13 @@ def test_a_dashboard(folder):
         {"yamlboard_dashboard": 1, "name": "D", "grid": {"columns": 2, "height": 300}, "cells": cells}))
     at = board(page="board_pages/dashboard.py")
     assert len(specs(at)) == 3
-    assert said(at) == [SIDE_BY_SIDE, "Distinct count of N does not add up: drawn as bars, not as a donut."]
+    assert said(at) == [STACK, PIE]
 
 
 def test_a_dashboards_grain(folder):
     write(folder, rows=["day"], columns=[], chart="pie", grains={"day": "month"}, parts_add_up=True)
     (folder / "dashboards").mkdir()
-    for grain, lines in (("month", []), ("week", ["Distinct count of N does not add up: drawn as columns, not as a pie."])):
+    for grain, lines in (("month", []), ("week", [PIE])):
         (folder / "dashboards" / "d.json").write_text(json.dumps(
             {"yamlboard_dashboard": 1, "name": "D", "settings": {"grain": grain}, "cells": [{"report": "r"}]}))
         st.cache_resource.clear()
@@ -432,10 +439,8 @@ def test_the_shipped_catalog_keeps_its_chart(capsys):
 
 # --- the chart's table, the emails and the alerts -------------------------------------------------------------------
 
-def test_a_chart_drawn_otherwise_has_no_share_in_its_table():
+def test_the_table_has_the_shares_the_chart_draws():
     r, by = report(), [q.Group("cat"), q.Group("team")]
-    kind, fmt, _ = instead(ChartType.COLUMN_PERCENT)
-    assert not [c for c in chart_table.numbers(rows(), r, by, [PEOPLE], kind, fmt) if "%" in c]
     assert [c for c in chart_table.numbers(rows(), r, by, [PEOPLE], ChartType.COLUMN_PERCENT, PLAIN) if "%" in c]
     count = q.Measure("*", Aggregation.COUNT)  # the average leaves the stack: the shares are of the two others
     df = pd.DataFrame({"cat": ["a"], count.alias: [2], SUM.alias: [6], AVG.alias: [3.0]})
@@ -465,12 +470,12 @@ def test_the_tables_of_the_pages(folder, tables):
     (folder / "dashboards" / "d.json").write_text(json.dumps(
         {"yamlboard_dashboard": 1, "name": "D", "cells": [{"report": "r"}]}))
     for chart, columns in (("column-percent", ["cat", "team"]), ("pie", ["cat"])):
-        for key in (False, True):  # with the author's word, the chart shows shares, and so does its table
+        for key in (False, True):  # the chart shows shares, and so does its table, with the author's word or a warning
             write(folder, chart=chart, columns=columns[1:], parts_add_up=key)
             for page in (None, "board_pages/dashboard.py"):
                 tables.clear()
                 board(page=page)
-                assert tables and all(any("%" in c for c in t) is key for t in tables)
+                assert tables and all(any("%" in c for c in t) for t in tables)
 
 
 def mailed(folder, *cells):
@@ -482,22 +487,21 @@ def mailed(folder, *cells):
 def test_an_email_says_it_as_the_board_does(folder):
     cells = [{"report": "r"}, {"report": "r", "view": {"chart": "pie"}}, {"report": "r", "view": {"chart": "column"}},
              {"report": "r", "view": {"row": "team", "column": "cat"}}]
-    pie = "Distinct count of N does not add up: drawn as bars, not as a pie."
     write(folder)
     stack, slices, plain, turned = mailed(folder, *cells)
-    assert [p.note for p in (stack, slices, plain, turned)] == [SIDE_BY_SIDE, pie, "", SIDE_BY_SIDE]
+    assert [p.note for p in (stack, slices, plain, turned)] == [STACK, PIE, "", STACK]
     assert stack.header == ("Category", "x", "y") and stack.rows == (("a", "1", "2"), ("b", "1", "–"))
     assert slices.rows == (("a", "2"), ("b", "1"))  # the database's own: 2, not the 3 of the parts
-    assert pie in dashboard_mail._section(slices, dashboard_mail._Colors())
+    assert PIE in dashboard_mail._section(slices, dashboard_mail._Colors())
     write(folder, parts_add_up=True)
-    assert [p.note for p in mailed(folder, *cells)] == ["", pie, "", SIDE_BY_SIDE]
+    assert [p.note for p in mailed(folder, *cells)] == ["", PIE, "", STACK]
 
 
 def test_an_email_of_a_finer_grain_and_of_no_row(folder):
     write(folder, rows=["day"], columns=[], chart="pie", grains={"day": "month"}, parts_add_up=True)
     day = {"report": "r", "view": {"grains": {"day": "day"}}}
     assert [p.note for p in mailed(folder, {"report": "r"}, day)] == [
-        "", "Distinct count of N does not add up: drawn as columns, not as a pie."]
+        "", PIE]
     write(folder, rows=[], columns=[])
     [p] = mailed(folder, {"report": "r"})
     assert not p.failed and not p.note

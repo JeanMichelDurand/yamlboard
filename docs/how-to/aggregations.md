@@ -87,19 +87,21 @@ chart:
 
 `p90` and `p95` never add up: the same charts are refused for them.
 
-`avg`, `min`, `max`, `median` and `count_distinct` do not add up either. Reports have asked for a pie or a stack of them since
-1.0, so these get another chart in place of a refusal, and a line under it says so:
+`avg`, `min`, `max`, `median` and `count_distinct` do not add up either, and yet the parts of such a chart can be compared. The
+chart you pick is the chart you get, with a warning above it:
 
-| Asked for | Drawn |
-|---|---|
-| Pie, donut | Columns by date, else bars |
-| Percent columns or bars | Columns or bars, of the numbers |
-| Stacked columns or bars, with a split | Side by side. A stack where no bar has two parts has no total: it stays |
-| Area with a split | Lines. With one split value only, it stays an area |
-| Several measures in one stack | Those that do not add up become lines over the others' stack; side by side when fewer than two are left to stack, or when the bars run across |
+| Picked | Drawn | The warning |
+|---|---|---|
+| Pie, donut, percent columns or bars | As picked | Each share is of the sum of the parts shown, not of a real total |
+| Stacked columns or bars, area, with a split | As picked. Where no bar has two parts there is no total, and no warning | The sum of the parts is not a real total |
+| Stacked columns of several measures, two of which add up | Those two stacked, the others as lines over them | Which ones are lines |
 
-The report loads as before, and `yamlboard validate` warns. The share line refuses them all, the map `median` and
-`count_distinct`.
+Two more warnings have nothing to do with the aggregation. A share of a number below zero means nothing: a pie or a 100%
+chart of some says so. A log scale has no zero to stack from: a stack or an area stays linear, and says so.
+
+For example, the average life expectancy of seven regions, stacked, gives about 500 years: compare the regions, and do not
+read the height. The report loads as before, and `yamlboard validate` warns. The share line refuses them all, the map
+`median` and `count_distinct`.
 
 ### When the parts do add up
 
@@ -115,9 +117,9 @@ view:
   parts_add_up: true    # a table has one type
 ```
 
-It keeps the chart, its total and its share line, on the report's page, in a dashboard, a saved view or a link, for the
-measures of the view divided by the field the view divides them by. A reader who splits by another field gets the other
-chart: you said nothing of that one.
+It takes the warning away and allows the share line, on the report's page, in a dashboard, a saved view or a link, for the
+measures of the view divided by the field the view divides them by. A reader who splits by another field gets the
+warning: you said nothing of that split.
 
 Say it of parts that add up over any period: a reader can widen it, or group by a longer one. That is true of tables by
 schema, not of people by team if some change team. Divided by a date, it holds at the grain written in `view.grains` and
