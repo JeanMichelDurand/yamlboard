@@ -517,6 +517,48 @@ def test_a_click_elsewhere_runs_no_chart_again(dashboard, ran, monkeypatch):
     assert waiting_cells(dashboard()) == 2
 
 
+def test_in_the_editor(dashboard, ran):
+    at = dashboard()
+    sent = len(ran)
+    fine(at.button(key="dashboard:edit").click().run())
+    assert waiting_cells(at) == 2 and len(ran) == sent
+    run_cell(at)
+    assert waiting_cells(at) == 1 and charts(at) == 2
+    sent = len(ran)
+    fine(at.run())
+    assert len(ran) == sent
+
+
+@pytest.mark.parametrize("view, more", [
+    ({"chart": "kpi", "measures": [{"field": "qty", "aggregation": "sum"}]}, {}),
+    ({"rows": []}, {"map": {"lat": "lat", "lon": "lon"}, "sql": DOC["sql"].replace("*", "*, 48.0 + qty % 3 as lat, 2.0 + qty % 5 as lon", 1),
+                    "result_columns": [*DOC["result_columns"], {"name": "lat", "type": "number"}, {"name": "lon", "type": "number"}]})], ids=["kpi", "map"])
+def test_other_views_on_request(folder, opened, dashboard, ran, view, more):
+    write(folder, view=view, **more)
+    for page, run in ((lambda: opened(report="r"), press), (dashboard, run_cell)):
+        board.KEPT.clear()
+        at = page()
+        sent = len(ran)
+        run(at)
+        assert len(ran) > sent
+        sent = len(ran)
+        fine(at.run())
+        assert len(ran) == sent, "all that the view asks is there"
+        assert not prompted(at) and waiting_cells(at) == (run is run_cell), "the other chart on request"
+
+
+def test_a_report_that_joins_sources(folder, opened, ran):
+    write(folder, datasource=None, sources={"s": {"datasource": "shop", "sql": "select * from sale"}}, sql=DOC["sql"].replace("from sale", "from s"))
+    at = opened()
+    assert prompted(at) and not ran
+    press(at)
+    sent = len(ran)
+    fine(at.run())
+    assert charts(at) and sent and len(ran) == sent
+    fine(at.selectbox(key="r:period:start").set_value("last_3_months").run())
+    assert prompted(at) and len(ran) == sent
+
+
 def test_a_chart_that_failed_is_not_asked_again(dashboard, monkeypatch):
     at, real = dashboard(), board.run
     sent = []
