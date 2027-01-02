@@ -11,7 +11,7 @@
 - **The job that loads the data can tell the board to look now.** `yamlboard run --hints 9465` opens a port of its own, off by default and on this machine only,
   where a call with a token makes the board ask for the version at once. It carries no data. See `docs/how-to/cache.md`.
 - **Chosen pages ready before anybody opens them.** `prepare` in `board.yml` lists dashboards and reports that the board reads when it starts and as soon as
-  new data is there. They then open with no query. The readers' queries go first. Not yet for reports that use a reader's values, nor for a report that joins several
+  new data is there. They then open with no query. The readers' queries go first, those of reports that join several datasources too. Not yet for reports that use a reader's values, nor for a report that joins several
   datasources when one of its sources has no version. In the run log, `prepared=yes` marks these queries, and the usage pack does not count them as readings.
   `YAMLBOARD_RESULTS_MB` sets the memory of the results kept under a version, 64 by default. See `docs/how-to/cache.md`.
 - **A report that runs on request.** `run: on_request` in its YAML: it opens without a query, with its parameters and filters, and a *Run* button, for a query

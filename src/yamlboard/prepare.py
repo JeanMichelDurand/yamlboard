@@ -133,7 +133,7 @@ def problems(asked: Prepare, reports: Mapping[str, Report], found: list[Dashboar
                 continue
             notes += [Said(f"prepare: {kind}: {name!r}: " + (f"report {rid!r} is not prepared: {why}" if kind == "dashboards" else
                            f"not prepared: {why}"), at) for rid, why in reasons if why]
-            notes += [Said(f"prepare: {kind}: {name!r}: the values of its filter on {o.variable!r} are not prepared, from report {o.report.id!r}: {why}",
+            notes += [Said(f"prepare: {kind}: {name!r}: its filter on {o.variable!r}: the values that come from report {o.report.id!r} are not prepared: {why}",
                            at) for o, why in lists]
             notes += [Said(f"prepare: {kind}: {name!r}: " + (f"report {rid!r}: " if kind == "dashboards" else "") + BRIEF, at)
                       for rid in dict.fromkeys(o.report.id for o in of if o.report.cache is None) if rid in ready]
@@ -314,7 +314,7 @@ class _Line:
     done: dict[int, tuple[Hashable, Hashable]] = field(default_factory=dict)  # by place in ``pages``: the key and the day it was read under
     lost: dict[int, Callable[[], str]] = field(default_factory=dict)  # of those that were read: what ``Board.read`` gave
     failed: dict[int, tuple[int, float]] = field(default_factory=dict)  # how many times in a row, and when it is read again
-    holds: float | None = None  # until when a new day waits
+    holds: tuple[Hashable, float] | None = None  # a new day, and until when it waits
     ended: float | None = None  # the last round
     rounds: int = 0
     unready: int = 0  # the rounds that ended with a page not ready
@@ -392,8 +392,8 @@ class Rounds:
                 if rest > 0:
                     self._changed.wait_for(lambda: False, min(rest, TICK))  # whoever calls: not before
                 else:
-                    self._changed.wait_for(lambda calls=calls: self._calls != calls,
-                                           TICK if line.holds is None else max(LEAST, min(line.holds - self._clock(), TICK)))
+                    left = line.holds[1] - self._clock() if line.holds else 0.0  # over: nothing to wait for but a change
+                    self._changed.wait_for(lambda calls=calls: self._calls != calls, max(LEAST, min(left, TICK)) if left > 0 else TICK)
 
     def _round(self, line: _Line) -> bool:
         with self._changed:
@@ -402,7 +402,6 @@ class Rounds:
         if line.ended is not None and began - line.ended < REST:
             return False
         first = self._due(line, wait=line.ended is None)
-        self._day_over(line, first)  # a version that is unknown now says nothing of the day either
         if all(now is None or self._waits(line, i, now) for i, now in first):
             return False
         for due in (first, None):  # then once more, for what was read under what is not the last version any more
@@ -423,7 +422,6 @@ class Rounds:
                     failed[i] = times, self._clock() + min(REST * 2 ** min(times - 1, 10), RETRY)
         gone = {i: why for i, tell in lost.items() if (why := tell())}
         due = self._due(line)
-        self._day_over(line, due)
         left = {*failed, *gone, *(i for i, _ in due)} if pages is line.pages else set(range(len(pages)))
         with self._changed:
             line.ended, line.rounds, line.unready = self._clock(), line.rounds + 1, line.unready + bool(left)
@@ -438,18 +436,13 @@ class Rounds:
         before, failed = line.done.get(i), line.failed.get(i)
         return bool(now and before and before[0] == now.key and before[1] != now.day and not (failed and failed[1] <= self._clock()))
 
-    def _day_over(self, line: _Line, due: list[tuple[int, Now | None]]) -> None:
-        """No page waits for a new day any more: the next one waits anew."""
-        if not any(self._a_day(line, i, now) for i, now in due):
-            line.holds = None
-
     def _waits(self, line: _Line, i: int, now: Now | None) -> bool:
         """Whether it is left for later: a new day waits a little, whatever the other pages do."""
         if not self._a_day(line, i, now):
             return False
-        if line.holds is None:
-            line.holds = self._clock() + self._spread()
-        return self._clock() < line.holds
+        if line.holds is None or line.holds[0] != now.day:  # drawn once a day: a version that comes and goes does not put it off
+            line.holds = now.day, self._clock() + self._spread()
+        return self._clock() < line.holds[1]
 
     def _due(self, line: _Line, wait: bool = False) -> list[tuple[int, Now | None]]:
         """The pages that are not read under what is known now, and those that failed and are to be tried again, with that. None: nothing

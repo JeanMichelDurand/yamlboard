@@ -59,6 +59,24 @@ replica's CPU; a database server would use its own, and add its own time.
 | 60 | 2 | 5.5 | 0.15 s | 0.29 s | 75% | 414 MiB |
 | 100 | 2 | 9.3 | 0.27 s | 0.81 s | 129% | 442 MiB |
 
+## A dashboard after new data
+
+Six charts on a PostgreSQL table of 10,000,000 rows, opened in a browser: from the address to the last chart drawn. Five openings, each after new data.
+See [Read again when the data changes](../how-to/cache.md#read-again-when-the-data-changes).
+
+| | Median | From, to | Queries sent | The next reader |
+|---|---|---|---|---|
+| Nothing in the cache (`--cache-ttl 0`) | 3.9 s | 3.9 to 3.9 s | 12 | |
+| With a `version`, for the first reader after new data | 3.9 s | 3.8 to 3.9 s | 12 | 1.0 s |
+| With a `version`, and prepared | 1.0 s | 0.9 to 1.0 s | 0 | 1.0 s |
+
+So a `version` alone does not help the first reader, and preparing takes away the time of the queries, whatever it is. The second that remains is the page itself.
+
+The results kept under a version have 64 MB. Full, they took 76 MB of the process with 10,765 results of 200 rows, and 69 MB with 129 results of 20,000 rows (three columns).
+
+On 2027-01-02, one reader, with yamlboard 1.18 in development, Streamlit 1.69.0, PostgreSQL 16 and Chromium on the same cloud machine with 4 CPUs (Intel Xeon). A network between
+them adds its own time. The script, which needs a PostgreSQL of its own, is `uv run --extra postgres --group browser python tests/load/fresh.py`.
+
 ## What 1.12.0 changed
 
 Until 1.11, Streamlit collected the memory of the whole process after each click, and every other reader waited.

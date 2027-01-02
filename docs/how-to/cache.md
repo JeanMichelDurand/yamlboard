@@ -89,7 +89,7 @@ sources:
 
 - All the sources are loaded again when the version of one of them changes.
 - **Give a version to every source.** What a source without one reads could change unseen, so the whole report is then kept for the board's `--cache-ttl` at
-  most, 10 minutes by default, whatever its `cache` says. An API has no version. `version: off` on a source takes it out of its datasource's; on the report, it takes out all of them.
+  most, 10 minutes by default. **A longer `cache` then has no effect**, and `yamlboard validate` says so. An API has no version. `version: off` on a source takes it out of its datasource's; on the report, it takes out all of them.
 - The page says the age of the oldest data, when each source gives its `data_at`.
 - The rows stay in the board's memory for as long as they are used: 300 MB at most for all of these reports, beside the 64 MB of the results.
 
@@ -187,7 +187,8 @@ Then a page opens with no query, but for its drawing. The list is best kept shor
 - **A new day reads the pages again**, with no new data, as a report can say "today". On a board whose `time_zone` is not UTC, that is twice a day: at midnight there, and at
   midnight UTC, which is the database's day. Each replica waits up to a minute, by chance, so that they do not all ask at once.
 - **A page that fails** is read again a minute later, then after 2, 4, 8 and 16 minutes, then every half hour, and at once when its data changes.
-- **The readers go first.** The board runs one query at a time on each datasource, and waits for those of the readers, 10 seconds at most for each.
+- **The readers go first.** The board runs one query at a time on each datasource, and waits for those of the readers, 10 seconds at most for each. A report that joins several databases takes
+  them all at once: if one of them hangs then, the pages of the others wait until its `timeout`.
 - **It ends.** When new data comes while it reads, it finishes its list, then reads once more what is out of date. It starts again a minute later at the soonest. Data that changes
   every few seconds would keep your database busy all the time: give it a longer `every`.
 - Set a [`timeout`](query-timeout.md): a query that never ends would stop the preparing of its datasource.

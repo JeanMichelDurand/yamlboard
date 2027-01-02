@@ -1,5 +1,6 @@
 """A report that joins several datasources, under the versions of their data (``sources.engine_at``, docs/design/fresh-data.md)."""
 
+import itertools
 import sqlite3
 import threading
 import time
@@ -371,6 +372,16 @@ def test_validate(data, capsys, more, code, said):
     assert said or "reads the clock" not in found.err, "without a version, its cache says how long"
 
 
+def test_validate_says_when_the_cache_is_not_what_readers_get(data, capsys):
+    def said(**more):
+        data.both(**more)
+        assert cli.main(["validate", str(data.root)]) == 0
+        return "its source 't' has no `version`, so its `cache` is not what readers get" in capsys.readouterr().err
+
+    assert said(t={}) and said(t={"version": "off"})
+    assert not said() and not said(t={}, cache="10m") and not said(t={}, version="off"), "each has one, or the cache is what it says"
+
+
 def test_an_api_has_none(data, capsys):
     data.both(t={"sql": None, "request": {"path": "/x", "fields": {"region": "r"}}, "version": STOCK})
     assert cli.main(["validate", str(data.root)]) == 1
@@ -405,6 +416,103 @@ def test_one_query_at_a_time_on_each_database_and_nothing_held_while_waiting():
         assert order == ["a hangs", "b"] and not joined.done()
         hangs.set()
         joined.result(20)
+
+
+def urls(*names):
+    return {n: LimitedUrl(f"sqlite:///{n}") for n in names}
+
+
+@pytest.fixture
+def pages():
+    """``pages(turns, name, seconds)``: a thread that reads pages of one database without end; how many it read, and when."""
+    stop, threads, read = threading.Event(), [], {}
+
+    def start(turns, name, seconds):
+        def work():
+            while not stop.is_set():
+                with turns.on(urls(name)):
+                    read.setdefault(name, []).append(time.monotonic())
+                    time.sleep(seconds)
+
+        threads.append(threading.Thread(target=work, daemon=True))
+        threads[-1].start()
+        return read
+
+    yield start
+    stop.set()
+    for t in threads:
+        t.join(10)
+
+
+def test_a_joined_page_has_its_turn_between_pages_that_never_end(pages):
+    """The pages of a and those of b overlap: the two are never free at one time by themselves."""
+    turns = board._Turns()
+    pages(turns, "a", 0.05)
+    time.sleep(0.025)
+    read = pages(turns, "b", 0.05)
+    time.sleep(0.1)
+
+    def both():
+        before = {k: len(v) for k, v in read.items()}
+        with turns.on(urls("a", "b")):
+            return max(len(read[k]) - before[k] for k in read)
+
+    with Threads() as threads:
+        for _ in range(5):
+            assert threads.submit(both).result(5) <= 2 * turns.PASSED + 1, "passed a few times"
+
+
+def test_one_that_waits_for_a_database_that_hangs_holds_nobody(pages, monkeypatch):
+    monkeypatch.setattr(board._Turns, "PATIENT", 0.3)
+    turns, hangs, order = board._Turns(), threading.Event(), []
+
+    def both():
+        with turns.on(urls("a", "b")):
+            order.append("both")
+
+    def hung():
+        with turns.on(urls("a")):
+            hangs.wait(20)
+
+    with Threads() as threads:
+        threads.submit(hung)
+        until(lambda: turns._taken)
+        threads.submit(both)
+        until(lambda: turns._waiting)
+        read = pages(turns, "b", 0.01)
+        time.sleep(2.5)
+        at = read["b"]
+        assert max(b - a for a, b in itertools.pairwise(at)) < 1.6, "a pause once, not for as long as it hangs"
+        assert at[-1] - at[0] > 2 and len([x for x in at if x > at[-1] - 1]) > 30 and not order
+        hangs.set()
+        until(lambda: order)
+
+
+def test_who_asked_first_goes_first():
+    turns, order, go = board._Turns(), [], threading.Event()
+    first, second = (board._Turn(frozenset(x)) for x in ([b"a"], [b"a", b"b"]))
+    turns._waiting = [first, second]
+    assert turns._first(first) and not turns._first(second), "both could go: whichever thread wakes first"
+    turns._waiting = []
+
+    def reads(name, *where):
+        with turns.on(urls(*where)):
+            order.append(name)
+
+    def holds():
+        with turns.on(urls("a")):
+            go.wait(20)
+
+    with Threads() as threads:
+        threads.submit(holds)
+        until(lambda: turns._taken)
+        for i, where in enumerate([("a",), ("a", "b"), ("a",), ("a",)], 1):
+            threads.submit(reads, i, *where)
+            until(lambda i=i: len(turns._waiting) == i)
+        reads("apart", "c")
+        go.set()
+        until(lambda: len(order) == 5)
+    assert order == ["apart", 1, 2, 3, 4]
 
 
 def test_a_reader_s_load_goes_first_on_each_of_its_databases(data):
