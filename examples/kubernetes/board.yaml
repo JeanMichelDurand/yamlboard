@@ -30,7 +30,7 @@ spec:
             matchLabels: *labels
       containers:
         - name: yamlboard
-          image: ghcr.io/jeanmicheldurand/yamlboard:1.18.0     # YAMLBOARD_LOG_DIR=- needs 1.10.0 or later
+          image: ghcr.io/jeanmicheldurand/yamlboard:1.19.0     # YAMLBOARD_LOG_DIR=- needs 1.10.0 or later
           ports:
             - {name: http, containerPort: 8501}
           env:

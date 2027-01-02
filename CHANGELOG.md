@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.19.0 (2027-01-02)
 
 ### Added
 - **A page to look for rows in a large table: a log, the steps of an order.** With `explore` in a report, a reader chooses a period to the minute, types a text, and sees how many rows there are in time, then
