@@ -11,6 +11,7 @@ import contextlib
 from collections.abc import Callable, Iterator, Mapping
 from datetime import date, datetime, timedelta
 from typing import Any
+from zlib import crc32
 
 import pandas as pd
 import streamlit as st
@@ -52,7 +53,10 @@ def _clock(p: Parameter, at: datetime) -> datetime:
 def _ends(report: Report, name: str) -> tuple[datetime, datetime]:
     """A period by name, which ends now, as the parameters are written. A whole month ends with its last instant: the next one is out."""
     since, until = report.param_map[explore.period_of(report).start].period(name, False)
-    return since, until + TICK if name in times.CALENDAR else until
+    if name in times.CALENDAR:
+        return since, until + TICK
+    late = times.since_the_minute()  # the rows of this very minute are often the ones looked for
+    return since + late, until + late
 
 
 def _period(report: Report, slot: Any, fm: formats.Formats) -> tuple[datetime, datetime]:
@@ -94,7 +98,8 @@ def _said(report: Report, since: datetime, until: datetime, fm: formats.Formats)
     """The period in words: a *last hour* chosen ten minutes ago is not the last one."""
     r = explore.period_of(report)
     ends = [_clock(report.param_map[n], at) for n, at in ((r.start, since), (r.end, until))]
-    return tr("{start} to {end}, {zone}", start=fm.say(f"{ends[0]:%Y-%m-%d %H:%M}"), end=fm.say(f"{ends[1]:%Y-%m-%d %H:%M}"), zone=times.place(report.time_zone))
+    start, end = (fm.say(f"{at:%Y-%m-%d %H:%M}") + (f"{at::%S}" if at.second and not at.microsecond else "") for at in ends)
+    return tr("{start} to {end}, {zone}", start=start, end=end, zone=times.place(report.time_zone))
 
 
 # --- the page ---------------------------------------------------------------------------------------------------------------
@@ -109,6 +114,8 @@ def draw(report: Report, url: Any, reports: Mapping[str, Report], advanced: bool
     if actions:
         actions(head.container(horizontal=True, width="content", gap="small"))
     report_view.about(report)
+    if report.deprecated:
+        st.warning(report.deprecation, icon=":material/warning:")
     controls = st.container(horizontal=True, vertical_alignment="bottom")
     since, until = _period(report, controls, fm)
     searched = ", ".join(report.field_map[n].title for n in e.search)
@@ -238,16 +245,26 @@ def _rows(look: explore.Look, fetch: Callable[[q.Statement], pd.DataFrame], choi
         of, places = st.session_state[key] = (choices, [])
     past = places[-1] if places else None
     statement = explore.rows(look, past)
-    df = fetch(statement)
+    try:
+        df = fetch(statement)
+    except source.errors as error:
+        if source.too_long and source.too_long(error):  # the way back, and the same page again
+            line = st.container(horizontal=True, horizontal_alignment="center")
+            line.button(tr("Newer"), icon=":material/chevron_left:", key=f"{report.id}:explore_newer", disabled=not places, type="tertiary",
+                        on_click=lambda: st.session_state.update({key: (choices, places[:-1])}))
+            line.button(tr("Try again"), icon=":material/refresh:", key=f"{report.id}:explore_again", type="tertiary")
+        raise
     more, df = len(df) > explore.PAGE, df.head(explore.PAGE)
     if df.empty:
-        st.info(tr("No row in this period.") if not past else tr("No older row in this period."), icon=":material/search_off:")
+        nothing = tr("No older row in this period.") if past else tr("No row with “{text}” in this period.", text=as_text(look.text)) if look.text else tr("No row in this period.")
+        st.info(nothing, icon=":material/search_off:")
     else:
         fields = report.field_map
         fm = formats.of(report)
+        table = f"{report.id}:explore_rows:{crc32(repr((choices, len(places))).encode())}"  # another page is another table: it starts at its top
         # An order or a customer is found by its number as it is written elsewhere: 1000000, not 1 000 000.
         names = {c: df[c].map(lambda v: None if pd.isna(v) else str(int(v))).astype(object) for c in (e.key, *e.longest_for) if fields[c].type.value == "integer"}
-        sort_table(by_clock(df, fields).assign(**names), {f.name: f.title for f in fields.values()}, [], key=f"{report.id}:explore_rows", on_sort=None, fm=fm,
+        sort_table(by_clock(df, fields).assign(**names), {f.name: f.title for f in fields.values()}, [], key=table, on_sort=None, fm=fm,
                    number=NumberFormat(style=fm.numbers or next(iter(NUMBER_STYLES))),
                    integers={f.name for f in fields.values() if f.type.value == "integer"},
                    signs={f.name: fm.sign(f.currency) for f in fields.values() if f.currency},

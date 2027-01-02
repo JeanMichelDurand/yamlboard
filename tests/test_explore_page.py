@@ -127,7 +127,7 @@ def test_a_search_is_in_both_and_starts_from_the_first_page(page, asked):
     assert "**100** rows in this period" in words(at) and "rows 1 to 100" in words(at)
     assert all("ILIKE" in s and "50" not in s for s, _, _ in asked) and len(asked) == 2
     at.text_input(key="app_log:explore_text").set_value("nowhere").run()
-    assert "No row in this period." in words(at) and "**0** rows" in words(at) and not at.get("vega_lite_chart")
+    assert "No row with “nowhere” in this period." in words(at) and "**0** rows" in words(at) and not at.get("vega_lite_chart")
 
 
 def test_the_period_stays_where_it_was_until_it_is_moved(page, monkeypatch):
@@ -137,6 +137,18 @@ def test_the_period_stays_where_it_was_until_it_is_moved(page, monkeypatch):
     assert "13:32 to 2026-12-20 14:32" in words(at)
     press(at, "Up to now")
     assert "13:42 to 2026-12-20 14:42" in words(at) and "rows 1 to 100" in words(at)
+
+
+def test_up_to_now_reads_the_rows_of_this_very_minute(page, monkeypatch):
+    """A click that showed nothing new: the end was cut to the minute, and the row written a second ago had to wait."""
+    at, late = page(), timedelta(seconds=40)
+    monkeypatch.setattr(times, "since_the_minute", lambda: late)
+    press(at, "Up to now")
+    assert "13:32:40 to 2026-12-20 14:32:40" in words(at)
+
+
+def test_a_report_to_be_retired_says_so(page):
+    assert "Use the new log" in words(page(deprecated="Use the new log"))
 
 
 def test_a_period_of_hours_and_minutes(page, asked):
@@ -185,6 +197,24 @@ def test_a_query_that_is_stopped_says_what_to_do(page, monkeypatch):
     at = page()
     assert words(at).count("Stopped after 10 s, without an answer: nothing is known of these rows. Choose a shorter period.") == 2
     assert "No row" not in words(at) and "rows in this period" not in words(at)
+
+
+def test_an_older_page_that_is_stopped_has_a_way_back_and_another_try(page, monkeypatch):
+    from yamlboard.engine import TimeLimit
+
+    at, real, slow = page(), board._query, [True]
+
+    def query(place, sql, binds):
+        if slow[0]:
+            raise TimeLimit(10)
+        return real(place, sql, binds)
+
+    monkeypatch.setattr(board, "_query", query)
+    press(at, "Older")
+    assert "Stopped after 10 s" in words(at) and not next(b for b in at.button if b.label == "Newer").disabled
+    slow[0] = False
+    press(at, "Try again")
+    assert "rows 101 to" in words(at)
 
 
 def test_a_report_on_request_waits_for_run(page, asked):

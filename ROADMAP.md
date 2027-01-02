@@ -303,12 +303,14 @@ exploring, in a file reviewed like a report, with its columns and who sees which
 
 | Feature | Why | Priority | Size | Status |
 |---|---|---|---|---|
-| An explore page: any column of an opened source to filter, group, measure and plot, with no report written for that question | Support and debugging start without knowing what to look for | P1 | L | Planned; design first |
-| Search for a text in the rows, over a chart of how many there are in time, where a period is picked with the mouse | The first two things anyone does with logs | P1 | M | Planned |
-| On any value: keep only it, leave it out, or open it in another report | From an error to its customer, its server, its request | P1 | M | Planned |
-| The rows just before and after one | What happened around the error | P1 | S | Planned |
-| New rows shown as they arrive | Watching a problem while it happens | P2 | M | Planned |
-| What was found kept as a link, or as a draft of a report for the folder | The next person starts from the answer, and a good question becomes a reviewed report | P2 | M | Planned |
+| A page to look for rows in a large table: a period to the minute, the newest rows first | Support and debugging start without knowing what to look for | P1 | L | In 1.19 |
+| On that page, any column to filter, group, measure and plot, with no report written for that question | The question changes at each step | P1 | L | Planned, after 1.19 |
+| Search for a text in the rows, over a chart of how many there are in time | The first two things anyone does with logs | P1 | M | In 1.19 |
+| A period picked on that chart with the mouse | From a peak to its rows | P1 | S | Planned, after 1.19 |
+| On any value: keep only it, leave it out, or open it in another report | From an error to its customer, its server, its request | P1 | M | Planned, after 1.19 |
+| The rows just before and after one | What happened around the error | P1 | S | Planned, after 1.19 |
+| New rows shown as they arrive | Watching a problem while it happens | P2 | M | Planned, after 1.19 |
+| What was found kept as a link, or as a draft of a report for the folder | The next person starts from the answer, and a good question becomes a reviewed report | P2 | M | Planned, after 1.19 |
 
 The same rules hold: the values a reader gives are bound, never written into the SQL, and the rows are those of their own
 rights. Each query of this page will also have a time limit and a limit of rows. A box where readers type SQL is not part of it.

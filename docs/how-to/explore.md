@@ -1,6 +1,6 @@
 ---
 title: "Explore a log or a large table"
-description: "Let readers look for rows in a table of millions of lines: a period to the minute, a text, how many rows there are in time, the newest first. No SQL for readers, and no query over 10 seconds."
+description: "Let readers look for rows in a table of millions of lines: a period to the minute, a text, how many rows there are in time, the newest first. No SQL for readers, and no query over 10 seconds by default."
 ---
 
 # Explore a log or a large table
