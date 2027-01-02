@@ -26,11 +26,15 @@ from yamlboard.schema import Report
 
 
 class NotRun(Exception):
-    """What is asked for is not there, and its reader has not asked for the report to run. ``had``: this request had it already, and its result is gone."""
+    """What is asked for is not there, and its reader has not asked for the report to run. ``had``: this request had it already, and its result is gone.
+    ``lost``: it was shown, and is no longer kept; else the query had failed."""
 
-    def __init__(self, had: bool = False) -> None:
+    def __init__(self, had: bool = False, lost: bool = False) -> None:
         super().__init__()
-        self.had = had
+        self.had, self.lost = had, lost
+
+
+TOO_LARGE = "too_large"  # in a result's ``attrs``: the store has no room for it
 
 
 @dataclass(frozen=True)
@@ -39,7 +43,7 @@ class Ask:
 
     place: str  # on the reader's pages: the report's, or a dashboard's chart
     request: str  # its own name
-    found: dict[str, str]  # the results it was shown, by what was asked; "" when none was kept
+    found: dict[str, str]  # the results it was shown, by what was asked; "" when it failed
     columns: dict[str, dict[str, str]]  # the types of the report's columns
     only: bool = False  # ``NotRun`` rather than a statement
 
@@ -85,8 +89,23 @@ def begin(name: str, report: Report, url: Any, stands_at: Callable[[Any, int | N
     return shown
 
 
-def _tell(name: str) -> None:
-    """After *Cancel*, once."""
+def forget() -> None:
+    """All that this session has asked for and was shown: another person signed in."""
+    for key in [k for k in st.session_state if str(k).endswith((":asked", ":run", ":goes_on"))]:
+        del st.session_state[key]
+
+
+def tell_too_large(df: Any, where: Any) -> bool:
+    """Beside a result that will not be there at the next click."""
+    if large := bool(df.attrs.get(TOO_LARGE)):
+        where.caption(tr("This result is too large to keep: it goes at the next click."))
+    return large
+
+
+def _tell(name: str, lost: bool, asked: bool) -> None:
+    """Why the button is there, when it is not the first time. After *Cancel*, once."""
+    if lost:
+        st.caption(tr("What you ran is no longer kept.") if asked else tr("What was shown is no longer kept."))
     if st.session_state.pop(f"{name}:goes_on", False):
         st.caption(tr("This database cannot be told to stop: the query before goes on to its end, or to its time limit."))
 
@@ -107,6 +126,7 @@ class Page:
             st.rerun()
         self.state.choices = repr(choices)
         self.above: Any = None  # where newer data is told
+        self.lost = False  # something that was shown is no longer kept
 
     def clock(self) -> AbstractContextManager[None]:
         """Around the detail, which runs again alone."""
@@ -119,6 +139,8 @@ class Page:
                 st.caption(tr("Newer data is there: this is what was run before."))
                 self._run_button()
             self.above = None
+        if (where := st if not self.whole else self.above) and tell_too_large(df, where):
+            self.above = None
         return df
 
     def columns(self, place: q.Place, definition: str, params: dict[str, Any]) -> dict[str, str]:
@@ -130,6 +152,7 @@ class Page:
         try:
             return read(ask=self.state.ask(self.rid, only=True))
         except NotRun as e:
+            self.lost = self.lost or e.lost
             if e.had:
                 raise
             return self._run(functools.partial(read, ask=self.state.ask(self.rid, only=False)))
@@ -164,7 +187,7 @@ class Page:
     def prompt(self) -> None:
         """In place of what is not there."""
         with st.container(border=True):
-            _tell(self.rid)
+            _tell(self.rid, self.lost, self.state.asked)
             st.markdown(tr("This report runs when you ask for it."))
             self._run_button()
 
@@ -196,8 +219,8 @@ class Chart:
     def ask(self, only: bool) -> Ask:
         return self.state.ask(self.name, only)
 
-    def prompt(self) -> None:
-        _tell(self.name)
+    def prompt(self, lost: bool = False) -> None:
+        _tell(self.name, lost, self.state.asked)
         st.caption(tr("This report runs when you ask for it."))
         st.button(tr("Run"), icon=":material/play_arrow:", key=f"{self.name}:run_it", on_click=press, args=(self.name,))
 

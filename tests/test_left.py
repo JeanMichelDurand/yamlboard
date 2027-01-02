@@ -204,21 +204,22 @@ def server(tmp_path, monkeypatch, request):
     it.close()
 
 
-def visit(it, steps):
-    """``steps(ask)`` on one tab: ``ask`` runs the page again, a button pressed or not, and waits for nothing."""
+def visit(it, steps, query="report=Slow", page=""):
+    """``steps(ask)`` on one tab, of ``page`` at this address: ``ask`` runs the page again, a button pressed or not, and waits for nothing."""
     from streamlit.proto.BackMsg_pb2 import BackMsg
     from streamlit.proto.ForwardMsg_pb2 import ForwardMsg
     from websockets.asyncio.client import connect
 
     async def one():
         async with connect(f"ws://127.0.0.1:{it.port}/_stcore/stream", max_size=None, proxy=None, subprotocols=["streamlit", "PLACEHOLDER_AUTH_TOKEN"]) as ws:
-            first, ids = Reader(ws, "", "report=Slow"), {}
+            first, ids = Reader(ws, page, query), {}
             await first.ask()
-            ids["start"] = first.button(OPEN).id  # the board waits for what a browser keeps, or for this
+            if start := first.button(OPEN):  # the board waits for what a browser keeps, or for this
+                ids["start"] = start.id
 
             async def ask(button=None, advanced=False):
                 message = BackMsg()
-                message.rerun_script.query_string = "report=Slow"
+                message.rerun_script.query_string, message.rerun_script.page_name = query, page
                 widgets = message.rerun_script.widget_states.widgets
                 if button:
                     await soon(lambda: button in ids)
@@ -237,6 +238,8 @@ def visit(it, steps):
                         for name in ("run_it", "cancel"):
                             if f"slow:{name}:" in id_:
                                 ids[name] = id_
+                        if found := re.search(r"dashboard:.*:c(\w+):(run_it|cancel)$|dashboard:(run_all)$", id_):  # of a chart: cancel1
+                            ids[found[3] or found[2] + found[1]] = id_
 
             ask.ids = ids  # of the buttons as last drawn, for a test that waits for the next ones
             reading = asyncio.create_task(read())

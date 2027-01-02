@@ -1592,7 +1592,8 @@ class Report(_Model):
         "Not with `sources`"))
     run: RunWhen = F(RunWhen.ON_OPEN, description=(
         "`on_request`: the board runs the report once its reader presses *Run*, and again after a parameter, the period or a filter "
-        "changes: for a slow query, or one that is billed"))
+        "changes: for a slow query, or one that is billed. Its result is kept for `cache`, counted from when it is ready: its rows can be shown for "
+        "that long plus the query's own time after they were read"))
     translations: dict[str, Translation] = F({}, description=(
         "The report's texts in other languages, by language (`fr`): who reads the board in that language sees them "
         "(`yamlboard run --language`)"))

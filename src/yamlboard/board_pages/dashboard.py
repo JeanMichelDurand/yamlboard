@@ -1509,12 +1509,14 @@ try:
             if isinstance(future.exception(), on_request.NotRun):
                 unrun.append(requests[p.key].name)
                 with p.slot.container(height=p.height, border=False):
-                    requests[p.key].prompt()
+                    requests[p.key].prompt(future.exception().lost)
                 continue
             if future.exception() is None:
                 results[p.key] = (p, future.result())
             with p.slot.container(), shown_errors():
                 legends[p.key] = draw(p, future) or {}
+                if p.ask and future.exception() is None:
+                    on_request.tell_too_large(future.result()[0], st)
             if p.ask and future.exception() is None and newer(future.result()[0]):
                 with p.table:
                     requests[p.key].again()

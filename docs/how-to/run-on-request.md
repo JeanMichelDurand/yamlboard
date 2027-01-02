@@ -25,9 +25,12 @@ run: on_request        # default: on_open
 - A filter's values are typed, as a list of them would run the report, or searched if the field has a list of its own.
 - A result that is in the board's memory for exactly these choices, run by a reader with the same rights, is shown at once, with the time it was read. It stays there as long
   as the [cache](cache.md) would keep it, 10 minutes by default, counted from when it was ready, within the memory of `YAMLBOARD_RESULTS_MB`.
-- **When that time ends, or the memory is needed, the next click finds the figures gone and the button back.** Only *Run* sends the same query twice: no click, and no lost
+  So its rows can be shown for up to `cache` plus the time that the query took after they were read: *as of* says the true time.
+- **When that time ends, or the memory is needed, the next click finds the figures gone and the button back**, and the page says that they are no longer kept. Only *Run* sends the same query twice: no click, and no lost
   connection, does. So give such a report a long `cache`, as `cache: 12h`. With `cache: off`, its reader keeps what they ran for 10 minutes, and no other reader sees it.
   A query that failed is not sent again either: its error is shown once, then the button.
+- A result larger than all of `YAMLBOARD_RESULTS_MB`, 64 by default, is shown once: the page says beside it that it goes at the next click, and the log names the report. Raise
+  that memory, or group the report more.
 - With a [`version`](cache.md), new data does not run the report again. What is on the page stays, and says from when it is and that newer data is there. *Run* is offered
   beside it. A view that the reader opens then (another grouping) is read from the data as it is now, and its own line says so.
 

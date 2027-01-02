@@ -304,6 +304,7 @@ RIGHTS = "yb:rights"  # the signed-in reader's rights, or ``access.REFUSED``; ab
 RIGHTS_OF = "yb:rights_of"  # in a frame, the reader they were read for (``Identity.key``)
 PERSON = "yb:person"  # who signed in, for the storage (store.Person); absent: nobody
 VISITED = "yb:visited"  # the storage knows that this session's reader came
+ASKED_BY = "yb:asked_by"  # who signed in last in this session, for what it has run
 GATED = "yb:gated"  # in the session of a page that ``gate`` guards: ``recheck`` checks it
 READER = "yb:reader"  # the signed-in reader's values (access.yml `reader`), name -> tuple; absent: nobody signed in
 
@@ -880,6 +881,10 @@ def _let_in(rules: access.Access, who: access.Reader, signed: Mapping[str, Any])
     """What ``access.yml`` gives this reader now, into the session. In a frame they are a plain reader, whatever their
     email holds elsewhere: a profile is not the application's to give."""
     frame = embedding.identity()
+    by = (str(signed.get("iss") or ""), str(signed.get("sub") or ""))
+    if st.session_state.get(ASKED_BY, by) != by:  # the same tab: what the one before ran is not theirs
+        on_request.forget()
+    st.session_state[ASKED_BY] = by
     st.session_state[RIGHTS] = rules.rights_of(who)
     st.session_state[RIGHTS_OF] = frame.key if frame else None
     st.session_state[READER] = rules.reader_values(who)
@@ -1407,7 +1412,7 @@ def _on_request(fn: Callable[..., T], by_time: Callable[..., T], place: q.Place,
                 found[asked] = name
                 return made
     if ask.only or asked in found:
-        raise on_request.NotRun(asked in found)
+        raise on_request.NotRun(asked in found, bool(found.get(asked)))
 
     def make() -> T:
         made = fn(place if known else _now(place, ttl, cache_key(own=own)), *args)
@@ -1427,9 +1432,19 @@ def _on_request(fn: Callable[..., T], by_time: Callable[..., T], place: q.Place,
     except Exception:
         found[asked] = ""
         raise
-    found[asked] = key or ""
+    found[asked] = key or asked  # never found under this one
+    if (not key or KEPT.lost(key, {}, seconds) == results.ROOM) and isinstance(made, pd.DataFrame):
+        made.attrs[on_request.TOO_LARGE] = True
+        _too_large(logs.current().get("report", ""))
     _check_let_in()  # as in ``_reused``
     return made
+
+
+@functools.lru_cache(maxsize=10_000)
+def _too_large(report: str) -> None:
+    """Once a report."""
+    log = logging.getLogger(logs.LOGGER)
+    log.warning("report %s: a result is too large to keep, so its reader has it until the next click: see %s", report, RESULTS_VAR)
 
 
 def newer(df: pd.DataFrame) -> bool:
