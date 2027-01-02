@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.18.0 (2027-01-02)
 
 ### Added
 - **The cache follows the data.** `version` in `datasources.yml`, or in a report, is a small query whose answer changes when the data does. The board asks it every

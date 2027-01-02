@@ -97,7 +97,7 @@ again, one CPU, results in the cache:
 The figures above are those of a page already open. A browser that has never seen the board first loads Streamlit's page: 145 files, 5.25 MiB.
 From the address to the chart, in Chromium, **on a local connection**, results in the cache, medians of 7 visits (one chart) and 5 (ten):
 
-| Dashboard | 1.17.0 | Next version |
+| Dashboard | 1.17.0 | 1.18.0 |
 |---|---|---|
 | 1 chart | 1,416 ms | 700 ms |
 | 10 charts | 1,765 ms | 1,287 ms |

@@ -11,15 +11,15 @@ The curated lists on GitHub that could name yamlboard, their rules and our entri
 Once a release is out on GitHub and on PyPI, with its tag checked out:
 
 ```bash
-git checkout v1.17.0
-python packaging/make_packages.py --version 1.17.0
+git checkout v1.18.0
+python packaging/make_packages.py --version 1.18.0
 ```
 
 It downloads the source archive from PyPI and the Windows executable from GitHub, works out their sha256, and writes in
 `packaging/out/` (git-ignored) a conda recipe and three winget manifests. With `--files FOLDER`, it reads the release's files there and
 needs no network, as a CI job can after `gh release download`. `--only conda` or `--only winget` writes one of the two.
 
-Compare the sha256 it prints with those of GitHub (the release page, or `gh release view v1.17.0 --json assets`) and of PyPI
+Compare the sha256 it prints with those of GitHub (the release page, or `gh release view v1.18.0 --json assets`) and of PyPI
 (the *Download files* page).
 
 The recipe's dependencies are read from `pyproject.toml`, so they follow it.

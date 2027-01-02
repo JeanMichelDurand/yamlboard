@@ -1,0 +1,30 @@
+# Which reports are read, per week: how many people, on how many days. Numbers only: no name, no chosen value, no SQL.
+# A reading is one reader on one day (snippets/readings.sql says why). Without sign-in, readers are 0 and a reading is a day.
+id: usage_readings
+title: Readings of each report
+description: "A reading is one person on one day, whatever they click. Days are UTC"
+rights: [usage]
+cache: 10m
+sql: |
+  select day, report, case when view = 'Dashboard' or dashboard is not null then 'In a dashboard' else 'On its page' end as opened_in,
+         dashboard, reader_day, reader_number,
+         case when view is not null and outcome in ('ok', 'cached') then 1 else 0 end as results,
+         case when outcome = 'cached' then 1 else 0 end as from_cache,
+         case when outcome <> 'cached' then 1 else 0 end as queries
+  from ({{ snippet('readings') }}) r
+  where not prepared
+result_columns:
+  - {name: day, label: Day, type: date, filterable: true, groupable: true, grains: [week, month, day]}
+  - {name: report, label: Report, filterable: true, groupable: true}
+  - {name: opened_in, label: Opened, filterable: true, groupable: true}
+  - {name: dashboard, label: Dashboard, filterable: true, groupable: true}
+  - {name: reader_day, label: Readings, visible: false, measures: [count_distinct]}
+  - {name: reader_number, label: Readers, type: integer, visible: false, measures: [count_distinct]}
+  - {name: results, label: Results shown (each click), type: integer, measures: [sum]}
+  - {name: from_cache, label: From the cache, type: integer, measures: [sum]}
+  - {name: queries, label: Queries, type: integer, measures: [sum]}
+view:
+  chart: bar
+  rows: [report]
+  measures: [{field: reader_day, aggregation: count_distinct}, {field: reader_number, aggregation: count_distinct}]
+  sort_by_value: true

@@ -1,11 +1,11 @@
 """Write what conda-forge and winget need for one release: its version and the sha256 of its files, filled in. Nothing is sent
 anywhere: packaging/README.md says what a maintainer does with the result. Standard library only, Python 3.10+:
 
-    python packaging/make_packages.py --version 1.17.0                    # downloads the release's files, and PyPI's sdist
-    python packaging/make_packages.py --version 1.17.0 --files release/   # those files, already downloaded: no network
+    python packaging/make_packages.py --version 1.18.0                    # downloads the release's files, and PyPI's sdist
+    python packaging/make_packages.py --version 1.18.0 --files release/   # those files, already downloaded: no network
 
     packaging/out/conda/recipe.yaml                                       # the recipe, for conda-forge/staged-recipes
-    packaging/out/winget/manifests/j/JeanMichelDurand/yamlboard/1.17.0/   # the manifests, for microsoft/winget-pkgs
+    packaging/out/winget/manifests/j/JeanMichelDurand/yamlboard/1.18.0/   # the manifests, for microsoft/winget-pkgs
 
 The recipe's dependencies are those of the checked-out pyproject.toml: check out the release's tag first.
 """
@@ -70,14 +70,14 @@ def content(name: str, url: str, files: Path | None) -> bytes:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--version", required=True, help="the release, without its v: 1.17.0")
+    parser.add_argument("--version", required=True, help="the release, without its v: 1.18.0")
     parser.add_argument("--files", type=Path, help="the folder of the release's files; default: download them")
     parser.add_argument("--only", choices=["conda", "winget"], help="one of the two; default: both")
     parser.add_argument("--date", type=date.fromisoformat, default=date.today(), help="the release's date, YYYY-MM-DD, for winget")
     parser.add_argument("--out", type=Path, default=HERE / "out")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"\d+\.\d+\.\d+", args.version):
-        parser.error(f"--version {args.version}: write it as 1.17.0")
+        parser.error(f"--version {args.version}: write it as 1.18.0")
     here = winget.project()["version"]
     if here != args.version:
         raise SystemExit(f"this checkout is {here}: its dependencies and description would go with {args.version}. "

@@ -1,4 +1,4 @@
-{"version": "1.17.0",
+{"version": "1.18.0",
 "keys": {
 "Report": {
 "Report": {
@@ -35,6 +35,8 @@
 "money": {"types": ["null", "string"], "default": null},
 "readme": {"types": ["string"], "default": ""},
 "cache": {"types": ["integer", "null"], "default": null},
+"version": {"types": ["VersionDef", "null"], "default": null},
+"run": {"types": ["RunWhen"], "default": "on_open"},
 "translations": {"types": ["additionalProperties:Translation", "object"], "default": {}},
 "filename": {"types": ["null", "string"], "default": null}
 },
@@ -86,6 +88,17 @@
 "below": {"types": ["null", "number"], "default": null, "limits": ["minimum=0"]}
 },
 "ChartType": ["area", "bar", "bar-percent", "bar-stacked", "column", "column-percent", "column-stacked", "donut", "kpi", "line", "pie"],
+"ChoicesDef": {
+"sql": {"types": ["null", "string"], "default": null},
+"datasource": {"types": ["null", "string"], "default": null},
+"value": {"types": ["null", "string"], "default": null},
+"label": {"types": ["null", "string"], "default": null},
+"show": {"types": ["array", "items:string"], "default": []},
+"search": {"types": ["additionalProperties:Match", "object"], "default": {}},
+"narrowed_by": {"types": ["additionalProperties:string", "object"], "default": {}},
+"min_length": {"types": ["integer"], "default": 3, "limits": ["maximum=20", "minimum=0"]},
+"limit": {"types": ["integer"], "default": 20, "limits": ["maximum=200", "minimum=1"]}
+},
 "Column": {
 "path": {"types": ["string"], "required": true, "limits": ["minLength=1"]},
 "type": {"types": ["null", "string"], "default": null}
@@ -132,6 +145,7 @@
 "colors": {"types": ["additionalProperties:string", "object"], "default": {}},
 "currency": {"types": ["null", "string"], "default": null, "limits": ["pattern=^[A-Za-z]{3}$"]},
 "local_time": {"types": ["boolean"], "default": false},
+"choices": {"types": ["ChoicesDef", "null"], "default": null},
 "link": {"types": ["LinkDef", "null"], "default": null}
 },
 "FieldTexts": {
@@ -184,6 +198,7 @@
 "attribution": {"types": ["string"], "default": "\u00a9 OpenStreetMap contributors"}
 },
 "MapMode": ["aggregate", "auto", "points"],
+"Match": ["anywhere", "start"],
 "MeasureDef": {
 "field": {"types": ["string"], "default": "*"},
 "aggregation": {"types": ["Aggregation", "string"], "default": "count", "limits": ["pattern=^[a-z][a-z0-9_]{0,29}$"]},
@@ -236,7 +251,9 @@
 "label": {"types": ["null", "string"], "default": null},
 "required": {"types": ["boolean"], "default": false},
 "default": {"types": [], "default": null},
-"local_time": {"types": ["boolean"], "default": false}
+"local_time": {"types": ["boolean"], "default": false},
+"choices": {"types": ["ChoicesDef", "null"], "default": null},
+"multiple": {"types": ["boolean"], "default": false}
 },
 "ParameterTexts": {
 "label": {"types": ["null", "string"], "default": null, "limits": ["minLength=1"]}
@@ -269,6 +286,7 @@
 "max": {"types": ["integer", "null"], "default": null, "limits": ["minimum=0"]}
 },
 "Rule": ["max", "max_days", "max_hours", "max_length", "min", "min_length", "pattern"],
+"RunWhen": ["on_open", "on_request"],
 "ShareDef": {
 "values": {"types": ["array", "items:boolean", "items:integer", "items:null", "items:number", "items:string"], "required": true, "limits": ["minItems=1"]},
 "label": {"types": ["string"], "default": "", "limits": ["maxLength=60"]}
@@ -278,7 +296,8 @@
 "sql": {"types": ["null", "string"], "default": null},
 "request": {"types": ["Request", "null"], "default": null},
 "types": {"types": ["additionalProperties:FieldType", "object"], "default": {}},
-"max_rows": {"types": ["integer"], "default": 200000, "limits": ["exclusiveMinimum=0"]}
+"max_rows": {"types": ["integer"], "default": 200000, "limits": ["exclusiveMinimum=0"]},
+"version": {"types": ["VersionDef", "null"], "default": null}
 },
 "Translation": {
 "title": {"types": ["null", "string"], "default": null, "limits": ["minLength=1"]},
@@ -291,6 +310,10 @@
 "view": {"types": ["ViewTexts"], "default": {"share": {"label": null}}}
 },
 "Units": ["billions", "millions", "none", "percent", "thousands"],
+"VersionDef": {
+"sql": {"types": ["string"], "required": true},
+"every": {"types": ["integer"], "default": 10}
+},
 "View": {
 "rows": {"types": ["array", "items:string"], "default": []},
 "columns": {"types": ["array", "items:string"], "default": []},
@@ -457,7 +480,12 @@
 "numbers": {"types": ["null", "string"], "default": null},
 "dates": {"types": ["null", "string"], "default": null},
 "money": {"types": ["null", "string"], "default": null},
-"time_zone": {"types": ["null", "string"], "default": null}
+"time_zone": {"types": ["null", "string"], "default": null},
+"prepare": {"types": ["Prepare"], "default": {"dashboards": [], "reports": []}}
+},
+"Prepare": {
+"dashboards": {"types": ["array", "items:string"], "default": []},
+"reports": {"types": ["array", "items:string"], "default": []}
 }
 }
 },
@@ -677,6 +705,7 @@
 "--store": {"nargs": null, "default": null, "required": false, "choices": null},
 "--store-keep": {"nargs": null, "default": null, "required": false, "choices": null},
 "--metrics": {"nargs": null, "default": null, "required": false, "choices": null},
+"--hints": {"nargs": null, "default": null, "required": false, "choices": null},
 "--edit": {"nargs": 0, "default": false, "required": false, "choices": null},
 "--propose": {"nargs": null, "default": null, "required": false, "choices": null},
 "--propose-branch": {"nargs": null, "default": null, "required": false, "choices": null},

@@ -1,0 +1,56 @@
+# The reports of your folder and when someone last opened each: which can go. The list is read from the YAML files that
+# snippets/report_files.sql names. "Not opened" is said only when the log goes back far enough to know.
+id: usage_not_opened
+title: Reports nobody opens
+description: "The folder's reports, and when each was last opened. Ask before deleting: exports, mailings and alerts are not openings"
+rights: [usage]
+cache: 10m
+parameters:
+  - {name: days, label: Not opened in (days), type: integer, required: true, default: 90}
+sql: |
+  select coalesce(f.id, o.report) as report, f.title, f.file, o.last_opened, date_diff('day', o.last_opened, current_date) as days_ago,
+         x.last_exported, m.last_sent, case when f.has_alerts then 'Yes' when f.id is not null then 'No' end as has_alerts,
+         case when f.id is null then 'Not in the folder'
+              when o.last_opened >= current_date - cast(:days as integer) then 'Opened'
+              when s.log_starts is null or s.log_starts > current_date - cast(:days as integer) then 'Log too short'
+              else 'Not opened' end as finding,
+         s.log_starts
+  from (
+    select id, min(title) as title, min(file) as file, bool_or(has_alerts) as has_alerts
+    from (
+      select trim(regexp_extract(content, '(^|\n)id:[ \t]*(["'']?)([^\r\n"''#]+)', 3)) as id,
+             trim(regexp_extract(content, '(^|\n)title:[ \t]*("([^"\r\n]*)"|''([^''\r\n]*)''|([^\r\n#]+))', 2), ' "''') as title,
+             filename as file, regexp_matches(content, '(^|\n)alerts:') as has_alerts,
+             regexp_matches(content, '(^|\n)(active|actif):[ \t]*(false|no|off)') as hidden
+      from read_text({{ snippet('report_files') }})
+    ) y
+    where id <> '' and title <> '' and not hidden
+      and id not in ({{ snippet('own_reports') }})
+    group by id
+  ) f
+  full join (select report, max(day) as last_opened from ({{ snippet('readings') }}) r where not prepared group by report) o on o.report = f.id
+  left join (
+    select url_decode(regexp_extract(message, '^export \[report=([^ \]]*)', 1)) as report, cast(max(logged_at) as date) as last_exported
+    from ({{ snippet('log_lines') }}) e where message like 'export [report=%' and level = 'INFO' group by 1
+  ) x on x.report = f.id
+  left join (
+    select report, cast(max(logged_at) as date) as last_sent from ({{ snippet('runs') }}) n where written_by = 'Mailing' group by report
+  ) m on m.report = f.id
+  cross join (
+    -- INFO: a log that keeps only the failures says nothing of what was opened
+    select cast(min(logged_at) as date) as log_starts from ({{ snippet('log_lines') }}) l where written_by = 'Board' and level = 'INFO'
+  ) s
+result_columns:
+  - {name: report, label: Report, filterable: true, groupable: true}
+  - {name: title, label: Title, filterable: true}
+  - {name: finding, label: Finding, filterable: true, groupable: true, colors: {Opened: "#1BAF7A", Not opened: "#D1495B", Log too short: "#EDA100", Not in the folder: "#8A8F98"}}
+  - {name: last_opened, label: Last opened, type: date, filterable: true}
+  - {name: days_ago, label: Days ago, type: integer}
+  - {name: last_exported, label: Last exported, type: date, filterable: true}
+  - {name: last_sent, label: Last sent by email, type: date, filterable: true}
+  - {name: has_alerts, label: Has alerts, filterable: true, groupable: true}
+  - {name: file, label: File}
+  - {name: log_starts, label: The log starts, type: date}
+view:
+  chart: bar
+  rows: [finding]

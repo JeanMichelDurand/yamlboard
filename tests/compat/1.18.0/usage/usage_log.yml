@@ -1,0 +1,54 @@
+# What the log read holds, a row per program that wrote it: look here first when a figure surprises you.
+id: usage_log
+title: What the log holds
+description: From when to when, and what it cannot tell
+rights: [usage]
+cache: 10m
+sql: |
+  select n.*, case n.finding
+           when 'No log line' then 'The files read hold no line of a board''s log: see snippets/log_files.sql'
+           when 'Failures only' then 'The board logs only failures (YAMLBOARD_LOG_LEVEL): no reading can be counted'
+           when 'No query yet' then 'Lines, but no query'
+           when 'Not readings' then 'Written by a command: no figure counts it as reading'
+           when 'No sign-in' then 'The readers are unknown: a day counts once, however many read'
+           when 'Part signed in' then 'Some lines have no reader: their days count once'
+           else 'One person on one day is one reading' end as meaning
+  from (
+  select l.written_by, l.files, l.first_line, l.last_line, coalesce(r.queries, 0) as queries, coalesce(r.from_cache, 0) as from_cache,
+         coalesce(r.failed, 0) as failed, coalesce(r.no_report, 0) as no_report, coalesce(r.prepared, 0) as prepared,
+         case when l.files = 0 then 'No log line'
+              when l.info = 0 then 'Failures only'
+              when r.written_by is null then 'No query yet'
+              when l.written_by <> 'Board' then 'Not readings'
+              when r.with_reader = 0 then 'No sign-in'
+              when r.with_reader < r.with_report then 'Part signed in'
+              else 'Readers known' end as finding
+  from (select coalesce(b.written_by, k.written_by) as written_by, coalesce(k.files, 0) as files, k.first_line, k.last_line, k.info
+        from (select 'Board' as written_by) b
+        full join (select written_by, count(distinct file) as files, min(logged_at) as first_line, max(logged_at) as last_line,
+                          sum(case when level = 'INFO' then 1 else 0 end) as info
+                   from ({{ snippet('log_lines') }}) x group by written_by) k on k.written_by = b.written_by) l
+  left join (select written_by, sum(case when outcome <> 'cached' then 1 else 0 end) as queries,
+                    sum(case when outcome = 'cached' then 1 else 0 end) as from_cache,
+                    sum(case when outcome = 'failed' then 1 else 0 end) as failed,
+                    sum(case when report is null then 1 else 0 end) as no_report, sum(case when prepared then 1 else 0 end) as prepared,
+                    sum(case when report is not null and not prepared then 1 else 0 end) as with_report, sum(case when report is not null and reader is not null then 1 else 0 end) as with_reader
+             from ({{ snippet('runs') }}) y group by written_by) r on r.written_by = l.written_by
+  ) n
+result_columns:
+  - {name: written_by, label: Written by, filterable: true, groupable: true}
+  - {name: finding, label: Finding, filterable: true, groupable: true}
+  - {name: meaning, label: What it means}
+  - {name: files, label: Files, type: integer}
+  - {name: first_line, label: First line (UTC), type: timestamp}
+  - {name: last_line, label: Last line (UTC), type: timestamp}
+  - {name: queries, label: Queries, type: integer, measures: [sum]}
+  - {name: from_cache, label: From the cache, type: integer, measures: [sum]}
+  - {name: failed, label: Failed, type: integer, measures: [sum]}
+  - {name: prepared, label: Read ahead, type: integer, measures: [sum]}
+  - {name: no_report, label: Without a report's name, type: integer, measures: [sum]}
+view:
+  chart: bar-stacked
+  rows: [finding]
+  columns: [written_by]
+  measures: [{field: queries, aggregation: sum}]
