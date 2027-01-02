@@ -40,7 +40,7 @@ def read(*args, **more):
 def test_a_report_with_lists_loads():
     r = read(field={})
     point, customer = r.searched
-    assert (point.choices.shown, point.choices.min_length, point.choices.limit) == (("id", "description", "unit"), 3, 50)
+    assert (point.choices.shown, point.choices.min_length, point.choices.limit) == (("id", "description", "unit"), 3, 20)
     assert choices.datasource(r, point) == "shop" and choices.datasource(r, customer) is None
     assert parse_report(report()).field_map["customer"].choices is None
 

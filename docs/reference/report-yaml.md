@@ -188,7 +188,7 @@ What a reader picks from, searched in the database as they type: for a list too 
 | `search` | mapping of text to one of [matches](#matches) | none | The columns searched, each `start` or `anywhere`, among `value`, `label` and `show`: `{description: anywhere, id: start}`. Without `sql`, the field's own name only, and `anywhere` by default |
 | `narrowed_by` | mapping of text to text | none | Columns of the list, each with what narrows it once chosen: another parameter for a parameter's choices, another filterable field for a field's. `{area: area}`. Only values chosen narrow it: not a filter that excludes, nor one on a part of a text, on a period or between two bounds |
 | `min_length` | integer | `3` | The characters typed before a search starts; `0`: the first choices show at once |
-| `limit` | integer | `50` | The most choices listed at a time |
+| `limit` | integer | `20` | The most choices listed at a time |
 
 ## ranges[] {#ranges}
 

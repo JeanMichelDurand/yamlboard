@@ -714,7 +714,7 @@
           "type": "integer"
         },
         "limit": {
-          "default": 50,
+          "default": 20,
           "description": "The most choices listed at a time",
           "maximum": 200,
           "minimum": 1,

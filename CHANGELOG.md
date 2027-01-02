@@ -8,7 +8,7 @@
   on `outcome!="ok"` should leave it out**.
 - **A filter on a long list is searched as the reader types.** `choices` on a field: a few letters find its values among millions, by a name or
   by the start of an id, with other columns beside. The search runs in the database, with the reader's row rights. It starts on Enter on Streamlit
-  before 1.64 and in yamlboard lite. `validate`, `check`, `test` and `yamlboard mcp` check the list, and `yamlboard changes` tells it as something people
+  before 1.64 and in yamlboard lite. The metrics count these searches apart, in `yamlboard_searches_total`. `validate`, `check`, `test` and `yamlboard mcp` check the list, and `yamlboard changes` tells it as something people
   can read. See `docs/how-to/search-a-long-list.md`, which has the indexes to create on PostgreSQL.
 - `choices` on a parameter is checked in the same way, but **the page does not show it yet**. A `choices` of an older report that holds something else
   is still ignored, and `validate` warns. An empty one, `choices: {}`, on a field that is `filterable`, a text or a whole number, is the new key: its

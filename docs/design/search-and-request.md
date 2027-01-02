@@ -31,8 +31,17 @@ Tried: five keys, 600 ms apart, in each widget.
 Tried with the search in a fragment inside a popover, as the filters are, on 2 million rows: from the last key to the list on screen, median of eight
 words, **285 ms with the default pause, 191 ms with a pause of 150**. What is ours is about 35 ms of it. The focus and the text stay in the box; Tab, then Enter, picks a choice.
 
-**On the board itself** (patch 5), timed in the page from the last key to the choices drawn, median of ten words, same rows, Streamlit 1.69: **339 and 356 ms in two runs with a pause
-of 250, 243 ms with 150**. So the 200 ms asked for are not reached with 150 either. With patch 1b, which has the pause of 150 where a search can be stopped: 269 ms.
+**On the board itself**, timed in the page from the last key to the choices drawn, median of twenty words, the same rows, Streamlit 1.69, a key every 150 to 200 ms:
+
+| Pause | Choices listed | Time | Searches a word | The same with a key every 90 to 140 ms |
+|---|---|---|---|---|
+| 150 ms | 50 | 264 ms | 3.8 | 1.0 |
+| 100 ms | 50 | 214 and 217 ms | 3.8 | 3.6 |
+| 150 ms | 20 | 223 ms | | |
+| **100 ms** | **20** | **178 and 193 ms** | | |
+
+Beyond the pause, with 50 choices, some 110 ms: about 12 for the search, under 25 for the rest of the page's run, 5 for the network of one machine, and the rest for the browser, which draws
+fifty boxes. Hence 20 by default. With 10, nothing more is gained. When there are more choices than listed, each search is followed by the lookup of the exact value: as many statements again, by key.
 
 ### In a report
 
@@ -53,7 +62,7 @@ parameters:
       search: {description: anywhere, id: start}
       narrowed_by: {area: area}      # a column of this query: the parameter that narrows it
       min_length: 3
-      limit: 50
+      limit: 20
 result_columns:
   - name: customer
     filterable: true
@@ -63,17 +72,17 @@ result_columns:
 On a field, `choices` takes the same keys, and `narrowed_by` names other fields: the values chosen in their filters apply to the choices. Without `sql`, all the other
 filters apply, as today.
 
-The reader sees the box, then the choices under it, in a list that scrolls past six, the label first, and *More than 50: keep typing*. What is chosen stands under the list, so that the choices do not
+The reader sees the box, then the choices under it, in a list that scrolls past six, the label first, and *More than 20: keep typing*. What is chosen stands under the list, so that the choices do not
 move as one is ticked. Under three letters, the box says how many are missing; `min_length: 0` shows the first choices at once, for a list that a parent has made short.
 
 ### Decisions
 
-1. **The search runs in the database, with a limit**: `SELECT … FROM (<sql>) WHERE … LIMIT 51`. The text is bound. `%`, `_` and the escape character are
+1. **The search runs in the database, with a limit**: `SELECT … FROM (<sql>) WHERE … LIMIT 21`. The text is bound. `%`, `_` and the escape character are
    escaped by the function that the *contains* filter uses, so they are ordinary characters. Case is ignored.
 2. **What is searched is shown**: `search` takes only the columns of `value`, `label` and `show`, else `validate` refuses the report. A hidden column could be learnt
    letter by letter. The column of `narrowed_by` needs no showing: its value is the one the reader has chosen already. So only the values chosen narrow a list: a filter on a part of a text, or one that excludes, would tell a hidden column bit by bit.
-3. **No sort in the database.** The 50 found are sorted on the page. Sorting all that match costs more as the word is common (table below). So
-   the best match could be missing: a value equal to what is typed is looked up first, by its key, and shown on top.
+3. **No sort in the database.** The 20 found are sorted on the page. Sorting all that match costs more as the word is common (table below). So
+   the best match could be missing: a value equal to what is typed is looked up by its key, once the others are drawn, and shown on top.
 4. **Rights.** The choices' SQL binds `:reader_…` as the report's does. If the report binds a reader value, in its `sql` or in any of its `sources`, that the choices' `sql` does
    not, the report does not load. Nor the other way round: limiting the list alone would hide a value, not its rows. This proves that the value is used, not that it is used as well: a reviewer must still read that SQL. Without `sql`, the rows are the
    report's own. `yamlboard changes` shows the choices' SQL, as it is a new thing that people can read.
@@ -90,7 +99,7 @@ move as one is ticked. Under three letters, the box says how many are missing; `
    last one was shown. But the first two went on in the database: the board must cancel the search before (see [cancelling](#cancelling)).
    **In a fragment, as the box is, it is otherwise** (seen in the log of two readers on a list of 1.5 s, and in the code of Streamlit 1.69): a run of a fragment is never cut short by the next one, which waits for
    its end. One reader has one search at a time in the database, and the last one typed is late by the one before. So the new search cannot be what cancels the old: patch 1b
-   stops the old one as soon as Streamlit has the next. On that list, the last choices came 3.3 s after the last key instead of 6.3.
+   stops the old one as soon as Streamlit has the next. On that list, the last choices came 1.7 s after the last key instead of 6.3: 25 searches for 6 words, 19 of them stopped.
 10. **Time limit**: 5 s, or the datasource's `timeout` if it is shorter. Past it: *The search took too long: type more letters.*
 11. **Cache**: a small one of its own, so that searches do not push the reports' results out; by SQL and values, the reader's among them. Two readers with other rights never share one.
 12. **No prepared statement**, for a search nor for any query of the board on PostgreSQL. psycopg prepares a statement after five runs, and PostgreSQL may then stop looking at its values. Tried:
@@ -98,9 +107,9 @@ move as one is ticked. Under three letters, the box says how many are missing; `
     this**: it rolls back after each statement, and psycopg then forgets what it prepared (3.1 and 3.3). Eight statements of reports, twenty times each through the
     board's own engine: the same times before and after. `prepare_threshold=None` says it, rather than count on what the driver does at a rollback.
     An author's `prepare_threshold` in the address wins.
-13. **Logs.** The run log has each search with the length of what was typed, not its text, and marks it as a search: neither the usage pack nor the metrics count it as a
-    reading. The audit trail has one `read` a tab for each box, not one per pause.
-14. **The pause** is 150 ms where the board can [cancel](#cancelling) the search before. Elsewhere it is 250 ms, or Enter.
+13. **Logs.** The run log has each search with the length of what was typed, not its text, and marks it as a search: the usage pack does not count it as a
+    reading, and the metrics count it apart (`yamlboard_searches_total`). The audit trail has one `read` a tab for each box, not one per pause.
+14. **The pause** is 100 ms where the board can [cancel](#cancelling) the search before. Elsewhere it is 250 ms, or Enter.
 
 ### Which index
 
@@ -180,10 +189,10 @@ So, for *Cancel*, no thread and no polling: a spinner that counts, a button, and
 - **A result prepared ahead**, a command's or an alert's, is in no slot: nobody's click stops it.
 - **A cancel never reaches the next user of a connection.** The statement leaves the register, under the lock that a cancel takes, before its connection is given back. A
   connection that was sent a cancel is closed, never pooled, even if the statement ended first: PostgreSQL acts on a cancel a little after it is sent.
-- **A cancel is sent again** until the statement ends, for about 24 s: DuckDB forgets one that comes just before the statement begins, which then went on
+- **A cancel is sent again** until the statement ends, six times in about 23 s: DuckDB forgets one that comes just before the statement begins, which then went on
   (2 runs of a test in 8).
 - **A page that is rerun, and a closed tab** (patch 1b), say nothing to the thread that waits. But Streamlit asks the run of a page to stop in both cases, and the board reads that,
-  ten times a second while a query runs: one thread for all of them, which ends after a minute with nothing to watch. It costs 3 µs a result, cached or not. It is a private name of Streamlit, which a test reads on
+  twenty times a second while a query runs: one thread for all of them, which ends after a minute with nothing to watch. It costs 3 µs a result, cached or not. It is a private name of Streamlit, which a test reads on
   each version; a version without it would leave the queries to go on, as before.
 - **Two seconds, not at once.** The new run often asks for the same rows: it then waits for the query of the old one. Tried in Chromium on PostgreSQL: another grouping leaves one query after 2.0 s, a closed tab
   none after 2.1 s; of two readers on a dashboard, one leaves and the other's query goes on.
@@ -251,7 +260,7 @@ Each is reviewed alone, and 1 to 3 do not need the rest. The guide, with the ind
 
 | Question | Answer |
 |---|---|
-| The pause before a search | 150 ms: 191 ms in all here, just under the 200 asked for, where the board can cancel; 250 elsewhere |
+| The pause before a search | 100 ms where the board can cancel, for the 200 asked for in all; 250 elsewhere. It was 150 until it was measured on the board |
 | Are values outside the list refused, if the author asks (`strict`)? | No, not now: it would look like an access rule, which the report's SQL is |
 | May an author say that a list is open to all, though the report has row rights? | No, not now: refuse, and see who asks |
 | Does a change of grouping or page need another *Run*? | No |

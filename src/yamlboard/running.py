@@ -29,8 +29,8 @@ from typing import Any
 
 log = logging.getLogger("yamlboard")
 
-AGAIN = (0.1, 0.2, 0.5, 1, 2, 5, 5, 5, 5)  # the seconds before a stop is sent again: about 24 in all, then the time limit remains
-EVERY = 0.1  # seconds between two looks at the pages, while a statement runs or a stop waits: no more than what a click waits without notice
+AGAIN = (0.1, 0.5, 2, 5, 15)  # the seconds before a stop is sent again: six in about 23 s, then the time limit remains
+EVERY = 0.05  # seconds between two looks at the pages, while a statement runs or a stop waits: a reader who types on waits for it
 IDLE = 60  # seconds without anything to watch, after which the thread ends
 SENDERS = 4  # stops sent at once, whatever the number of statements: PostgreSQL's opens a connection, for 5 s at most
 _LOCK = threading.Lock()  # of all that is below, and of the questions' sets; never held while a database is called
@@ -47,6 +47,7 @@ class Handle:
 
     def __init__(self, stop: Callable[[], Any]) -> None:
         self._stop, self._lock, self._ended, self.sent = stop, threading.Lock(), threading.Event(), False
+        self.queued = False  # a stop waits for a sender
 
     def stop(self) -> None:
         with self._lock:
@@ -136,9 +137,19 @@ class _Watch:
 def _send(handle: Handle) -> None:
     global _senders
     with _WAKE:
+        if handle.queued:  # the database takes its time: one more would only wait behind
+            return
+        handle.queued = True
         if _senders is None:
             _senders = ThreadPoolExecutor(SENDERS, thread_name_prefix="yamlboard-cancel")
-    _senders.submit(handle.stop)
+    _senders.submit(_sent, handle)
+
+
+def _sent(handle: Handle) -> None:
+    try:
+        handle.stop()
+    finally:
+        handle.queued = False
 
 
 def _stop(handles: list[Handle]) -> None:

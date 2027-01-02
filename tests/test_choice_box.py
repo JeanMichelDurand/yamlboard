@@ -199,7 +199,7 @@ def test_a_search_is_kept_for_the_same_reader_only(board_for, asked):
 def test_a_value_past_the_limit_is_found_by_its_key(folder, board_for):
     write(folder, {"min_length": 1, "sql": LIST["sql"] + " order by id desc"})
     at = typed(opened(board_for()), "P")
-    assert listed(at)[0] == "Zone · P" and len(listed(at)) == 4
+    assert listed(at)[0] == "Zone · P" and len(listed(at)) == 5  # above the four drawn first
 
 
 def test_a_field_s_own_values(board_for):

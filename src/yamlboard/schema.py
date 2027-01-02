@@ -412,7 +412,7 @@ class ChoicesDef(BaseModel):
         "Columns of the list, each with what narrows it once chosen: another parameter for a parameter's choices, another filterable field "
         "for a field's. `{area: area}`. Only values chosen narrow it: not a filter that excludes, nor one on a part of a text, on a period or between two bounds"))
     min_length: int = F(3, ge=0, le=20, strict=True, description="The characters typed before a search starts; `0`: the first choices show at once")
-    limit: int = F(50, ge=1, le=200, strict=True, description="The most choices listed at a time")
+    limit: int = F(20, ge=1, le=200, strict=True, description="The most choices listed at a time")
 
     @classmethod
     def read(cls, v: Any) -> Any:

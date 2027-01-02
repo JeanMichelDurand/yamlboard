@@ -19,7 +19,8 @@ curl http://127.0.0.1:9464/metrics
 
 | Metric | Type | Labels | What it says |
 |---|---|---|---|
-| `yamlboard_queries_total` | counter | `report`, `datasource`, `outcome` | Queries sent to a datasource. `outcome` is `ok`, `error`, `cancelled` when its reader no longer waited for it, or `timeout` when the datasource's [`timeout`](query-timeout.md) stopped it. A [search in a list](search-a-long-list.md) counts here too, and is a `timeout` after 5 s |
+| `yamlboard_queries_total` | counter | `report`, `datasource`, `outcome` | Queries sent to a datasource. `outcome` is `ok`, `error`, `cancelled` when its reader no longer waited for it, or `timeout` when the datasource's [`timeout`](query-timeout.md) stopped it. |
+| `yamlboard_searches_total` | counter | `report`, `datasource`, `outcome` | Searches in a [list to choose from](search-a-long-list.md), as readers type, with the same outcomes: `timeout` after 5 s. Not in the metrics above and below |
 | `yamlboard_query_duration_seconds` | histogram | `report`, `datasource` | The time each took, failed ones included, without the wait for another query on the same DuckDB file |
 | `yamlboard_cache_hits_total` | counter | `report`, `datasource` | Results that the [cache](cache.md) served, without a query |
 | `yamlboard_active_sessions` | gauge | | Browser tabs connected to this board |
