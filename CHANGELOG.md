@@ -33,12 +33,12 @@
 
 ### Changed
 - **On a dashboard, the charts on screen are drawn first.** With the results in the cache, the page sends the charts of one screen, leaves the browser
-  80 ms to draw them, and goes on with those below. From the click that changes dashboard to the last chart **on screen**: 189 ms in place of 353 with
-  10 charts of 5 series, 192 in place of 577 with 20, 447 in place of 823 with 10 charts of 100 series; the last one below comes at the same time with 10 charts, 34 ms later with
+  80 ms to draw them, and goes on with those below. From the click that changes dashboard to the last chart **on screen**: 194 ms in place of 383 with
+  10 charts of 5 series (95 openings in 100 within 214 ms, 434 before), 197 in place of 526 with 20, 355 in place of 823 with 10 charts of 100 series; the last one below comes at the same time with 10 charts, 34 ms later with
   20 (709 ms, 675 before). Only an opening goes so: on a dashboard that is open, a click or a change draws all the charts together, wherever its reader is on
   the page, and takes no longer than before. As soon as a result has to be waited for, all the charts are started at once, as before. The page asks the
-  browser for the size of its window, and keeps it for the session. Medians of 7 to 20 openings, Chromium and the board on one machine (4 CPUs, Intel Xeon), one reader, Vega-Lite. See
-  `docs/design/first-paint.md`.
+  browser for the size of its window, and keeps it for the session. Medians of 7 to 100 openings, Chromium and the board on one machine (4 CPUs, Intel Xeon), one reader, Vega-Lite. How many
+  readers one server holds on dashboards is now measured: `docs/reference/load.md`.
 - **A dashboard's charts cost the server less**: 110 ms of its CPU in place of 180 to open one of 10 charts, with the results in the cache. The rows of a chart with its
   empty cells filled are kept as finished charts are, in the same 32 MB of memory, and found by the same: their content, the report and the
   settings; a period that ends now is filled again every quarter of an hour, or every minute in a chart by minute. What is not kept yet is filled in half the time. The figures are the same.
@@ -50,10 +50,10 @@
 - **Plotly's charts are kept too**, as Vega-Lite's are since 1.17.0, in the same 32 MB. To open a dashboard of 10 charts the server takes 110 ms of its CPU in
   place of 280, and 150 in place of 1,630 with 100 series a chart. That is the server's time: a reader sees these charts no sooner, as the browser still has Plotly
   to run. With 100 series, the last chart on screen comes after 2.9 s, where Vega-Lite takes 0.4. Medians of 8 openings, 4 before.
-- **A first visit in a new browser is faster**, on a local connection: 700 ms in place of 1,416 to the first chart of a dashboard of
-  one, and 1,287 in place of 1,765 with ten. Streamlit's server held back the end of each small file, for 44 ms: `yamlboard run` and
+- **A first visit in a new browser is faster**, on a local connection: 724 ms in place of 1,416 to the first chart of a dashboard of
+  one, and 1,068 in place of 1,765 with ten. Streamlit's server held back the end of each small file, for 44 ms: `yamlboard run` and
   `yamlboard dev` now send it at once (`TCP_NODELAY`). They also turn off Streamlit's magic, which rewrote our pages for a use they do not
-  make of it; `--runner.magicEnabled=true`, its variable or Streamlit's `config.toml` turns it on again. Medians of 7 and 5 visits, Chromium and
+  make of it; `--runner.magicEnabled=true`, its variable or Streamlit's `config.toml` turns it on again. Medians of 9 visits, 7 and 5 before, Chromium and
   the board on one machine (4 CPUs, Intel Xeon, Linux), Streamlit 1.64. Not measured over a real network, on Windows or on macOS. A board started with
   `streamlit run` keeps Streamlit's ways. See `docs/reference/load.md`.
 - **Streamlit's scripts and styles are sent compressed**: a first visit loads 1.8 MiB in place of 5.25. On a network simulated at 20 Mbit/s with 40 ms of delay, it

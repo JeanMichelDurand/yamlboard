@@ -1,6 +1,7 @@
 # The charts on screen first, and a first visit within a second
 
-Status: measured and designed on 2027-01-02, for yamlboard 1.18. All the patches are built, and Plotly's charts are kept; the figures of this page are those of the trials.
+Status: measured and designed on 2027-01-02, for yamlboard 1.18. All the patches are built, and Plotly's charts are kept; the figures of this page are those of the trials, and
+[Load of one replica](../reference/load.md#dashboards) has those of the code as built: 95 openings in 100 within 214 ms.
 
 The target, from the click to the last chart **on screen**: under 200 ms for 95 openings in 100 when the data is ready, never
 more than a second.
@@ -134,8 +135,8 @@ One CPU for the server, 80 seconds, 10 charts of 5 series; 29 to 46 openings see
 | Cold, 1 | - | - | - | 0.29, 0.30 | 23% | 263 |
 | Cold, 10 | - | - | - | 0.28, 0.60 | 61% | 356 |
 
-**No number of readers meets 0.2 s on one CPU, not even one.** Within 0.3 s, this server holds about 60 warm, in one run. To publish in
-[Load of one replica](../reference/load.md) once the patches are in, with three runs a line.
+**No number of readers meets 0.2 s on one CPU, not even one.** Within 0.3 s, this server holds about 60 warm, in one run. On the
+code as built, three runs a line: 30 within 0.3 s, 60 within 0.44 ([Load of one replica](../reference/load.md#dashboards)).
 
 **Corrected since: what patch 4 keeps is not what made the memory grow.** In the table above it compares servers that did not do the same work. At
 the same number of openings, 20 readers and 16 each, the trial took 451 MiB with patch 4 and 439 without. Both grew with each opening, which
