@@ -34,6 +34,8 @@ COLUMNS = """{at} as "at", i as id,
 
 
 class Database:
+    table = TABLE
+
     def __init__(self, name: str, rows: int, limit: float) -> None:
         self.name, self.rows, self.limit = name, rows, limit
         self.step = timedelta(days=DAYS) / rows
@@ -84,7 +86,7 @@ class Postgres(Database):
 
     def sizes(self) -> str:
         with self.engine.connect() as con:
-            table, index = con.exec_driver_sql(f"select pg_table_size('{TABLE}'), pg_indexes_size('{TABLE}')").one()
+            table, index = con.exec_driver_sql(f"select pg_table_size('{self.table}'), pg_indexes_size('{self.table}')").one()
         return f"table {table / 1e9:.1f} GB, indexes {index / 1e9:.1f} GB"
 
     def ask(self, sql: str, binds: dict) -> tuple[float, int | None]:

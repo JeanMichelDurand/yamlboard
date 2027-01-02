@@ -7,19 +7,21 @@ in a file that is reviewed, and a reader goes where they want inside it. No repo
 
 ## Three people at work
 
-**1. A log search.** *Payments fail since this morning.* The table `app_log`: `at`, `level`, `service`, `host`, `request_id`, `message`.
+The owner chose support as the first user: that case leads, here and in the steps.
 
-1. They look at **how many lines there are in time**, for the last hour, then for the day: a jump at 09:10.
-2. They take 09:05 to 09:20 on the chart with the mouse, and type `timeout` in the search box.
-3. Most lines say `service = payments`. They click it: *keep only it*. One noisy `host` is known and harmless: *leave it out*.
-4. They open one line in full, then ask for **what came just before it**, from every service.
-
-**2. A support case.** *A customer says that order 4812 never arrived.* The view `order_events`: `at`, `order_id`, `customer_id`, `step`, `result`, `detail`.
+**1. A support case.** *A customer says that order 4812 never arrived.* The view `order_events`: `at`, `order_id`, `customer_id`, `step`, `result`, `detail`.
 
 1. They start from a number, not from a time: `order_id = 4812`, over the last 30 days. Seven lines, oldest first.
 2. The last one says `step = carrier`, `result = refused`. They keep that `result` and drop the order: how many others today?
 3. They open the customer's report from the `customer_id`, and the log of that minute from the `at`.
 4. They send the page's address to a colleague.
+
+**2. A log search.** *Payments fail since this morning.* The table `app_log`: `at`, `level`, `service`, `host`, `request_id`, `message`.
+
+1. They look at **how many lines there are in time**, for the last hour, then for the day: a jump at 09:10.
+2. They take 09:05 to 09:20 on the chart with the mouse, and type `timeout` in the search box.
+3. Most lines say `service = payments`. They click it: *keep only it*. One noisy `host` is known and harmless: *leave it out*.
+4. They open one line in full, then ask for **what came just before it**, from every service.
 
 **3. A slow job.** *The night load took two hours more.* The view `job_steps`: `started`, `job`, `run_id`, `step`, `seconds`, `rows`.
 
@@ -69,6 +71,7 @@ explore:
   search: [message]          # the columns of the search box
   opens_on: last_hour
   longest: 7d                # needed: no page reads more than this
+  longest_of: {customer_id: 30d, request_id: 30d}   # … unless one value of this column is kept
 result_columns:
   - {name: at, type: timestamp}
   - {name: level}
@@ -102,6 +105,7 @@ The aim is that a table of 100 million rows is safe to open, for the database an
 | Limit | How |
 |---|---|
 | **Time** | `explore` needs a range that the `sql` itself binds, and `longest`. `validate` refuses the report otherwise. The period is in the author's own SQL, so that a partition or an index serves, whatever the database makes of a filter around it |
+| **Time, for one value** | Seven days are too short for support: an order is looked for over a month. `longest_of` names the columns for which the author allows more, once **one value of the column is kept**. Not when it is left out, nor for a text, nor for several values: these can still read every line. It is for a column that has an index; yamlboard cannot see that in the file, so the seconds stay the limit if it has none |
 | **Seconds** | Each query is stopped at 10 s, or at the datasource's `timeout` if shorter. The page then says what to do: a shorter period, or a value to keep |
 | **Rows** | 100 at a time, 1,000 on the page. No count of every row: the chart's bars already give it. The next rows are read from the last one's `time` and `key`, never by skipping those before |
 | **Bars** | 120 at most. The step follows the period: seconds, minutes, hours, days |
@@ -122,9 +126,9 @@ Each is reviewed alone, and useful alone. A size S is up to two days, M up to fi
 |---|---|---|---|
 | 1 | The generated table and its measures. The key `explore`, its checks, and the SQL of the bars and of the rows, for each database. No page | The limits above, proved or changed | M |
 | 2 | The page: the period with its hours and minutes, the search box, the bars, the newest rows, older and newer | The log search, without the clicks | M |
-| 3 | On a value: keep only it, leave it out. A row opened in full. The choices in the page's address | The log search and most of the support case | M |
-| 4 | Before and after a row; `around` in a link | The support case, and the slow job | S |
-| 5 | A stretch of time taken on the chart, with the mouse and with the keyboard | The first thing people try | M |
+| 3 | On a value: keep only it, leave it out. A row opened in full. The choices in the page's address | Most of the support case | M |
+| 4 | Before and after a row; `around` in a link | The support case, whole, and the slow job | S |
+| 5 | A stretch of time taken on the chart, with the mouse and with the keyboard | The log search, whole | M |
 | 6 | Groups and measures of a number on the same page | The slow job, whole | S |
 
 The security page changes with step 2. **After step 4, 1.19 can go out**: the period can be typed, and a slow job can have a report of its own until step 6.
@@ -149,4 +153,4 @@ database again and again, so it needs the measures of step 1.
 3. **10 seconds, 7 days**: should an author be able to go past the first? `longest` is theirs.
 4. **Downloads**: what is on the page only, or the rows of the period, as a report allows (100,000)?
 5. **Which databases first?** PostgreSQL and DuckDB can be measured here. Where are the logs of the people who ask: there, ClickHouse, a warehouse, files?
-6. **Who is the first user?** Steps 3 to 6 could change order for support, for operations or for a data team.
+6. **Who is the first user?** Answered: support first. The steps are in that order.
