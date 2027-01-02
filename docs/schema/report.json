@@ -4722,7 +4722,7 @@
     "run": {
       "$ref": "#/$defs/RunWhen",
       "default": "on_open",
-      "description": "`on_request`: the board runs the report once its reader presses *Run*, and again after a parameter, the period or a filter changes: for a slow query, or one that is billed"
+      "description": "`on_request`: the board runs the report once its reader presses *Run*, and again after a parameter, the period or a filter changes: for a slow query, or one that is billed. Its result is kept for `cache`, counted from when it is ready: its rows can be shown for that long plus the query's own time after they were read"
     },
     "translations": {
       "additionalProperties": {

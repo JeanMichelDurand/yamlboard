@@ -306,6 +306,57 @@ def test_the_figures_last_as_long_as_they_are_kept(opened, ran, monkeypatch):
     assert charts(fine(at.run())) and len(ran) == sent
 
 
+def said(at, text):
+    return [text in c.value for c in at.caption].count(True)
+
+
+@pytest.mark.parametrize("page", ["report", "dashboard"])
+def test_why_the_button_is_back(opened, dashboard, ran, monkeypatch, page):
+    clock = [0.0]
+    monkeypatch.setattr(board.KEPT, "_clock", lambda: clock[0])
+    at = dashboard() if page == "dashboard" else opened(report="r")
+    run = run_cell if page == "dashboard" else press
+    assert not said(at, "no longer kept")
+    run(at)
+    clock[0] = board.cache_ttl() + 1
+    fine(at.run())
+    assert said(at, "What you ran is no longer kept.") == 1
+    run(at)
+    assert not said(at, "no longer kept")
+
+
+@pytest.mark.parametrize("page", ["report", "dashboard"])
+def test_a_result_too_large_to_keep_says_so(opened, dashboard, ran, monkeypatch, caplog, page):
+    board._too_large.cache_clear()
+    at = dashboard() if page == "dashboard" else opened(report="r")
+    run = run_cell if page == "dashboard" else press
+    monkeypatch.setattr(board.KEPT, "_size", 10)
+    for _ in range(2):
+        run(at)
+        assert charts(at) and said(at, "too large to keep") == 1
+        sent = len(ran)
+        fine(at.run())
+        assert len(ran) == sent and said(at, "What you ran is no longer kept.") == 1 and not said(at, "too large to keep")
+    assert caplog.text.count("report r: a result is too large to keep") == 1
+
+
+def test_who_signs_in_next_in_the_same_tab_starts_again(folder, opened, ran, monkeypatch):
+    for name in board.AUTH_PACKAGES:
+        pytest.importorskip(name)
+    write(folder, cache="off")
+    (folder / "access.yml").write_text(yaml.safe_dump({"providers": ["google"], "allow": {"domains": ["example.com"]}}))
+    who = ["ana"]
+    monkeypatch.setattr(board, "missing_providers", lambda names: [])
+    monkeypatch.setattr(board, "claims", lambda: {"sub": who[0], "email": f"{who[0]}@example.com", "email_verified": True})
+    board._access.clear()
+    at = press(opened())
+    sent = len(ran)
+    assert charts(fine(at.run()))
+    who[0] = "bob"
+    fine(at.run())
+    assert prompted(at) and not charts(at) and len(ran) == sent and not said(at, "no longer kept")
+
+
 def test_without_a_cache_a_reader_keeps_what_they_ran(opened, ran, monkeypatch):
     monkeypatch.setenv("YAMLBOARD_CACHE_TTL", "0")
     at = press(opened())
@@ -336,7 +387,7 @@ def test_a_query_that_failed_is_not_sent_again(opened, monkeypatch):
     assert at.error and len(sent) == 1
     monkeypatch.setattr(board, "run", real)
     fine(at.run())
-    assert prompted(at) and len(sent) == 1
+    assert prompted(at) and len(sent) == 1 and not said(at, "no longer kept"), "it never was"
 
 
 def test_two_cards_of_two_versions_each_say_so(sales, looks, ran):  # noqa: F811
@@ -664,6 +715,39 @@ def test_cancel_then_run_at_once_and_cancel_twice(tmp_path, monkeypatch):
     finally:
         it.close()
     assert log().count("cancelled after") == log().count("GROUP BY") <= 2 and "Uncaught app" not in (tmp_path / "err.txt").read_text()
+
+
+def test_cancel_on_one_chart_of_three(tmp_path, monkeypatch):
+    """The two others go on, and are not asked a second time by the page that runs again."""
+    reports = tmp_path / "reports"
+    (reports / "dashboards").mkdir(parents=True)
+    (reports / "datasources.yml").write_text("default: 'duckdb:///:memory:'\n")
+    for rid in "abc":
+        (reports / f"{rid}.yml").write_text(json.dumps({
+            "id": rid, "title": rid, "datasource": "default", "run": "on_request", "sql": f"select 'only_{rid}' as kind, n from ({SLOW['duckdb']}) t",
+            "result_columns": [{"name": "kind", "groupable": True}, {"name": "n", "type": "integer"}], "view": {"rows": ["kind"]}}))
+    (reports / "dashboards" / "d.json").write_text(json.dumps({"yamlboard_dashboard": 1, "name": "D", "cells": [{"report": r} for r in "abc"]}))
+    it = Server(["run", str(reports)], tmp_path, monkeypatch)
+    log = lambda: "".join(p.read_text("utf-8") for p in tmp_path.glob("*.log*"))
+    asked = lambda: [log().count("GROUP BY"), log().count("cancelled after")]
+
+    async def steps(ask):
+        await ask()
+        await ask("run_all")
+        await soon(lambda: asked() == [3, 0] and len([i for i in ask.ids if i.startswith("cancel")]) == 3)
+        charts = sorted(i for i in ask.ids if i.startswith("cancel"))
+        ask.ids.pop(again := charts[1].replace("cancel", "run_it"), None)
+        await ask(charts[1])
+        await soon(lambda: asked()[1] == 1, board.STAYS)
+        await soon(lambda: again in ask.ids)
+        await asyncio.sleep(board.STAYS + 1)
+        assert asked() == [3, 1], "neither stopped as left behind, nor sent again"
+
+    try:
+        visit(it, steps, "dashboard=D", "dashboard")
+    finally:
+        it.close()
+    assert "Uncaught app" not in (tmp_path / "err.txt").read_text()
 
 
 def test_commands_run_it(folder, tmp_path, capsys):
