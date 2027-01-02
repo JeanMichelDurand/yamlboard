@@ -17,6 +17,7 @@
 - A stacked or 100% chart picked with no split looked as if nothing had happened: the page says to pick a field in *Split by*. It
   also says when the split has only one value.
 - A log scale on stacked columns or bars, or on an area, gave an empty chart. They are drawn on a linear scale, and the page says so.
+- Two measures with long names left a column, line or area chart no height: a flat line, and nothing else. The title of their axis is now cut to half the chart's height.
 - A pie or a 100% chart of numbers below zero has a warning: a share of them means nothing.
 - In a stack of more than eight values, those drawn in grey are together at its end. They were scattered between the coloured ones.
 
