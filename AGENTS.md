@@ -38,6 +38,7 @@ Oracle containers; `nightly.yml` runs Snowflake's when its secret is set. A test
 | `src/yamlboard/snippets.py` | `{{ snippet('name') }}` in a report's SQL, expanded when the report loads; where `sources: shared` reads its sources (`schema.shared_sources`) |
 | `src/yamlboard/query.py` | A report plus a reader's choices → SQL. Every value is a bound parameter |
 | `src/yamlboard/choices.py` | The list a parameter's or a filter's value is picked from (`choices`), searched in the database: read as a small report, so its statements are `query.py`'s. Pure |
+| `src/yamlboard/choice_box.py` | The box that searches such a list, a filter's: a fragment, its ticks, the labels of what is chosen. Its searches go through `board.search`, never `fetch`: a cache and a time limit of their own, and the text typed out of the log (`query.SEARCH_BIND`) |
 | `src/yamlboard/running.py` | Who waits for which result, so that a statement nobody waits for is cancelled (`docs/design/search-and-request.md`): a click leaves its slot with `running.cancel`, never the statement. Pure |
 | `src/yamlboard/dialects.py` | The SQL fragments that differ between databases: a new database is one class here |
 | `src/yamlboard/refs.py` | `${VAR}` and `${file:/path}`: the one place that reads them; a new use goes through it, or the value is not redacted |

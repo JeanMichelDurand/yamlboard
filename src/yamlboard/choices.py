@@ -56,7 +56,7 @@ def listing(report: Report, item: Item) -> Report:
             include={"id", "title", "datasource", "sql", "first_day", "time_zone", "fields"}))
 
 
-def _reader(listed: Report, reader: Mapping[str, Sequence[Any]] | None) -> dict[str, Any]:
+def bound(listed: Report, reader: Mapping[str, Sequence[Any]] | None) -> dict[str, Any]:
     """What binds the list's reader values, and only those; ``query.NotAllowed`` when one is not given."""
     return q.coerce_parameters(listed, {}, {n: v for n, v in (reader or {}).items() if n in listed.reader_values})
 
@@ -89,21 +89,41 @@ def search(report: Report, item: Item, dialect: Dialect, text: str, params: Mapp
         others = [f for f in filters if f.field != item.name]
         return q.search_values(report, dialect, params or {}, item.name, c.search.get(item.name, Match.ANYWHERE), text, others, c.limit + 1, columns_map)
     listed = listing(report, item)
-    return q.search_choices(listed, dialect, _reader(listed, reader), c.search, text, c.shown, narrowing(item, params or {}, filters), c.limit + 1, columns_map)
+    return q.search_choices(listed, dialect, bound(listed, reader), c.search, text, c.shown, narrowing(item, params or {}, filters), c.limit + 1, columns_map)
 
 
 def by_value(report: Report, item: Item, dialect: Dialect, values: Sequence[Any], reader: Mapping[str, Sequence[Any]] | None = None,
-             columns_map: Mapping[str, str] | None = None) -> q.Statement:
-    """The rows of the list for ``values``, chosen already: their labels. Found by the value alone, whatever narrows the list now. One
-    that is not among the rows may not exist, or not be the reader's to see: nothing tells which."""
+             columns_map: Mapping[str, str] | None = None, params: Mapping[str, Any] | None = None, filters: Sequence[q.Filter] = ()) -> q.Statement:
+    """The rows of the list for ``values``, chosen already: their labels. ``params`` and ``filters``: what narrows the list now. One
+    that is not among the rows may not exist, be out of the list as it is narrowed, or not be the reader's to see: nothing tells which."""
     listed, c = listing(report, item), item.choices
-    return q.search_choices(listed, dialect, _reader(listed, reader), {}, "", c.shown, [q.Filter(c.value, "in", tuple(values))], len(values) + 1, columns_map)
+    return q.search_choices(listed, dialect, bound(listed, reader), {}, "", c.shown,
+                            [q.Filter(c.value, "in", tuple(values)), *narrowing(item, params or {}, filters)], len(values) + 1, columns_map)
+
+
+def exact(report: Report, item: Item, dialect: Dialect, text: str, params: Mapping[str, Any], filters: Sequence[q.Filter],
+          reader: Mapping[str, Sequence[Any]] | None, columns_map: Mapping[str, str] | None) -> q.Statement | None:
+    """The row whose value is what is typed, for a search that found more than it lists: it may be past them. None: the text is no
+    value of its type, or the value is not searched."""
+    c = item.choices
+    if c.sql is not None and c.value not in c.search:
+        return None
+    try:
+        value = q.coerce(item.type, text)
+    except (TypeError, ValueError):
+        return None
+    if c.sql is not None:
+        stmt = by_value(report, item, dialect, [value], reader, columns_map, params, filters)
+    else:
+        others = [f for f in filters if f.field != item.name]
+        stmt = q.distinct_values(report, dialect, params, item.name, [*others, q.Filter(item.name, "in", (value,))], 1, columns_map)
+    return q.searched_for(stmt, value, text)
 
 
 def probe(report: Report, item: Item, dialect: Dialect, reader: Mapping[str, Sequence[Any]] | None = None) -> q.Statement:
     """No rows: the columns of the list, for ``columns``."""
     listed = listing(report, item)
-    return q.probe(listed, dialect, _reader(listed, reader))
+    return q.probe(listed, dialect, bound(listed, reader))
 
 
 def sample(item: Item) -> Any:

@@ -30,7 +30,7 @@ from yamlboard import logs, metrics, refs, running, snippets, times, xlsx, yaml_
 from yamlboard.dialects import DIALECTS, Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.i18n import tr
 from yamlboard.names import DRIVER_ALIASES, DRIVERS
-from yamlboard.query import READER_BIND, EveryRow, Statement, ZonedColumn, probe, resolve_columns
+from yamlboard.query import READER_BIND, SEARCH_BIND, EveryRow, Statement, ZonedColumn, probe, resolve_columns
 from yamlboard.rest import LEFT_OUT, ApiSource, SetupError, held, hide
 from yamlboard.said import Said, found_in, hushed, under
 from yamlboard.schema import (
@@ -889,7 +889,8 @@ def execute(engine: Engine, statement: Statement,
     run_id = str(uuid.uuid4())
     # A reader value (row-level security) is the reader's email or entitlement: not written to the log, which
     # `yamlboard fetch` copies elsewhere. Their number and the SQL show which rows were asked for.
-    shown = {k: "<reader value>" if k.startswith(READER_BIND) else v for k, v in statement.binds.items()}
+    shown = {k: "<reader value>" if k.startswith(READER_BIND) else f"<searched: {k.split('_')[2]} characters>" if k.startswith(SEARCH_BIND) else v
+             for k, v in statement.binds.items()}
     log.info("run %s on %s\n%s\n-- binds: %s", run_id, _SHOWN.get(engine) or shown_url(str(engine.url)),
              statement.sql, shown)
     with _ONE_AT_A_TIME.get(engine, nullcontext()):

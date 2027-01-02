@@ -22,6 +22,7 @@ from yamlboard import (
     chart_engine,
     chart_table,
     charts,
+    choice_box,
     export,
     formats,
     gantt,
@@ -449,6 +450,12 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     filters[:] = [f for f in filters if f.field in fields and fields[f.field].filterable]  # the YAML may have changed
 
 
+    # What the lists of their fields call the values filtered on, looked up by their key: a link, a saved view hold the values alone.
+    labels = {}
+    for name in dict.fromkeys(f.field for f in filters if f.op in ("in", "not_in") and (c := fields[f.field].choices) and c.sql):
+        labels[name] = choice_box.Box(source, report, given, fields[name], place, cmap, params, filters).named(
+            list(dict.fromkeys(v for f in filters if f.field == name and f.op in ("in", "not_in") for v in f.values)))
+
     def describe(f: q.Filter) -> str:
         if f.op == "period":
             of = fields[f.field]
@@ -458,7 +465,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 v = times.wall(v, fields[f.field].zone)
             return fm.day(v) if isinstance(v, date) else as_text(v) if isinstance(v, str) else fm.number(v, str(v))
 
-        values = ", ".join(tr("(empty)") if v is None else said(v) for v in f.values)
+        names = labels.get(f.field, {})
+        values = ", ".join(tr("(empty)") if v is None else as_text(choice_box.said(v, names)) if v in names else said(v) for v in f.values)
         if f.op in ("between", "not_between"):
             lo, hi = f.values
             values = tr("{names} and {last}", names="…" if lo is None else said(lo), last="…" if hi is None else said(hi))
@@ -506,6 +514,10 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         elif isinstance(hi, datetime) and times.is_day(lo):
             lo = times.day_start(lo, field.zone)
         return lo, hi
+
+
+    def box_of(field: FieldDef) -> choice_box.Box:
+        return choice_box.Box(source, report, given, field, place, cmap, params, filters)
 
 
     def filter_builder(field: FieldDef, key: str, was: q.Filter | None = None) -> q.Filter | None:
@@ -559,6 +571,10 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                 return None
             op = "not_between" if exclude else "between"
             return q.Filter(field.name, op, untouched(field, bounds, (lo, hi))) if lo is not None or hi is not None else None
+
+        if field.choices:
+            picked = choice_box.pick(box_of(field), key, was.values if was and kind == "in" else ())
+            return q.Filter(field.name, "not_in" if exclude else "in", tuple(picked)) if picked else None
 
         limit = 500
         others = [f for f in filters if f.field != field.name]  # this field's own filters would hide its values

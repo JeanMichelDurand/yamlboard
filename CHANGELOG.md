@@ -6,8 +6,11 @@
 - A query that nobody waits for any more can be stopped on PostgreSQL, DuckDB and SQLite: the ground for a *Cancel* button, which no page has
   yet. Such a query is `cancelled` in `yamlboard log`, in the metrics' `outcome`, and as a reason of the audit trail's `read` `failed`: **an alert
   on `outcome!="ok"` should leave it out**.
-- `choices` on a parameter or a field: a list to pick its value from, searched in the database. `validate`, `check`, `test` and `yamlboard mcp` check it,
-  and `yamlboard changes` tells it as something people can read. **No page shows it yet.** See `docs/reference/report-yaml.md#choices`.
+- **A filter on a long list is searched as the reader types.** `choices` on a field: a few letters find its values among millions, by a name or
+  by the start of an id, with other columns beside. The search runs in the database, with the reader's row rights. It starts on Enter on Streamlit
+  before 1.64 and in yamlboard lite. `validate`, `check`, `test` and `yamlboard mcp` check the list, and `yamlboard changes` tells it as something people
+  can read. See `docs/how-to/search-a-long-list.md`, which has the indexes to create on PostgreSQL.
+- `choices` on a parameter is checked in the same way, but **the page does not show it yet**.
 
 ### Fixed
 - PostgreSQL: a `prepare_threshold` in a datasource's address made every query fail. It is read now.

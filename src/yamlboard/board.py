@@ -50,7 +50,17 @@ from yamlboard import (
     url_state,
 )
 from yamlboard import query as q
-from yamlboard.engine import DB_ERRORS, Cancelled, Workspace, columns_for, every_row, reader_text, run
+from yamlboard.engine import (
+    DB_ERRORS,
+    Cancelled,
+    LimitedUrl,
+    TimeLimit,
+    Workspace,
+    columns_for,
+    every_row,
+    reader_text,
+    run,
+)
 from yamlboard.i18n import known, language, later, mark, tr, trn
 from yamlboard.names import RULED_VAR
 from yamlboard.plain_text import without_links
@@ -1271,6 +1281,40 @@ def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = Non
     return df
 
 
+SEARCH_SECONDS = 5  # the most a search of a list may take, unless its datasource's `timeout` is shorter: a choice, past which nobody waits
+
+
+def _searched(place: q.Place, sql: str, binds: dict[str, Any], slot: tuple[int, int]) -> pd.DataFrame:
+    return _query(place, sql, binds)  # of its own name, so a cache of its own: searches do not push the reports' results out
+
+
+def search(place: q.Place, sql: str, binds: dict[str, Any], about: str, ttl: int | None = None, datasource: str | None = None) -> pd.DataFrame:
+    """``fetch`` for a list searched as the reader types (``choice_box``), ``about`` the field it is for, on a ``datasource`` of its own or
+    the report's. The run log says so, with
+    the length of what is typed and no view: it is no reading. The audit trail has one line a tab for each list, not one a pause."""
+    slot = cache_key(own=ttl)
+    place = (LimitedUrl(place, min(SEARCH_SECONDS, getattr(place, "timeout", None) or SEARCH_SECONDS)) if isinstance(place, str)
+             else _now(place, cache_ttl(own=ttl), slot))
+    with logged_reader(), logs.context(searched=about), metrics.source(datasource) if datasource else contextlib.nullcontext(), logs.watch_runs() as fresh:
+        try:
+            # Patch 1b: `with running.slot((session, about)):` around this one, so that a search leaves the one before.
+            with running.asking(None if slot is None else ("search", place, sql, binds, slot)):
+                df = (_query(place, sql, binds) if slot is None
+                      else cached(_searched, cache_ttl(own=ttl))(place, sql, binds, slot))
+        except DB_ERRORS as e:
+            audited("read", "failed", reason=_why(e), run_id=getattr(e, "run_id", None))
+            raise
+        logs.served(df.attrs.get("run_id"), fresh)
+        audited("read", key=("search", about))
+    return df
+
+
+def listed(datasource: str) -> str | None:
+    """Where a list of this ``datasource`` is read."""
+    url = workspace().datasources.get(datasource)
+    return url if isinstance(url, str) else None
+
+
 def _columns(place: q.Place, definition: str, params: dict[str, Any]) -> dict[str, str]:
     return columns_for(engine_at(place), Report.model_validate_json(definition), params)
 
@@ -1324,7 +1368,7 @@ def db_error(e: Exception) -> None:
 
 SOURCE = Source(fetch, resolved_columns, dialect_at, DB_ERRORS, db_error, refresh, auto_refresh,
                 reader=reader_values, recheck=recheck, refused=refused_request, recorded=_recorded, whole=whole,
-                html=html_report.write)
+                html=html_report.write, search=search, listed=listed, too_long=lambda e: isinstance(e, TimeLimit))
 
 
 def shown_errors() -> AbstractContextManager[None]:

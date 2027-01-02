@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from dataclasses import field as dc_field
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -60,6 +60,9 @@ MAX_PAGE = 10_000
 MAX_IN_VALUES = 1_000  # far below the bind limits of every supported database
 MAX_INTEGER = 10**38  # the 38 digits of the widest whole number of the supported databases
 READER_BIND = "yb_r_"  # the binds a reader value expands into; the run log shows them masked (engine.run)
+
+
+SEARCH_BIND = "yb_s_"  # the text a reader searches a list with, then its length: the run log says that alone (engine.run)
 
 
 class NotAllowed(ValueError):
@@ -741,8 +744,14 @@ class _Builder:
 
     def typed(self, searched: Mapping[str, Match], text: str) -> str:
         """The rows whose ``searched`` columns have ``text``, in any one of them."""
-        start, anywhere = f"{self._plain(text)}%", f"%{self._plain(text)}%"
-        found = [self.d.starts(self.col(c), self.bind(start)) if how is Match.START else self.d.contains(self.col(c), self.bind(anywhere))
+        def bind(pattern: str) -> str:
+            name = f"{SEARCH_BIND}{len(text)}_{self._n}"
+            self._n += 1
+            self.binds[name] = pattern
+            return f":{name}"
+
+        plain = self._plain(text)
+        found = [self.d.starts(self.col(c), bind(f"{plain}%")) if how is Match.START else self.d.contains(self.col(c), bind(f"%{plain}%"))
                  for c, how in searched.items()]
         return found[0] if len(found) == 1 else "(" + " OR ".join(found) + ")"
 
@@ -1057,6 +1066,12 @@ def distinct_values(
 
 
 LONGEST_SEARCH = 200  # characters: no list is read by more, and the text goes to the database at each pause
+
+
+def searched_for(stmt: Statement, value: Any, text: str) -> Statement:
+    """``stmt`` with the bind of ``value``, which is the ``text`` a reader typed, named as such: the run log does not say it."""
+    names = {n: f"{SEARCH_BIND}{len(text)}_{n}" for n, v in stmt.binds.items() if v == value and n.startswith("yb_") and not n.startswith(READER_BIND)}
+    return replace(stmt, sql=re.sub(r":(yb_\w+)", lambda m: f":{names.get(m[1], m[1])}", stmt.sql), binds={names.get(n, n): v for n, v in stmt.binds.items()})
 
 
 def search_choices(report: Report, dialect: Dialect, params: Mapping[str, Any], searched: Mapping[str, Match], text: str,

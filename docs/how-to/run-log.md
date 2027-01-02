@@ -24,7 +24,8 @@ them, as the local time of the machine reading them.
 Each run's lines carry, in brackets after `yamlboard`, the report and the view it was run for: `view` is `Chart`,
 `Pivot`, `Chart+Pivot`, `Map`, `Graph`, `Gantt` or `Detail`, or `Dashboard` with `dashboard=<its name>` (and
 `dashboard_id` for one the board's storage keeps). A run with no view (the
-columns' probe, a filter's values) has only the report. On a board with [sign-in](../concepts/sign-in.md) they also
+columns' probe, a filter's values) has only the report. One for a [list that is searched](search-a-long-list.md) has `searched=<the field>`,
+and in place of the text typed its length: `<searched: 6 characters>`. On a board with [sign-in](../concepts/sign-in.md) they also
 carry the reader:
 
 - `sub`: the ID token's subject, the reader's stable id with that provider;

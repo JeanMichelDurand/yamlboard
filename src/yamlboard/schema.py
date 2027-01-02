@@ -1276,6 +1276,9 @@ def _choices_problems(report: Report) -> list[str]:
         if item.type.temporal or item.type is FieldType.BOOLEAN:
             wrong(f"not for a {item.type.value}: a date has its own box, and true or false needs no search")
             continue
+        if on_field and item.type is FieldType.NUMBER:
+            wrong("not for a number: its filter is a range. Whole numbers (`integer`) are chosen from a list")
+            continue
         if on_field and not item.filterable:
             wrong("the field is not `filterable`, so its values are never chosen")
         if not on_field and item.name in ranged:

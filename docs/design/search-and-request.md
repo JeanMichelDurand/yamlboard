@@ -1,6 +1,6 @@
 # Choices searched as the reader types, and a report that runs on request
 
-Status: accepted, 2027-01-02, for yamlboard 1.18. Built: patches 1, 1c and 4 of the [order of work](#order-of-work). "Tried" means run that day in one Linux container (4 cores, server, database and
+Status: accepted, 2027-01-02, for yamlboard 1.18. Built: patches 1, 1c, 4 and 5 of the [order of work](#order-of-work). "Tried" means run that day in one Linux container (4 cores, server, database and
 browser on the same machine, one reader: a real network adds its own time): Streamlit 1.61, 1.64 and 1.69 in Chromium, PostgreSQL 16, DuckDB 1.5.6, SQLite 3.55.
 
 Without the new keys, nothing changes: not the SQL, not the page.
@@ -29,6 +29,9 @@ Tried: five keys, 600 ms apart, in each widget.
 
 Tried with the search in a fragment inside a popover, as the filters are, on 2 million rows: from the last key to the list on screen, median of eight
 words, **285 ms with the default pause, 191 ms with a pause of 150**. What is ours is about 35 ms of it. The focus and the text stay in the box; Tab, then Enter, picks a choice.
+
+**On the board itself** (patch 5), timed in the page from the last key to the choices drawn, median of ten words, same rows, Streamlit 1.69: **339 and 356 ms in two runs with a pause
+of 250, 243 ms with 150**. So the 200 ms asked for are not reached with 150 either.
 
 ### In a report
 
@@ -59,8 +62,8 @@ result_columns:
 On a field, `choices` takes the same keys, and `narrowed_by` names other fields: their filters apply to the choices. Without `sql`, all the other
 filters apply, as today.
 
-The reader sees the box, then up to 20 choices under it that scroll, the label first, and *More than 50: keep typing*. What is chosen stands above, each with its
-*Remove*. Under three letters, the box says how many are missing; `min_length: 0` shows the first choices at once, for a list that a parent has made short.
+The reader sees the box, then the choices under it, in a list that scrolls past six, the label first, and *More than 50: keep typing*. What is chosen stands under the list, so that the choices do not
+move as one is ticked. Under three letters, the box says how many are missing; `min_length: 0` shows the first choices at once, for a list that a parent has made short.
 
 ### Decisions
 
@@ -84,6 +87,9 @@ The reader sees the box, then up to 20 choices under it that scroll, the label f
    `required: true`: with no value, `IN` keeps no row, which reads as an empty report. An optional list is a filter.
 9. **Typing faster than the answers.** Streamlit shows only the last answer. Tried with answers of 1.5 s: *val*, *valve pu* and *valve pump* were all asked, and only the
    last one was shown. But the first two went on in the database: the board must cancel the search before (see [cancelling](#cancelling)).
+   **In a fragment, as the box is, it is otherwise** (seen in the log of two readers on a list of 1.5 s, and in the code of Streamlit 1.69): a run of a fragment is never cut short by the next one, which waits for
+   its end. One reader has one search at a time in the database, and the last one typed is late by the one before. So the new search cannot be what cancels the old: patch 1b has to
+   stop the old one from where it waits.
 10. **Time limit**: 5 s, or the datasource's `timeout` if it is shorter. Past it: *The search took too long: type more letters.*
 11. **Cache**: a small one of its own, so that searches do not push the reports' results out; by SQL and values, the reader's among them. Two readers with other rights never share one.
 12. **No prepared statement**, for a search nor for any query of the board on PostgreSQL. psycopg prepares a statement after five runs, and PostgreSQL may then stop looking at its values. Tried:
@@ -93,7 +99,7 @@ The reader sees the box, then up to 20 choices under it that scroll, the label f
     An author's `prepare_threshold` in the address wins.
 13. **Logs.** The run log has each search with the length of what was typed, not its text, and marks it as a search: neither the usage pack nor the metrics count it as a
     reading. The audit trail has one `read` a tab for each box, not one per pause.
-14. **The pause** is 150 ms where the board can [cancel](#cancelling) the search before. Elsewhere it is 250 ms, or Enter.
+14. **The pause** is 150 ms where the board can [cancel](#cancelling) the search before. Elsewhere it is 250 ms, or Enter: 250 everywhere until patch 1b.
 
 ### Which index
 
@@ -157,7 +163,7 @@ run: on_request      # default: on_open
 
 Tried on PostgreSQL, with the page's own script waiting for the query:
 
-- A click is answered while a query runs: Streamlit starts a new run of the page beside the old one.
+- A click is answered while a query runs: Streamlit starts a new run of the page beside the old one. Not so for a click inside a fragment, which waits (decision 9).
 - **The old query goes on.** After four clicks on a button that ran a 6 s query, four were active in the database, and still four with the tab closed.
   This is so today for every slow report.
 - *Cancel*, which calls the driver's `cancel()`: the page is back in 215 to 333 ms, and the query is gone from the server.

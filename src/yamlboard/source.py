@@ -52,6 +52,11 @@ class Source:
     # reads, the rows (``query.EveryRow``), how many it says there are, its cache and the file's format, it gives what reads the rows on the click, for who reads now, and
     # writes them with the function given last. None: lite, which prepares the file in the page.
     whole: Callable[..., Callable[[], Any]] | None = None
+    # For a list searched as the reader types (``choice_box``): its result, as ``fetch`` gives one, with its own cache, log and time limit
+    # (place, sql, binds, the name of what is chosen, ttl=report.cache, datasource=the list's own or None). None: ``fetch`` is used.
+    search: Callable[..., pd.DataFrame] | None = None
+    listed: Callable[[str], q.Place | None] | None = None  # where a datasource's lists are read, by its name; None: not known here
+    too_long: Callable[[BaseException], bool] | None = None  # whether a search failed for the time it took
     # Writes the HTML download (``html_report.write``). None: not offered, as in lite, which does not carry its library.
     html: Callable[..., str] | None = None
 
