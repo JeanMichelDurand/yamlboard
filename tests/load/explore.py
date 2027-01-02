@@ -34,7 +34,7 @@ COLUMNS = """{at} as "at", i as id,
 
 
 class Database:
-    table = TABLE
+    table, only, settings = TABLE, "", ()  # only: the cases whose name holds this text; settings: PostgreSQL's, for each query
 
     def __init__(self, name: str, rows: int, limit: float) -> None:
         self.name, self.rows, self.limit = name, rows, limit
@@ -78,6 +78,15 @@ class Postgres(Database):
         self.run(f"create index if not exists {TABLE}_at on {TABLE} (\"at\", id)", f"analyze {TABLE}")
         return time.perf_counter() - start
 
+    def trigrams(self) -> float:
+        """An index that serves a text anywhere in the message."""
+        start = time.perf_counter()
+        with self.engine.connect().execution_options(isolation_level="AUTOCOMMIT") as con:
+            for s in ("create extension if not exists pg_trgm", "set maintenance_work_mem = '2GB'",
+                      f"create index if not exists {TABLE}_words on {TABLE} using gin ((cast(message as varchar)) gin_trgm_ops)", f"vacuum (analyze) {TABLE}"):
+                con.exec_driver_sql(s)
+        return time.perf_counter() - start
+
     def drop_index(self) -> None:
         self.run(f"drop index if exists {TABLE}_at")
 
@@ -96,6 +105,8 @@ class Postgres(Database):
 
         with self.engine.connect() as con:
             con.exec_driver_sql(f"set statement_timeout = {int(self.limit * 1000)}")
+            for setting in self.settings:
+                con.exec_driver_sql(f"set {setting}")
             start = time.perf_counter()
             try:
                 rows = len(con.execute(text(sql), binds).fetchall())
@@ -166,13 +177,14 @@ def cases(db: Database, span: str) -> dict[str, str]:
     out["Newest rows, frequent text, written lower(…) LIKE"] = rows.format(where="where lower(message) like '%timeout%'")
     for name, where in {"one service in 12": "where service = 'service-3'", "one customer in 200,000": "where customer_id = 4812"}.items():
         out |= {f"Bars, {name}": bars.format(where=where), f"Newest rows, {name}": rows.format(where=where)}
-    return out | {
+    out |= {
         "Page 50, by skipping": rows.format(where="") + f" offset {49 * PAGE}",
         "Page 50, from the last row": rows.format(where='''where "at" <= :at and ("at" < :at or id < :id)'''),
         "Page 50, from the last row, written (at, id) < (…)": rows.format(where='''where ("at", id) < (:at, :id)'''),
         "All rows counted": f"select count(*) from ({SOURCE}) r",
         "Before a row": f'''select * from ({SOURCE}) r where "at" <= :at and ("at" < :at or id < :id) order by "at" desc, id desc limit {NEAR}''',
         "After a row": f'''select * from ({SOURCE}) r where "at" >= :at and ("at" > :at or id > :id) order by "at", id limit {NEAR}'''}
+    return {name: sql for name, sql in out.items() if db.only in name}
 
 
 def drop_caches() -> bool:
@@ -244,10 +256,15 @@ def main() -> None:
     p.add_argument("--file", default="explore.duckdb", help="DuckDB's")
     p.add_argument("--windows", type=int, default=3, help="periods tried, of each length")
     p.add_argument("--limit", type=float, default=60, help="seconds after which a query is stopped here")
+    p.add_argument("--only", default="", help="the cases whose name holds this text")
+    p.add_argument("--set", action="append", default=[], help="PostgreSQL: a setting for each query, as random_page_cost=1.1")
+    p.add_argument("--trigrams", action="store_true", help="PostgreSQL: also with a trigram index on the message")
+    p.add_argument("--stop", type=float, default=10, help="seconds after which the long query is stopped")
     p.add_argument("--keep", action="store_true")
     p.add_argument("--without-index", action="store_true", help="PostgreSQL: also before the index is made")
     args = p.parse_args()
     db = Postgres(args.rows, args.limit) if args.on == "postgres" else DuckDB(args.rows, args.limit, args.file)
+    db.only, db.settings = args.only, args.set
     start = time.perf_counter()
     db.fill()
     print(f"filled in {time.perf_counter() - start:.0f} s; each cell: the seconds of a first time, then again at once, and the lines it gave (median of {args.windows} periods)", flush=True)
@@ -256,13 +273,16 @@ def main() -> None:
             db.drop_index()
             measure(db, "without an index", 1)
         print(f"\nthe index on (at, id) took {db.index():.0f} s")
-        measure(db, "with an index on (at, id)", args.windows)
-        stopped(db)
+        measure(db, ", ".join(["with an index on (at, id)", *args.set]), args.windows)
+        if args.trigrams:
+            print(f"\nthe trigram index on the message took {db.trigrams():.0f} s", flush=True)
+            measure(db, ", ".join(["with the trigram index too", *args.set]), args.windows)
+        stopped(db, args.stop)
         if not args.keep:
             db.run(f"drop table {TABLE}")
     else:
         measure(db, "in the order of time", args.windows)
-        stopped(db)
+        stopped(db, args.stop)
         if not args.keep:
             db.forget()
             Path(args.file).unlink()

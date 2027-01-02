@@ -74,7 +74,7 @@ def measure(db: Database, what: str, tries: int) -> None:
     print(f"\n### {db.name}, {db.rows:,} rows, {what} ({db.sizes()})\n\n| | " + " | ".join(spans) + " |\n|---|---|---|", flush=True)
     chance, until = random.Random(7), START + timedelta(days=DAYS)
     for column, who in VALUES.items():
-        orders = [chance.randrange(db.rows // STEPS // 2, db.rows // STEPS * 9 // 10) for _ in range(tries)]  # begun in the second half of the month
+        orders = [chance.randrange(db.rows // STEPS * 78 // 100, db.rows // STEPS * 88 // 100) for _ in range(tries)]  # begun in the last 7 days
         values = orders if column == "order_id" else [n % CUSTOMERS for n in orders]
         for name, sql in cases(db, column).items():
             cells = []
