@@ -213,16 +213,23 @@ def instead(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures:
 
 
 def _piled(kind: ChartType, measures: Sequence[q.Measure], color: str | None, fmt: ChartFormat) -> set[AxisSide]:
-    """The axes that bars stacked on one another, or an area, start from the zero of. Not a 100% chart's, which has no scale to set."""
+    """The axes, as the chart draws them, that bars stacked on one another or an area start from the zero of. A 100% chart's
+    own has no scale to set, unless another measure shares it."""
+    stacked = (ChartType.COLUMN_STACKED, ChartType.BAR_STACKED, ChartType.AREA)
     if kind.one_dimension or kind.cards:
         return set()
-    shapes = {m.alias: fmt.chart_of(m.alias) if len(measures) > 1 and kind in COMBO else None for m in measures}
-    if keeps_split(kind, measures, color):
-        first = measures[0].alias
-        shapes = {a: s or ChartType.LINE for a, s in shapes.items()} | {first: q.split_kind(kind, fmt.chart_of(first))}
-    elif kind.stacked:  # a column of its own is a part of the stack
-        shapes = {a: None if s is ChartType.COLUMN else s for a, s in shapes.items()}
-    return {fmt.axis_of(a) for a, s in shapes.items() if (s or kind) in (ChartType.COLUMN_STACKED, ChartType.BAR_STACKED, ChartType.AREA)}
+    if len(measures) == 1:
+        return {AxisSide.PRIMARY} if kind in stacked else set()
+    sides = split_sides(kind if color is not None else ChartType.COLUMN, measures, fmt)  # without a split, a share has no axis of its own
+    if color is not None:
+        first, *others = [m.alias for m in measures]
+        shapes = {first: q.split_kind(kind, fmt.chart_of(first)), **{a: fmt.chart_of(a) for a in others}}
+        return {sides[a] for a, s in shapes.items() if s in stacked}
+    drawn = marks(kind, measures, fmt)
+    bars = {sides[a] for a, mk in drawn.items() if mk in (ChartType.COLUMN, ChartType.BAR)} if kind.stacked else set()
+    if kind in PERCENT:
+        bars &= {sides[a] for a, mk in drawn.items() if mk not in (ChartType.COLUMN, ChartType.BAR)}
+    return bars | {sides[a] for a, mk in drawn.items() if mk is ChartType.AREA}
 
 
 def _added(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Sequence[q.Measure], color: str | None,

@@ -1,6 +1,7 @@
 """What a person picks is what they get: each chart type of the menu, with each kind of measure, is the chart drawn, or the page
 says why in its place. A rule once drew another chart in silence, and its tests held it to that."""
 
+import itertools
 import json
 import os
 import re
@@ -15,7 +16,7 @@ from streamlit.testing.v1 import AppTest
 
 from yamlboard import charts
 from yamlboard import query as q
-from yamlboard.schema import Aggregation, AxisDef, AxisSide, ChartFormat, ChartType, Report, Series
+from yamlboard.schema import SERIES_CHARTS, Aggregation, AxisDef, AxisSide, ChartFormat, ChartType, Report, Series
 
 APP = Path(__file__).parent.parent / "src" / "yamlboard" / "app.py"
 AGGS = ["sum", "avg", "min", "max", "median", "count_distinct", "p90"]
@@ -160,6 +161,16 @@ def test_a_log_scale_is_drawn_or_said_to_be_left_out(kind, color):
     assert ("log scale" in (note or "")) is (kind in PILED)
 
 
+def test_a_log_scale_is_left_out_of_the_axis_that_the_chart_draws():
+    """A second axis alone is drawn as the first one; a line beside 100% columns shares their axis."""
+    alone = ChartFormat(axes=LOG.axes, series={SUM.alias: Series(None, AxisSide.SECONDARY), AVG.alias: Series(None, AxisSide.SECONDARY)})
+    for color, measures in itertools.product(("team", None), ((SUM,), (SUM, AVG))):
+        _, fmt, note = what_is_said(ChartType.COLUMN_STACKED, result(5, 90), alone, color, measures)
+        assert not fmt.axis(AxisSide.PRIMARY).log and "log scale" in note
+    beside = ChartFormat(axes=LOG.axes, series={AVG.alias: Series(ChartType.LINE)})
+    assert "log scale" in what_is_said(ChartType.COLUMN_PERCENT, result(5, 90), beside, None, (SUM, AVG))[2]
+
+
 def test_a_log_scale_stays_on_the_axis_that_has_no_stack():
     both = ChartFormat(axes={s: AxisDef(log=True) for s in AxisSide}, series={AVG.alias: Series(ChartType.LINE, AxisSide.SECONDARY)})
     for color in ("team", None):
@@ -185,6 +196,7 @@ def test_a_split_of_one_value_is_said(folder):
         assert any("has one value here" in c.value for c in at.caption) is kind.stacked
 
 
+MIXED = (ChartType.COLUMN_STACKED, ChartType.BAR_STACKED, ChartType.COLUMN_PERCENT, ChartType.AREA, ChartType.LINE)
 # The marks on the page that somebody can see: none of no size, as those of a chart whose scale cannot place them.
 SEEN = """() => [...document.querySelectorAll('.mark-rect path, .mark-area path, .mark-line path, .mark-arc path, .point path, .js-fill, ' +
   '.js-line, .slice path')].filter(p => !p.closest('.legend')).map(p => p.getBoundingClientRect()).filter(b => b.width > 3 && b.height > 3).length"""
@@ -210,6 +222,15 @@ def test_each_chart_has_marks_that_a_person_sees(engine):
         else:
             for name in ("vega", "vega-lite"):
                 page.add_script_tag(path=Path(charts.__file__).parent / "vega" / f"{name}.min.js")
+
+        def seen(made):
+            if engine == "plotly":
+                page.evaluate("f => Plotly.newPlot('c', f.data, {...f.layout, width: 600, height: 400}).then(() => 0)", json.loads(made.to_json()))
+            else:
+                page.evaluate("""async s => { const v = new vega.View(vega.parse(vegaLite.compile(s).spec), {renderer: 'svg',
+                  container: '#c'}); await v.runAsync(); }""", {**made.to_dict(), "width": 500, "height": 300})
+            return page.evaluate(SEEN)
+
         for what, df in frames.items():
             for kind in [k for k in ChartType if not k.cards]:
                 for color in ("team", None):
@@ -219,12 +240,18 @@ def test_each_chart_has_marks_that_a_person_sees(engine):
                         split = None if kind.one_dimension else color
                         _, fmt2, _ = charts.instead(rows, kind, r, x, [SUM], split, fmt)
                         made = build(rows, kind, r, x, [SUM], split, fmt=fmt2)
-                        if engine == "plotly":
-                            page.evaluate("f => Plotly.newPlot('c', f.data, {...f.layout, width: 600, height: 400})", json.loads(made.to_json()))
-                        else:
-                            page.evaluate("""async s => { const v = new vega.View(vega.parse(vegaLite.compile(s).spec), {renderer: 'svg',
-                              container: '#c'}); await v.runAsync(); }""", {**made.to_dict(), "width": 500, "height": 300})
-                        if not page.evaluate(SEEN):
+                        if not seen(made):
                             blank.append((what, kind.value, split, "log" if fmt is LOG else "linear"))
+        # Two measures, each with a chart and an axis of its own: what one shows without a log scale, it shows with it.
+        for kind, color, own, *sides in itertools.product(MIXED, ("team", None), (None, *SERIES_CHARTS), AxisSide, AxisSide):
+            rows = result(5, 90, 40) if color else result(5, 90, 40).groupby("cat", as_index=False).sum(numeric_only=True)
+            marks = []
+            for log in (False, True):
+                fmt = ChartFormat(axes={s: AxisDef(log=log) for s in AxisSide},
+                                  series={SUM.alias: Series(None, sides[0]), AVG.alias: Series(own, sides[1])})
+                fmt = charts.instead(rows, kind, r, "cat", [SUM, AVG], color, fmt)[1]
+                marks.append(seen(build(rows, kind, r, "cat", [SUM, AVG], color, fmt=fmt)))
+            if marks[0] != marks[1]:
+                blank.append((kind.value, color, own and own.value, *[s.value for s in sides], *marks))
         browser.close()
     assert blank == []
