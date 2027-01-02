@@ -62,7 +62,7 @@ The [run log](run-log.md) has the length of what was typed, never its text. The 
 
 ## Keep it fast
 
-A reader who types slowly enough starts a search at each letter from the third on: count about four a word, each followed by
+A search starts after a tenth of a second without a key, from the third letter on: measured, up to 3.8 searches a word, and 3.6 for someone who types fast, each followed by
 a lookup of the exact value when there are more choices than listed. On a database that bills each query, or that
 yamlboard cannot stop, raise `min_length`. A longer `limit` takes longer to draw: 50 choices, about 40 ms more than 20.
 

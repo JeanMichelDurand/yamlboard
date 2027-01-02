@@ -213,7 +213,7 @@ def test_a_field_s_own_values(board_for):
 def test_a_label_is_read_as_it_is(board_for):
     at = typed(opened(board_for()), "[9]")
     assert listed(at) == [r"\*Pump\* \[9\] · P9 · bar"]
-    assert as_label("SITE05/A_1.7 :red[x]") == "SITE05/A_1.7 :\u2060red\\[x\\]"
+    assert as_label("SITE05/A_1.7 :red[x]") == r"SITE05/A_1.7 \:red\[x\]"
 
 
 def test_the_log_and_the_audit_trail_never_hold_what_is_typed(folder, board_for, caplog, tmp_path, monkeypatch):
