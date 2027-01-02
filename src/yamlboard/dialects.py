@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from contextlib import closing
 from datetime import date, datetime, timezone
 from decimal import Decimal
@@ -218,8 +218,8 @@ class Dialect:
         them by itself. The log keeps them, never the error's text: nothing in them may come from a value."""
         return []
 
-    def connect_args(self, options: Mapping[str, Any]) -> dict[str, Any]:
-        """What to give the driver from the URL's ``options`` that its SQLAlchemy dialect does not read."""
+    def connect_args(self, url: Any) -> dict[str, Any]:
+        """What to give the driver besides what its SQLAlchemy dialect reads in ``url``."""
         return {}
 
     def other_errors(self) -> tuple[type[Exception], ...]:
@@ -346,6 +346,15 @@ class Postgres(Dialect):
 
     def instants(self, driver_type: Any) -> bool | None:
         return {1184: True, 1114: False}.get(driver_type)  # timestamptz, timestamp
+
+    def connect_args(self, url: Any) -> dict[str, Any]:
+        # psycopg prepares a statement after five runs, and PostgreSQL may then plan it without looking at its values: a search
+        # of 1 ms took 1.4 s from the eleventh run on (2 million rows, PostgreSQL 16, 2027-01-02). psycopg forgets what it
+        # prepared at each ROLLBACK, and so after each of the board's statements: this says it, rather than count on that.
+        if url.get_driver_name() != "psycopg":  # psycopg2 never prepares, and refuses the option
+            return {}
+        asked = str(url.query.get("prepare_threshold", "none"))  # the author's wins; the driver would compare a text with a number
+        return {"prepare_threshold": int(asked) if asked.isdecimal() else None}
 
     def canceller(self, connection: Any) -> Callable[[], Any] | None:
         # It opens a connection of its own to send it. psycopg's `cancel_safe` (3.2 on) keeps the address' TLS and gives up in time.
@@ -1021,9 +1030,9 @@ class Trino(Dialect):
     timeout_codes = ("EXCEEDED_TIME_LIMIT",)
     system_schemas = ("information_schema",)
 
-    def connect_args(self, options: Mapping[str, Any]) -> dict[str, Any]:
+    def connect_args(self, url: Any) -> dict[str, Any]:
         # Without it, the driver speaks HTTPS on port 443 only, and no URL can say otherwise.
-        return {"http_scheme": options["http_scheme"]} if "http_scheme" in options else {}
+        return {"http_scheme": url.query["http_scheme"]} if "http_scheme" in url.query else {}
 
     def other_errors(self) -> tuple[type[Exception], ...]:
         from trino.exceptions import HttpError  # a refused login, a proxy's answer

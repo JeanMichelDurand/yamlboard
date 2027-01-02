@@ -87,7 +87,10 @@ The reader sees the box, then up to 20 choices under it that scroll, the label f
 10. **Time limit**: 5 s, or the datasource's `timeout` if it is shorter. Past it: *The search took too long: type more letters.*
 11. **Cache**: a small one of its own, so that searches do not push the reports' results out; by SQL and values, the reader's among them. Two readers with other rights never share one.
 12. **No prepared statement**, for a search nor for any query of the board on PostgreSQL. psycopg prepares a statement after five runs, and PostgreSQL may then stop looking at its values. Tried:
-    the same search on two columns took 1 ms ten times, then 1.8 to 2.1 s from the eleventh on. With `prepare_threshold=None`, 1 ms each time.
+    the same search on two columns took 1 ms ten times, then 1.8 to 2.1 s from the eleventh on, in one transaction or on a connection in autocommit. **The board did not have
+    this**: it rolls back after each statement, and psycopg then forgets what it prepared (3.1 and 3.3). Eight statements of reports, twenty times each through the
+    board's own engine: the same times before and after. `prepare_threshold=None` says it, rather than count on what the driver does at a rollback.
+    An author's `prepare_threshold` in the address wins.
 13. **Logs.** The run log has each search with the length of what was typed, not its text, and marks it as a search: neither the usage pack nor the metrics count it as a
     reading. The audit trail has one `read` a tab for each box, not one per pause.
 14. **The pause** is 150 ms where the board can [cancel](#cancelling) the search before. Elsewhere it is 250 ms, or Enter.
@@ -207,7 +210,7 @@ not followed by the next one, but it ends by itself. Behind PgBouncer, a cancel 
 |---|---|---|
 | 1 | Cancelling: the register, PostgreSQL, DuckDB and SQLite, `cancelled` in the log, the metrics and the audit trail. No page uses it | S |
 | 1b | The queries that any report leaves behind are cancelled: another choice, a closed tab | S |
-| 1c | No prepared statement on PostgreSQL, measured before and after on real reports | XS |
+| 1c | No prepared statement on PostgreSQL: a guard, as nothing was prepared (decision 12) | XS |
 | 2 | `run: on_request` on a report's page. A dashboard's cell and its HTML page say *not run* | S |
 | 3 | The cell's own *Run*, in frames too | S |
 | 4 | `choices` in the schema, its checks, its SQL for each database, `validate`, `check`, `changes`. No page | M |

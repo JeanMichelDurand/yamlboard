@@ -434,7 +434,7 @@ def _engine(full: str, limit: int | None = None) -> Engine:
     pool = ({"poolclass": NullPool} if on_file or excel else {"poolclass": QueuePool, "max_overflow": -1}
             if duck else {"pool_pre_ping": True} if parsed.get_backend_name() in _PINGED else {})
     if known := DIALECTS.get(parsed.get_backend_name()):
-        pool["connect_args"] = known.connect_args(parsed.query)
+        pool["connect_args"] = known.connect_args(parsed)
     engine = create_engine("duckdb:///:memory:" if excel else full, hide_parameters=True, **pool)  # as ``execute`` logs them
     if excel:
         _excel_sheets(engine, parsed.database)

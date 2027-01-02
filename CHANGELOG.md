@@ -7,6 +7,10 @@
   yet. Such a query is `cancelled` in `yamlboard log`, in the metrics' `outcome`, and as a reason of the audit trail's `read` `failed`: **an alert
   on `outcome!="ok"` should leave it out**.
 
+### Fixed
+- PostgreSQL: a `prepare_threshold` in a datasource's address made every query fail. It is read now. Without one, the board tells the driver
+  not to prepare statements. It prepared none before either, as it rolls back after each one: no query is faster or slower.
+
 ## 1.17.0 (2027-01-02)
 
 ### Changed
