@@ -191,6 +191,10 @@ def _name_few(figure: go.Figure, values: list[str], named: list[str]) -> None:
             trace.line.width = 1
     if all(t.type == "scatter" and t.stackgroup is None for t in drawn):
         figure.data = [*drawn, *(t for t in figure.data if not any(t is other for other in drawn))]
+    elif drawn:  # a stack: together at its end, and a line over it stays over them
+        split = [t for t in figure.data if t.name in values and any(row[1] is not None for row in t.customdata)]
+        figure.data = [*(t for t in split if t.name not in others), *drawn,
+                       *(t for t in figure.data if not any(t is s for s in split))]
     figure.update_layout(legend_title={"text": charts.few_title(len(named), len(values)), "side": "top", "font": {"color": theme.soft(), "size": 12}})
 
 

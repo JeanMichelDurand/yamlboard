@@ -88,7 +88,7 @@ set there.
   them, so check that a font's licence allows it. A font adds a third more than its own size.
 - Numbers, days, the signs of currencies, the first day of the week and the clock are the board's: [Regional settings](region.md) and
   [Time zone](time-zone.md). Each amount has the sign of its own field.
-- As on the board, numbers that do not add up are not stacked, and the page says so.
+- As on the board, a stack or a pie of numbers that do not add up has a warning.
 - The board writes the file in the language of its reader, the command in the one `YAMLBOARD_LANGUAGE` names, or else in English:
   [Language](language.md).
 - `--view detail`, a map, a graph and a Gantt chart have no HTML file yet.

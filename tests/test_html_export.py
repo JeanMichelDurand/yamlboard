@@ -518,34 +518,34 @@ def test_an_infinite_number_is_said():
 
 AVERAGE = {"rows": ["d"], "grains": {"d": "month"}, "columns": ["v"], "chart": "column-stacked",
            "measures": [{"field": "n", "aggregation": "avg"}]}
-ASIDE = "Average of N does not add up: drawn side by side, not stacked."
+ASIDE = "Average of N does not add up: compare the parts, their sum is not a real total."
 
 
 def first_chart(text):
     return json.loads(next(s for s in Parsed(text).scripts if s.startswith("{")))["charts"][0]
 
 
-def test_averages_are_not_stacked_in_a_reports_file(folder):
+def test_a_stack_of_averages_has_a_warning_in_a_reports_file(folder):
     write(folder, view=AVERAGE)
     text = exported(folder)
-    assert ASIDE in Parsed(text).texts and "xOffset" in first_chart(text)["encoding"]
-    assert first_chart(text)["encoding"]["y"]["stack"] is None
+    assert ASIDE in Parsed(text).texts and "xOffset" not in first_chart(text)["encoding"]
+    assert first_chart(text)["encoding"]["y"]["stack"] is True
 
 
-def test_averages_are_not_stacked_in_a_dashboards_file(week):
+def test_a_stack_of_averages_has_a_warning_in_a_dashboards_file(week):
     write(week, **OPEN, view=AVERAGE)
     text = exported_dashboard(week)
-    assert Parsed(text).texts.count(ASIDE) == 2 and "xOffset" in first_chart(text)["encoding"]
+    assert Parsed(text).texts.count(ASIDE) == 2 and "xOffset" not in first_chart(text)["encoding"]
 
 
-def test_averages_are_not_stacked_in_the_boards_file(downloads, folder):
+def test_a_stack_of_averages_has_a_warning_in_the_boards_file(downloads, folder):
     write(folder, **{**OPEN, "sql": "select * from hush_hush where v in (:reader_team)"}, view=AVERAGE)
     # one value of the split: a stack of one part has no total, and stays
     (text,), _ = downloads("ana@example.com", report=YAML["title"])
     assert ASIDE not in Parsed(text).texts
     (folder / "s.yml").write_text(yaml.safe_dump({**YAML, **OPEN, "id": "s", "title": "S", "rights": ["dba"], "view": AVERAGE}))
     (text,), _ = downloads("ana@example.com", report="S")
-    assert ASIDE in Parsed(text).texts and "xOffset" in first_chart(text)["encoding"]
+    assert ASIDE in Parsed(text).texts and "xOffset" not in first_chart(text)["encoding"]
     (text,), _ = downloads("ana@example.com", "board_pages/dashboard.py")
     assert Parsed(text).texts.count(ASIDE) == 1
 

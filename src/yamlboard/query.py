@@ -1541,7 +1541,7 @@ def own_area(kind: ChartType, measures: Sequence[Measure], split: bool, fmt: Cha
 
 
 def _unsummable(report: Report, m: Measure) -> bool:
-    """Not ``avg``, ``median`` and the like, drawn before: they have another chart (``charts.instead``), not a refusal."""
+    """Not ``avg``, ``median`` and the like, drawn before: the page says what their sum is not (``charts.instead``), and does not refuse."""
     if isinstance(m.aggregation, Aggregation):
         return m.aggregation in LISTED_ONLY
     return not additive(report, m.aggregation)
@@ -1579,8 +1579,7 @@ def _a(kind: ChartType) -> str:
 
 
 def view_note(report: Report) -> str | None:
-    """What ``validate`` says of a view that loads and whose chart is not drawn as asked, for its total would be false
-    (``charts.instead``)."""
+    """What ``validate`` says of a view that loads and whose chart adds up what does not (``charts.instead``)."""
     view = report.view
     if not view.rows:
         return None
@@ -1598,7 +1597,7 @@ def view_note(report: Report) -> str | None:
         sets = ([] if view.parts_add_up else ["view.parts_add_up: true"]) + ([f"view.grains.{dated}"] if dated else [])
         way_out = f"; if these parts do add up, set {' and '.join(sets)}" if sets else ""
     return (f"view.chart: the parts of {_a(view.chart)} chart are added up, and those of {names} do not add up: "
-            f"it is drawn as another chart{when}{way_out}")
+            f"the page says that their sum is not a real total{when}{way_out}")
 
 
 def _instant(value: Any, end: bool, zone: str | None = None) -> datetime | None:

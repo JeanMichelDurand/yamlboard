@@ -873,7 +873,7 @@ class AxisDef(_Model):
 
     min: float | None = F(None, description="The lowest value shown (raw); none: from the data")
     max: float | None = F(None, description="The highest value shown (raw), above `min`; none: from the data")
-    log: bool = F(False, description="A log scale: zero and negative values are left out")
+    log: bool = F(False, description="A log scale: zero and negative values are left out. Not for stacked charts and areas, which stay linear")
     units: Units = F(Units.NONE, description="How the labels read the values")
     decimals: int | None = F(None, ge=0, le=MAX_DECIMALS, description="0 to 6; none: as the axis picks")
     prefix: str = F("", max_length=8, description="A text before each label, 8 characters at most")
@@ -1173,8 +1173,8 @@ class View(_Model):
     share: ShareDef | None = F(None, description="A line over the columns: the share of some values of the split field")
     kpi: KpiDef = F(KpiDef(), description="How KPI cards compare (`chart: kpi`)")
     parts_add_up: bool = F(False, description="The parts of this view's chart do add up, for a measure that does not in "
-                                              "general (`count_distinct` of things that are in one part each): keep its pie, "
-                                              "its stack or its share line, over any period a reader picks. Divided by a date: at its "
+                                              "general (`count_distinct` of things that are in one part each): its pie "
+                                              "and its stack have no warning, and it can have a share line, over any period a reader picks. Divided by a date: at its "
                                               "grain in `grains` and coarser ones. Never for `median`, `p90` or `p95`")
 
     @property

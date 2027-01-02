@@ -382,7 +382,7 @@ The view a report opens on.
 | `axes` | mapping of one of [axis sides](#axis-sides) to [view.axes.primary, view.axes.secondary](#viewaxes) | none | The format of each value axis, by side |
 | `share` | [view.share](#viewshare) | none | A line over the columns: the share of some values of the split field |
 | `kpi` | [view.kpi](#viewkpi) | its keys' defaults | How KPI cards compare (`chart: kpi`) |
-| `parts_add_up` | boolean | `false` | The parts of this view's chart do add up, for a measure that does not in general (`count_distinct` of things that are in one part each): keep its pie, its stack or its share line, over any period a reader picks. Divided by a date: at its grain in `grains` and coarser ones. Never for `median`, `p90` or `p95` |
+| `parts_add_up` | boolean | `false` | The parts of this view's chart do add up, for a measure that does not in general (`count_distinct` of things that are in one part each): its pie and its stack have no warning, and it can have a share line, over any period a reader picks. Divided by a date: at its grain in `grains` and coarser ones. Never for `median`, `p90` or `p95` |
 
 ## view.measures[] {#viewmeasures}
 
@@ -414,7 +414,7 @@ A value axis's format (Excel's *Format axis*): its bounds (raw values; none: fro
 |---|---|---|---|
 | `min` | number | none | The lowest value shown (raw); none: from the data |
 | `max` | number | none | The highest value shown (raw), above `min`; none: from the data |
-| `log` | boolean | `false` | A log scale: zero and negative values are left out |
+| `log` | boolean | `false` | A log scale: zero and negative values are left out. Not for stacked charts and areas, which stay linear |
 | `units` | one of [units](#units) | `none` | How the labels read the values |
 | `decimals` | integer | none | 0 to 6; none: as the axis picks |
 | `prefix` | text | none | A text before each label, 8 characters at most |

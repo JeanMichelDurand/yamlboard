@@ -81,6 +81,7 @@ Known differences between 1.x versions, found by running the older versions' exa
 | 1.18.0 | A chart split into more than eight values names the eight largest and draws the others in grey. It named them all. | Give a colour to each value that must be named, with `colors` |
 | 1.18.0 | A query that no reader waits for any more is stopped on PostgreSQL, DuckDB and SQLite. It is `cancelled` in the run log and in the metrics. | An alert on `outcome!="ok"` leaves it out |
 | 1.18.0 | The board loads its libraries before it answers. At rest it holds 240 to 260 MiB in place of 70, and its health check answers 1.2 s after the command in place of 0.5. Once a page is open, older versions held about as much. | Look at a container's memory limit, and at a probe that waits less |
+| 1.19.0 | A pie, a percent chart, a stack or a split area of `avg`, `min`, `max`, `median` or `count_distinct` is drawn as asked, with a warning, as before 1.12. From 1.12 to 1.18 it became bars, columns or lines. | Ask for `column`, `bar` or `line` to keep those |
 
 ## Before an upgrade
 
