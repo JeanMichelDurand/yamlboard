@@ -101,7 +101,7 @@ def test_wrap_starts_a_new_line_every_n_steps():
 
 
 def test_auto_wrap_fits_the_card():
-    chain = {f"node {i:02d}": i for i in range(27)}             # one long chain, as the modics depth graph
+    chain = {f"node {i:02d}": i for i in range(27)}             # one long chain, as a deep call graph
     n = graphs.auto_wrap(chain, "LR")
     assert n is not None and 2 < n < 27
     assert graphs.auto_wrap({"a": 0, "b": 1, "c": 2}, "LR") is None       # short: one line
