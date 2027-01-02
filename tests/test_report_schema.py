@@ -186,6 +186,8 @@ def _tolerated(key, value) -> bool:
     """What the loader reads and the schema flags on purpose: an odd way to write nothing or a number, and a right
     that is a list or a mapping, which the loader turns into a text no reader holds. Or a `choices` from before 1.18, when the key
     was ignored: still read, and said by `validate`."""
+    if key == "run":  # the same
+        return value not in ("on_open", "on_request")
     if key == "choices":
         return not isinstance(value, dict) or not set(value) & set(ChoicesDef.model_fields)
     if key in ("rights", "right"):

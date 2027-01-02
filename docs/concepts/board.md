@@ -19,6 +19,8 @@ With `--edit`, reports are [changed from their own page](../how-to/edit-reports.
 
 ## What a reader gets
 
+A report runs as it opens, unless its author has it [run on request](../how-to/run-on-request.md).
+
 - **Parameters.** A range is a *period ending now* (*Last hour* to *Last 12 months*), a period of the calendar (*Yesterday*, *This month*,
   *This year*, whole) or *Custom dates*. The dates it covers are written under it, in the board's [time zone](../how-to/time-zone.md). A period is kept
   by its name and turned into two bounds on every run, so it never goes stale. Only the periods the report's rules

@@ -55,9 +55,12 @@ def frozen() -> date | None:
     return parse_date(raw)
 
 
+_HELD_DAY: ContextVar[datetime | None] = ContextVar("yamlboard_held_day", default=None)  # ``holding``'s ``day``
+
+
 def today(zone: str | None = None) -> date:
     """Today in UTC, whatever the server's zone, or in ``zone``; the day the clock is set to, if it is."""
-    return frozen() or wall(datetime.now(timezone.utc).replace(tzinfo=None), zone).date()
+    return frozen() or wall(_HELD_DAY.get() or datetime.now(timezone.utc).replace(tzinfo=None), zone).date()
 
 
 # --- a zone's clock ---------------------------------------------------------
@@ -458,14 +461,16 @@ _HELD: ContextVar[Callable[[], datetime | None] | None] = ContextVar("yamlboard_
 
 
 @contextmanager
-def holding(at: Callable[[], datetime | None] | datetime | None) -> Iterator[None]:
+def holding(at: Callable[[], datetime | None] | datetime | None, day: datetime | None = None) -> Iterator[None]:
     """In the block, in this thread, the periods that end now end at ``at``, naive UTC: a page of a report with a version, whose
-    statement would else change every minute. A function is asked only if a period needs it. None, its answer too: the real clock."""
-    token = _HELD.set(at if callable(at) else lambda: at)
+    statement would else change every minute. A function is asked only if a period needs it. None, its answer too: the real clock.
+    ``day``: an instant whose day is today, for a page that stays as it was asked for past midnight."""
+    token, of_day = _HELD.set(at if callable(at) else lambda: at), _HELD_DAY.set(day)
     try:
         yield
     finally:
         _HELD.reset(token)
+        _HELD_DAY.reset(of_day)
 
 
 def held() -> datetime | None:
@@ -476,11 +481,11 @@ def held() -> datetime | None:
 
 def still(fn: Callable[..., Any]) -> Callable[..., Any]:
     """``fn``, which runs later and in another thread, with the periods as they are here: a download has those of its page."""
-    at = held()
+    at, day = held(), _HELD_DAY.get()
 
     @wraps(fn)
     def run(*args: Any, **more: Any) -> Any:
-        with holding(at):
+        with holding(at, day):
             return fn(*args, **more)
 
     return run

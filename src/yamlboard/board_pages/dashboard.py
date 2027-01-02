@@ -680,7 +680,7 @@ def values_of(name: str) -> list[Any]:
     seen: set[str] = set()
     for c in by_key.values():
         report = cell_report(c)
-        if report is None or report.id in seen or not (f := report.field_map.get(name)) or not f.filterable:
+        if report is None or report.on_request or report.id in seen or not (f := report.field_map.get(name)) or not f.filterable:
             continue
         seen.add(report.id)
         try:
@@ -1121,6 +1121,10 @@ def frame(cell: Cell) -> Pending | None:
     if not FRAMED and icons.button(ui.icon("open_in_new", tr("Open on the Reports page")), key=f"dashboard:{cell.key}:open", type="tertiary",
                     help=tr("Open this view on the Reports page")):
         open_in_board(report, plan.keys)
+    if report.on_request:
+        unrun.add(cell.key)
+        st.container(height=cell.height, border=False).caption(tr(":material/pause_circle: Not run: this report runs when you ask for it, on the Reports page."))
+        return None
     slot = st.empty()
     slot.container(height=cell.height, border=False).caption(tr(":material/hourglass_top: Running query…"))
     cell_px = PAGE_PX * min(cell.width, state[P + "columns"]) // state[P + "columns"] - CARD_PADDING_PX
@@ -1407,6 +1411,8 @@ def as_page(read: dict[int | str, tuple[Pending, tuple[pd.DataFrame, dict]]]) ->
     at = {key: p.now and p.now() for key, (p, _) in read.items()}  # the file says the periods that its figures are of
 
     def one(key: int | str) -> html_file.Card:
+        if key in unrun:
+            return html_dashboard.told(title[key], tr("Not run: this report runs when it is asked for."))
         if key not in read:
             return html_dashboard.told(title[key], tr("This chart could not be shown."))
         p, (df, extra) = read[key]
@@ -1436,6 +1442,7 @@ def as_page(read: dict[int | str, tuple[Pending, tuple[pd.DataFrame, dict]]]) ->
 
 
 pending: list[Pending] = []
+unrun: set[int | str] = set()  # the cells of reports that run on request
 hues = palette()
 shown = layout()
 columns = state[P + "columns"]

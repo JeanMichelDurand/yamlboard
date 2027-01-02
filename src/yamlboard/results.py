@@ -1,4 +1,4 @@
-"""The results kept under a version of the data (``versions``, docs/design/fresh-data.md).
+"""The results kept under a version of the data (``versions``, docs/design/fresh-data.md), and those of the reports that run on request.
 
 Not Streamlit's cache, which the other reports use: it keeps a number of results whatever their size, and cannot drop those of one
 version. Here they are kept written down, within a limit in bytes, and the old version's go once a new one is known.
@@ -146,6 +146,14 @@ class Results:
                     self._keep(name[0], _Kept(run.data, dict(numbers), began, run.asked))
             run.done.set()
         return made
+
+    def held(self, key: str, seconds: float) -> Any:
+        """A copy of what is kept under no version, without making it; None: nothing is."""
+        with self._lock:
+            if not (found := self._kept.get(key)) or found.numbers or self._clock() - found.began >= seconds:
+                return None
+            self._kept.move_to_end(key)
+        return pickle.loads(found.data)
 
     def being_made(self, key: str, numbers: Numbers) -> bool:
         """Whether a query for this result runs now, which ``get`` would wait for."""

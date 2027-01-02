@@ -53,6 +53,8 @@ NO_VERSION = "it has no `version`, nor has its datasource, so the board cannot k
 
 def why_not(report: Report, url: Any) -> str | None:
     """Why the results of ``report``, which reads at ``url`` (``Workspace.url``), are not prepared; None: they are."""
+    if report.on_request:
+        return "it runs when a reader asks for it (`run: on_request`), and would be run each time its data changes"
     if report.sources:
         return "it joins several datasources, which is not prepared yet"
     if not getattr(url, "watched", ()):

@@ -301,6 +301,14 @@ def cancel(name: Hashable) -> bool:
     return asker is not None
 
 
+def cancel_all(which: Callable[[Hashable], bool]) -> None:
+    """``cancel`` of each slot of ``watched`` that ``which`` says."""
+    with _WAKE:
+        names = [n for n in _WATCHED if which(n)]
+    for name in names:
+        cancel(name)
+
+
 def part() -> _Question | None:
     """A question of its own for rows that several results are made from, and that outlive the one that first asked. None when
     nobody is known to wait. ``wait_for`` adds who waits; ``making`` is around what makes it."""

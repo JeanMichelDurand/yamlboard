@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import functools
 import importlib.util
+import itertools
 import logging
 import os
 import threading
@@ -41,6 +42,7 @@ from yamlboard import (
     logs,
     mailings,
     metrics,
+    on_request,
     prepare,
     reader_alerts,
     region,
@@ -1359,7 +1361,7 @@ def _stands(place: q.Place, known: Mapping[Any, versions.Known]) -> datetime | N
 
 def _result_key(by_time: Callable[..., Any], place: q.Place, *args: Any) -> str | None:
     """What names a result in ``KEPT``, whoever asks for it: a reader, or the board ahead of them."""
-    return results.key(by_time.__name__, str(place), *args, times.today(place.zone), time.gmtime()[:3])  # SQL can read the day
+    return results.key(by_time.__name__, str(place), *args, times.today(getattr(place, "zone", None)), time.gmtime()[:3])  # SQL can read the day
 
 
 def _reused(fn: Callable[..., T], by_time: Callable[..., T], place: q.Place, own: int | None, *args: Any) -> T:
@@ -1385,6 +1387,46 @@ def _reused(fn: Callable[..., T], by_time: Callable[..., T], place: q.Place, own
     place = _now(place, cache_ttl(own=own), slot)
     with running.asking(None if slot is None else (by_time.__name__, place, args, slot)):
         return fn(place, *args) if slot is None else cached(by_time, cache_ttl(own=own))(place, *args, slot)
+
+
+def _on_request(fn: Callable[..., T], by_time: Callable[..., T], place: q.Place, own: int | None, found: dict[str, str], only: bool, *args: Any) -> T:
+    """``_reused`` for a report that runs on request, all in ``KEPT``, which can be asked without running. A version is in the name of its result:
+    new data does not take away what a reader has on screen. ``found``: the names of what they were shown, by what was asked, which stays theirs.
+    ``only``: ``NotRun`` when nothing is there. A refresh of another page does not count here."""
+    known = _versions(place, cache_ttl(own=own))
+    if own is not None and not known and (getattr(place, "watched", ()) or getattr(place, "brief", False)):
+        own = min(own, cache_ttl())  # as in ``_reused``
+    seconds = cache_ttl(own=own)
+    asked = results.key(by_time.__name__, str(place), *args)
+    key = _result_key(by_time, place, *args, sorted(k.number for k in known.values()) if known else None) if asked and seconds else None
+    if asked and key:
+        for name in dict.fromkeys((found.get(asked, key), key)):
+            if (made := KEPT.held(name, seconds)) is not None:
+                found[asked] = name
+                return made
+    if only:
+        raise on_request.NotRun
+
+    def make() -> T:
+        made = fn(place if known else _now(place, seconds, cache_key(own=own)), *args)
+        if known and isinstance(made, pd.DataFrame):
+            made.attrs["versions"] = [k.number for k in known.values()]
+        return made
+
+    check_wanted("a query")
+    if asked and key:
+        made = KEPT.get(key, {}, seconds, 0, make, getattr(place, "timeout", None))
+        found[asked] = key
+    else:
+        with running.asking(None):
+            made = make()
+    _check_let_in()  # as in ``_reused``
+    return made
+
+
+def newer(df: pd.DataFrame) -> bool:
+    """Whether the board knows of newer data than this result's."""
+    return any(s is not None and s.newer for s in map(VERSIONS.standing, df.attrs.get("versions") or ()))
 
 
 def as_of(df: pd.DataFrame, zone: str | None = None) -> str:
@@ -1423,6 +1465,14 @@ def _left(ctx: Any, replaced: bool) -> float | None:
     return None
 
 
+_WAITS = itertools.count()
+
+
+def cancel() -> None:
+    """*Cancel*: nothing that this session's runs wait for is waited for any more."""
+    running.cancel_all(lambda name: isinstance(name, tuple) and name[0] == get_script_run_ctx().session_id)
+
+
 @contextlib.contextmanager
 def waited(replaced: bool = False) -> Iterator[None]:
     """What is asked of a database in the block is for this run of the page, and is stopped once nobody waits for it. The run then ends there:
@@ -1432,7 +1482,7 @@ def waited(replaced: bool = False) -> Iterator[None]:
         yield
         return
     try:
-        with running.watched(object(), lambda: _left(ctx, replaced)):
+        with running.watched((ctx.session_id, next(_WAITS)), lambda: _left(ctx, replaced)):
             yield
     except Cancelled:
         if _ASKER.get() is None and _left(ctx, replaced) is not None:  # not in a dashboard's thread: its page has ended
@@ -1445,13 +1495,13 @@ def _why(e: BaseException) -> str:
     return "cancelled" if isinstance(e, Cancelled) else "database"
 
 
-def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = None) -> pd.DataFrame:
+def fetch(place: q.Place, sql: str, binds: dict[str, Any], ttl: int | None = None, found: dict[str, str] | None = None, only: bool = False) -> pd.DataFrame:
     """The result on ``place`` (``query.place``), its run logged with the signed-in reader; a result the cache serves
     is logged too. ``ttl``: the report's ``cache``, None to use the board's. Every result a reader sees comes through
-    here, dashboards included: the audit trail records it before it is returned."""
+    here, dashboards included: the audit trail records it before it is returned. ``found`` and ``only``: ``_on_request``'s, for such a report."""
     with waited(), logged_reader(), logs.watch_runs() as fresh:
         try:
-            df = _reused(_query, _fetch, place, ttl, sql, binds)
+            df = _reused(_query, _fetch, place, ttl, sql, binds) if found is None else _on_request(_query, _fetch, place, ttl, found, only, sql, binds)
         except DB_ERRORS as e:
             audited("read", "failed", reason=_why(e), run_id=getattr(e, "run_id", None))
             raise
@@ -1512,12 +1562,14 @@ def _resolved_columns(place: q.Place, definition: str, params: dict[str, Any],
     return _columns(place, definition, params)
 
 
-def resolved_columns(place: q.Place, definition: str, params: dict[str, Any]) -> dict[str, str]:
+def resolved_columns(place: q.Place, definition: str, params: dict[str, Any], found: dict[str, str] | None = None, only: bool = False) -> dict[str, str]:
     """``definition``, the report as JSON, keys the cache on the report as it is now: the YAML reloads every
     minute, and the dev app's changes with each edit. Its ``cache`` sets how long."""
     own = Report.model_validate_json(definition).cache
     with waited(), logged_reader():
         try:
+            if found is not None:
+                return _on_request(_columns, _resolved_columns, place, own, found, only, definition, params)
             return _reused(_columns, _resolved_columns, place, own, definition, params)
         except DB_ERRORS as e:  # before any ``fetch``: a table that is gone, a database that is down
             audited("read", "failed", reason=_why(e), run_id=getattr(e, "run_id", None))
@@ -1669,7 +1721,7 @@ def db_error(e: Exception) -> None:
 SOURCE = Source(fetch, resolved_columns, dialect_at, DB_ERRORS, db_error, refresh, auto_refresh,
                 reader=reader_values, recheck=recheck, refused=refused_request, recorded=_recorded, whole=whole,
                 html=html_report.write, as_of=as_of, stands_at=stands_at, search=search, listed=listed,
-                too_long=lambda e: isinstance(e, TimeLimit))
+                too_long=lambda e: isinstance(e, TimeLimit), kept=on_request.Kept(newer, cancel))
 
 
 def shown_errors() -> AbstractContextManager[None]:

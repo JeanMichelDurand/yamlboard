@@ -1,0 +1,358 @@
+"""A report with ``run: on_request``: nothing is sent to its database before *Run*, and again after a change of what it was asked for."""
+
+import json
+import logging
+import time
+from datetime import datetime
+from pathlib import Path
+
+import duckdb
+import pytest
+import yaml
+from streamlit.testing.v1 import AppTest
+
+from tests.test_cancel import Threads, until
+from tests.test_fresh_data import data, known, looks  # noqa: F401  fixtures
+from tests.test_left import soon, visit
+from tests.test_sessions import Server
+from tests.test_timeout import SLOW
+from tests.test_who_waits_for_a_version import slow, waiting  # noqa: F401  a fixture
+from yamlboard import board, cli, logs, reader_alerts, running, settings, times
+from yamlboard import query as q
+from yamlboard.cli import main
+from yamlboard.engine import Workspace
+from yamlboard.schema import RunWhen, parse_report
+
+SESSION = board.st.session_state
+APP = Path(board.__file__).with_name("app.py")
+DOC = {"id": "r", "title": "R", "datasource": "shop", "run": "on_request", "sql": "select * from sale where day between cast(:start as date) and cast(:end as date) and qty >= :least",
+       "parameters": [{"name": "start", "type": "date"}, {"name": "end", "type": "date"}, {"name": "least", "type": "integer", "default": 0}],
+       "ranges": [{"start": "start", "end": "end"}],
+       "result_columns": [{"name": "region", "filterable": True, "groupable": True}, {"name": "product", "filterable": True, "groupable": True},
+                          {"name": "qty", "type": "integer", "filterable": True, "measures": ["sum"]}, {"name": "day", "type": "date", "filterable": True}], "view": {"rows": ["region"]}}
+
+
+@pytest.fixture
+def folder(tmp_path):
+    with duckdb.connect(str(tmp_path / "shop.duckdb")) as con:
+        con.execute("create table sale as select ['North', 'South'][1 + i % 2] as region, 'P' || i % 3 as product, i as qty, current_date - 1 as day from range(300) t(i)")
+    (tmp_path / "datasources.yml").write_text(yaml.safe_dump({"shop": f"duckdb:///{tmp_path / 'shop.duckdb'}"}))
+    write(tmp_path)
+    board._workspace.clear()
+    board.KEPT.clear()
+    return tmp_path
+
+
+def write(folder, **more):
+    (folder / "r.yml").write_text(yaml.safe_dump({**DOC, **more}))
+    board._workspace.clear()
+
+
+@pytest.fixture
+def ran(monkeypatch):
+    """Each statement sent to a report's database."""
+    from yamlboard import engine
+
+    real, seen = engine.execute, []
+    monkeypatch.setattr(engine, "execute", lambda e, stmt, read: seen.append(stmt) or real(e, stmt, read))
+    return seen
+
+
+@pytest.fixture
+def opened(folder, monkeypatch):
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(folder))
+
+    def make(**address):
+        at = AppTest.from_file(str(APP), default_timeout=60)
+        for k, v in address.items():
+            at.query_params[k.replace("__", ":")] = v
+        return fine(at.run())
+
+    return make
+
+
+def fine(at):
+    assert not at.exception and not at.error, [e.value for e in (*at.exception, *at.error)]
+    return at
+
+
+def prompted(at):
+    return any("This report runs when you ask for it." in m.value for m in at.markdown)
+
+
+def press(at):
+    return fine(next(b for b in at.button if ":run_it:" in (b.key or "")).click().run())
+
+
+def charts(at):
+    return len(at.get("vega_lite_chart")) + len(at.get("arrow_vega_lite_chart"))
+
+
+def test_nothing_is_sent_before_run(opened, ran):
+    at = opened()
+    assert prompted(at) and not ran and not charts(at)
+    assert at.title[0].value == "R" and at.selectbox(key="r:period:start") and at.selectbox(key="r:new_field")
+    press(at)
+    assert ran and charts(at) and not prompted(at)
+    assert not [b for b in at.button if ":cancel:" in (b.key or "")], "gone once it has run"
+
+
+def test_the_choices_of_the_view_ask_nothing_more(opened, ran):
+    at = press(opened())
+    sent = len(ran)
+    fine(at.selectbox(key="r:row").set_value("product").run())
+    assert charts(at) and not prompted(at) and len(ran) == sent + 1
+    fine(at.segmented_control(key="r:mode:basic").set_value(["Chart", "Detail"]).run())
+    assert charts(at) and not prompted(at) and len(ran) == sent + 3, "the rows and their count"
+
+
+@pytest.mark.parametrize("change", ["period", "filter", "parameter"])
+def test_what_it_was_asked_for_changes(opened, ran, change):
+    at = press(opened())
+    sent = len(ran)
+    if change == "period":
+        at.selectbox(key="r:period:start").set_value("last_3_months").run()
+    elif change == "filter":
+        at.selectbox(key="r:new_field").set_value("region").run()
+        at.multiselect(key="r:new:region:values").set_value(["North"])
+        at.session_state["r:filters"] = settings.checked_filters(parse_report(yaml.safe_dump(DOC)), [{"field": "region", "op": "in", "values": ["North"]}])[0]
+        at.run()
+    else:  # the form's own *Run* is a request
+        at.number_input(key="r:param:least").set_value(5)
+        next(b for b in at.button if b.label == "Run" and ":run_it:" not in (b.key or "")).click().run()
+        assert len(ran) > sent and charts(fine(at)) and not prompted(at)
+        return
+    assert prompted(fine(at)) and not charts(at) and len(ran) == sent
+    press(at)
+    assert charts(at) and len(ran) > sent
+
+
+def test_a_period_that_ends_now_stays_as_it_was_asked(opened, ran, monkeypatch):
+    """Else each click would be another slow query."""
+    write_ = {"result_columns": [*DOC["result_columns"][:-1], {"name": "day", "type": "timestamp", "filterable": True}], "parameters": [
+        {"name": "start", "type": "timestamp"}, {"name": "end", "type": "timestamp"}, {"name": "least", "type": "integer", "default": 0}],
+        "sql": "select region, product, qty, cast(day as timestamp) as day from sale where day between :start and :end and qty >= :least"}
+    write(Path(board.os.environ["YAMLBOARD_REPORTS"]), **write_)
+    clock = [datetime(2030, 1, 1, 10, 0)]
+
+    class Now(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock[0].replace(tzinfo=tz)
+
+    monkeypatch.setattr(times, "datetime", Now)
+    at = press(opened())
+    ends = {v for s in ran for v in s.binds.values() if isinstance(v, datetime)}
+    sent = len(ran)
+    clock[0] = datetime(2030, 1, 1, 10, 3)
+    fine(at.run())
+    assert len(ran) == sent and not prompted(at)
+    fine(at.selectbox(key="r:row").set_value("product").run())
+    assert {v for s in ran for v in s.binds.values() if isinstance(v, datetime)} == ends
+
+
+def test_a_result_that_is_there_is_shown_at_once(opened, ran):
+    press(opened())
+    sent = len(ran)
+    at = opened()
+    assert charts(at) and not prompted(at) and len(ran) == sent
+    fine(at.selectbox(key="r:row").set_value("product").run())
+    assert prompted(at) and len(ran) == sent, "another reader has not asked for this one"
+
+
+def test_a_kept_result_is_for_readers_with_the_same_rights(folder, opened, ran, monkeypatch):
+    for name in board.AUTH_PACKAGES:
+        pytest.importorskip(name)
+    write(folder, sql=DOC["sql"] + " and region in (:reader_regions)")
+    (folder / "access.yml").write_text(yaml.safe_dump({"providers": ["google"], "allow": {"domains": ["example.com"]}, "reader": {"regions": [
+        {"values": ["North"], "emails": ["ana@example.com", "eve@example.com"]}, {"values": ["South"], "emails": ["bob@example.com"]}]}}))
+    who = {}
+    monkeypatch.setattr(board, "missing_providers", lambda names: [])
+    monkeypatch.setattr(board, "claims", lambda: {"sub": who["name"], "email": f"{who['name']}@example.com", "email_verified": True})
+    board._access.clear()
+    who["name"] = "ana"
+    press(opened())
+    sent = len(ran)
+    who["name"] = "bob"
+    at = opened()
+    assert prompted(at) and not charts(at) and len(ran) == sent
+    who["name"] = "eve"
+    assert charts(opened()) and len(ran) == sent
+
+
+def test_a_link_does_not_run_it_and_the_request_is_in_no_address_nor_saved_view(opened, ran):
+    filters = json.dumps([{"field": "region", "op": "in", "values": ["South"]}])
+    at = opened(r__filters=filters)
+    assert prompted(at) and not ran
+    press(at)
+    assert not [k for k in at.query_params if "asked" in k or ":run" in k]
+    report = parse_report(yaml.safe_dump(DOC))
+    assert "asked" not in json.dumps(settings.export({k: at.session_state[k] for k in ("r:asked", "r:filters")}, {"r": report}))
+
+
+def test_a_filter_s_values_are_typed(opened, ran):
+    at = fine(opened().selectbox(key="r:new_field").set_value("region").run())
+    assert at.multiselect(key="r:new:region:values").options == [] and not ran
+
+
+def test_the_audit_trail_and_the_log_of_a_kept_result(opened, caplog):
+    press(opened())
+    caplog.clear()
+    with caplog.at_level(logging.INFO, logs.LOGGER):
+        opened()
+    assert caplog.text.count("served from the cache") >= 1 and " on duckdb" not in caplog.text
+
+
+# --- with a version of the data ---------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def sales(data, looks, monkeypatch):  # noqa: F811
+    """The board of ``test_fresh_data`` with its report on request, its version known."""
+    data.report("sales", run="on_request")
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(data.root))
+    board._workspace.clear()
+    known(data, looks)
+    monkeypatch.setattr(board.st, "session_state", SESSION)  # the pages' own again, in place of the fixture's
+    return data
+
+
+def board_page():
+    return fine(AppTest.from_file(str(APP), default_timeout=60).run())
+
+
+def offers_newer(at):
+    return any("Newer data is there" in c.value for c in at.caption)
+
+
+def newer(data, looks):  # noqa: F811
+    data.load(100)
+    looks.pass_()
+
+
+def test_new_data_leaves_the_page_as_it_is_and_offers_to_run(sales, looks, ran):  # noqa: F811
+    at = press(board_page())
+    sent = len(ran)
+    fine(at.run())
+    assert len(ran) == sent and charts(at) and not offers_newer(at)
+    newer(sales, looks)
+    for _ in range(2):
+        fine(at.run())
+        assert len(ran) == sent and charts(at) and offers_newer(at) and not prompted(at)
+        assert any("newer data is there" in c.value for c in at.caption), "its card says from when it is"
+    press(at)
+    assert len(ran) > sent and charts(at) and not offers_newer(at)
+
+
+def test_one_who_looked_at_what_another_ran_keeps_it_too(sales, looks, ran):  # noqa: F811
+    press(board_page())
+    sent, at = len(ran), board_page()
+    assert charts(at) and len(ran) == sent
+    newer(sales, looks)
+    fine(at.run())
+    assert charts(at) and offers_newer(at) and len(ran) == sent
+    late = board_page()
+    assert prompted(late) and not charts(late) and len(ran) == sent, "who opens it now would take it for the new data"
+
+
+def test_a_result_is_in_memory_once(sales, looks, ran):  # noqa: F811
+    press(board_page())
+    assert len(board.KEPT._kept) == 2, "the columns and the rows"
+
+
+def test_a_result_ends_with_its_time(folder, opened, ran, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(board.KEPT, "_clock", lambda: clock[0])
+    press(opened())
+    clock[0] = board.cache_ttl() - 1
+    assert charts(opened())
+    clock[0] += 2
+    assert prompted(opened())
+
+
+def test_cancel_takes_nothing_from_another_reader(sales, looks, slow):  # noqa: F811
+    """Two sessions wait for one result; one of them gives it up."""
+    runs, stopped, go = slow
+    url = Workspace.open(sales.root)
+    place = q.place(url.reports["sales"], url.url(url.reports["sales"]), {})
+
+    def read(session):
+        with running.watched((session, 0), lambda: None):
+            return int(board.fetch(place, "select sum(amount) as n from sales", {}, None, found={})["n"][0])
+
+    with Threads() as threads:
+        for s in ("ana", "bob"):
+            found = threads.submit(read, s)
+            until(lambda n=s: (n, 0) in running._WATCHED and waiting() == 1 + (n == "bob"))
+        running.cancel_all(lambda name: name[0] == "ana")
+        until(lambda: waiting() == 1)
+        assert not stopped
+        go.set()
+        assert found.result(10) == 30
+    assert len(runs) == 1
+
+
+def test_it_is_not_prepared_and_validate_says_why(sales, capsys):
+    (sales.root / "board.yml").write_text(yaml.safe_dump({"prepare": {"reports": ["sales"]}}))
+    assert cli.main(["validate", str(sales.root)]) == 0
+    assert "'sales': not prepared: it runs when a reader asks for it (`run: on_request`)" in capsys.readouterr().err
+    assert board.pages_to_prepare(None)[1] == []
+
+
+@pytest.mark.parametrize("old", ["daily", True, ["a"], {"at": "6:00"}, None])
+def test_an_old_key_of_that_name_is_ignored(folder, capsys, old):
+    write(folder, run=old)
+    assert parse_report((folder / "r.yml").read_text()).run is RunWhen.ON_OPEN
+    assert main(["validate", str(folder)]) == 0
+    assert ("run is not used: write `on_request` or `on_open`" in capsys.readouterr().err) == (old is not None)
+
+
+def test_a_reader_s_alert_is_refused():
+    with pytest.raises(ValueError, match="this report runs when someone asks for it"):
+        reader_alerts.load(parse_report(yaml.safe_dump(DOC)), "{}", None)
+
+
+def test_a_dashboard_says_that_it_is_not_run(folder, monkeypatch, ran):
+    (folder / "other.yml").write_text(yaml.safe_dump({**DOC, "id": "other", "title": "Other", "run": "on_open"}))
+    (folder / "dashboards").mkdir()
+    (folder / "dashboards" / "d.json").write_text(json.dumps({"yamlboard_dashboard": 1, "name": "D", "variables": [{"field": "region"}], "cells": [{"report": "r"}, {"report": "other"}]}))
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(folder))
+    board._workspace.clear()
+    at = AppTest.from_file(str(APP), default_timeout=60)
+    at.query_params["dashboard"] = "D"
+    at.switch_page("board_pages/dashboard.py")
+    fine(at.run())
+    assert sum("Not run: this report runs when you ask for it" in c.value for c in at.caption) == 1 and charts(at) == 1
+    assert len([s for s in ran if "GROUP BY" in s.sql]) >= 1
+
+
+def test_cancel_stops_the_query(tmp_path, monkeypatch):
+    """On a server, as a browser asks: the page is answered beside the run that waits."""
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    (reports / "datasources.yml").write_text("default: 'duckdb:///:memory:'\n")
+    (reports / "slow.yml").write_text(json.dumps({"id": "slow", "title": "Slow", "datasource": "default", "run": "on_request", "sql": "select 'a' as kind, n from (" + SLOW["duckdb"] + ") t",
+                                                  "result_columns": [{"name": "kind", "groupable": True}, {"name": "n", "type": "integer"}], "view": {"rows": ["kind"]}}))
+    it = Server(["run", str(reports)], tmp_path, monkeypatch)
+    log = lambda: "".join(p.read_text("utf-8") for p in tmp_path.glob("*.log*"))
+
+    async def steps(ask):
+        await ask("start")
+        await ask("run_it")
+        await soon(lambda: "GROUP BY" in log())
+        await ask("cancel")
+        start = time.monotonic()
+        await soon(lambda: "cancelled after" in log(), 10)
+        assert time.monotonic() - start < board.STAYS, "at once, not as for a page that is left"
+
+    try:
+        visit(it, steps)
+    finally:
+        it.close()
+    assert log().count("GROUP BY") == 1
+
+
+def test_commands_run_it(folder, tmp_path, capsys):
+    assert main(["check", str(folder)]) == 0
+    assert main(["export", "r", "--reports", str(folder), "--format", "csv", "-o", str(tmp_path / "out.csv")]) == 0
+    assert "North" in (tmp_path / "out.csv").read_text()

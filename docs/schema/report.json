@@ -3248,6 +3248,15 @@
       ],
       "title": "Rule"
     },
+    "RunWhen": {
+      "description": "When the board runs a report.",
+      "enum": [
+        "on_open",
+        "on_request"
+      ],
+      "title": "RunWhen",
+      "type": "string"
+    },
     "ShareDef": {
       "additionalProperties": false,
       "description": "A line over the chart's columns: at each row group, the share in percent of the listed ``values`` of the split\nfield in the chart's measure. Its axis is the secondary one, 0 to 100%.",
@@ -4676,6 +4685,11 @@
       ],
       "default": null,
       "description": "A small query whose answer changes when the report's data does, looked at every few seconds: a result is reused only while the answer is the same, and for `cache` at most. Added to the datasource's `version`, never in place of it; `off`: neither. Not with `sources`"
+    },
+    "run": {
+      "$ref": "#/$defs/RunWhen",
+      "default": "on_open",
+      "description": "`on_request`: the board runs the report once its reader presses *Run*, and again after a parameter, the period or a filter changes: for a slow query, or one that is billed"
     },
     "translations": {
       "additionalProperties": {

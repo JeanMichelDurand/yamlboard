@@ -119,6 +119,8 @@ def dump(alert: Alert, filters: Sequence[q.Filter]) -> str:
 def load(report: Report, doc: str, values: Mapping[str, tuple[Any, ...]] | None) -> tuple[Alert, alerts.Asker]:
     """The alert, and what it is checked with for a person whose reader values are ``values``. ``ValueError`` when the
     report no longer allows it: a filter that is gone would make it watch more than was asked."""
+    if report.on_request:
+        raise ValueError(tr("this report runs when someone asks for it, and an alert would run it each time it is checked"))
     raw = json.loads(doc)
     filters = []
     for entry in raw.pop("filters", []):

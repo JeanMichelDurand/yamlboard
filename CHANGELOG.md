@@ -14,6 +14,9 @@
   new data is there. They then open with no query. The readers' queries go first. Not yet for reports that use a reader's values or join several
   datasources. In the run log, `prepared=yes` marks these queries, and the usage pack does not count them as readings.
   `YAMLBOARD_RESULTS_MB` sets the memory of the results kept under a version, 64 by default. See `docs/how-to/cache.md`.
+- **A report that runs on request.** `run: on_request` in its YAML: it opens without a query, with its parameters and filters, and a *Run* button, for a query
+  that is slow or billed. *Cancel* stops it on PostgreSQL, DuckDB and SQLite. A change of a parameter, the period or a filter brings the button back. On a dashboard, its chart says
+  *Not run*. A `run` of an older report that holds something else is still ignored, and `validate` warns. See `docs/how-to/run-on-request.md`.
 - **A query that nobody waits for any more is stopped** on PostgreSQL, DuckDB and SQLite: about 2 seconds after its reader asks for something else, or closes the tab.
   Until now it went on to its end. One that another reader waits for goes on. Such a query is `cancelled` in `yamlboard log`, in the metrics' `outcome`, and as a reason of the audit trail's `read` `failed`: **an alert
   on `outcome!="ok"` should leave it out**.

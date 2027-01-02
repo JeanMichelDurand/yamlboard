@@ -393,6 +393,13 @@ class Match(str, Enum):
     ANYWHERE = "anywhere"
 
 
+class RunWhen(str, Enum):
+    """When the board runs a report."""
+
+    ON_OPEN = "on_open"
+    ON_REQUEST = "on_request"
+
+
 class ChoicesDef(BaseModel):
     """What a reader picks from, searched in the database as they type: for a list too long to load. The reader sees every
     column that is searched."""
@@ -1292,9 +1299,12 @@ def _reader_outside_in(sql: str) -> list[str]:
     return sorted({b for b in used if used.count(b) > inside.count(b)})
 
 
-def unused_choices(report: Report, data: Any) -> list[Said]:
-    """What to say of each ``choices`` of ``data``, the file of ``report``, that is not about a list to search."""
+def unused(report: Report, data: Any) -> list[Said]:
+    """What to say of the keys of ``data``, the file of ``report``, that were ignored before they had a meaning, and still are for what
+    they hold: a ``choices`` that is not about a list to search, a ``run`` that says neither of the two."""
     out = []
+    if isinstance(data, dict) and data.get("run") is not None and data["run"] not in list(RunWhen):
+        out.append(Said("run is not used: write `on_request` or `on_open`", ("run",), [r.value for r in RunWhen]))
     for keys, items, kind in ((("parameters", "customParameters"), report.parameters, "parameter"), (("result_columns", "fields"), report.fields, "field")):
         key = next((k for k in keys if isinstance(data, dict) and k in data), None)
         for i, (raw, item) in enumerate(zip(data[key] or (), items, strict=False) if key else ()):
@@ -1564,6 +1574,9 @@ class Report(_Model):
         "A small query whose answer changes when the report's data does, looked at every few seconds: a result is reused only while the "
         "answer is the same, and for `cache` at most. Added to the datasource's `version`, never in place of it; `off`: neither. "
         "Not with `sources`"))
+    run: RunWhen = F(RunWhen.ON_OPEN, description=(
+        "`on_request`: the board runs the report once its reader presses *Run*, and again after a parameter, the period or a filter "
+        "changes: for a slow query, or one that is billed"))
     translations: dict[str, Translation] = F({}, description=(
         "The report's texts in other languages, by language (`fr`): who reads the board in that language sees them "
         "(`yamlboard run --language`)"))
@@ -1574,6 +1587,15 @@ class Report(_Model):
     @classmethod
     def _by_example(cls, value: Any, info: ValidationInfo) -> str | None:
         return region.example(value, info.field_name)
+
+    @field_validator("run", mode="before")
+    @classmethod
+    def _run(cls, value: Any) -> Any:
+        return value if value in list(RunWhen) else RunWhen.ON_OPEN  # before 1.18, the key was ignored, whatever it held
+
+    @property
+    def on_request(self) -> bool:
+        return self.run is RunWhen.ON_REQUEST
 
     @field_validator("sources", mode="before")
     @classmethod

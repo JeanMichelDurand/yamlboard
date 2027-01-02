@@ -43,6 +43,7 @@ Every key a report file, `board.yml` and `access.yml` can hold. Keys not listed 
 | `readme` | text | none | HTML shown under *About this report* |
 | `cache` | integer | none | How long a result is reused, per reader and parameter values: `10m`, `90s`, `2h`; `off`: always run. Unset: the datasource's `cache`, else the board's `--cache-ttl` (10 minutes) |
 | `version` | [version](#version) | none | A small query whose answer changes when the report's data does, looked at every few seconds: a result is reused only while the answer is the same, and for `cache` at most. Added to the datasource's `version`, never in place of it; `off`: neither. Not with `sources` |
+| `run` | RunWhen | `on_open` | `on_request`: the board runs the report once its reader presses *Run*, and again after a parameter, the period or a filter changes: for a slow query, or one that is billed |
 | `translations` | mapping of text to [translations.LANGUAGE](#translations) | none | The report's texts in other languages, by language (`fr`): who reads the board in that language sees them (`yamlboard run --language`) |
 
 ## sources.NAME {#sources}

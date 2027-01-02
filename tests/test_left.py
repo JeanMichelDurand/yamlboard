@@ -145,7 +145,7 @@ def test_a_thread_that_dies_is_replaced(monkeypatch):
 def context(ran=()):
     from streamlit.runtime.scriptrunner_utils.script_requests import ScriptRequests
 
-    return SimpleNamespace(script_requests=ScriptRequests(), fragment_ids_this_run=list(ran))
+    return SimpleNamespace(script_requests=ScriptRequests(), fragment_ids_this_run=list(ran), session_id="ana")
 
 
 def test_what_streamlit_says_of_a_run():
@@ -234,6 +234,9 @@ def visit(it, steps):
                     for id_ in (element.button.id, element.checkbox.id):
                         if id_.endswith(("slow:refresh", "-advanced")):
                             ids[re.split("[:-]", id_)[-1]] = id_
+                        for name in ("run_it", "cancel"):
+                            if f"slow:{name}:" in id_:
+                                ids[name] = id_
 
             reading = asyncio.create_task(read())
             await steps(ask)

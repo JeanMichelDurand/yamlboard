@@ -1,10 +1,10 @@
 # Choices searched as the reader types, and a report that runs on request
 
-Status: accepted, 2027-01-02, for yamlboard 1.18. Built: patches 1, 1b, 1c, 4 and 5 of the [order of work](#order-of-work). "Tried" means run that day in one Linux container (4 cores, server, database and
+Status: accepted, 2027-01-02, for yamlboard 1.18. Built: patches 1, 1b, 1c, 2, 4 and 5 of the [order of work](#order-of-work). "Tried" means run that day in one Linux container (4 cores, server, database and
 browser on the same machine, one reader: a real network adds its own time): Streamlit 1.61, 1.64 and 1.69 in Chromium, PostgreSQL 16, DuckDB 1.5.6, SQLite 3.55.
 
 Without the new keys, nothing changes: not the SQL, not the page. A `choices` that an older report already had, and that was ignored, still is, and `validate` says *not used*:
-what is not a mapping, has none of the keys below, or is empty where no list can be. `run` will do the same.
+what is not a mapping, has none of the keys below, or is empty where no list can be. So does a `run` that says neither `on_request` nor `on_open`.
 
 ## A. Choices searched as the reader types
 
@@ -162,9 +162,13 @@ run: on_request      # default: on_open
 3. A request is for the parameters, the period and the filters as they are. Grouping, chart, sort and pages then run without asking again: the reader has accepted the wait,
    and can cancel.
 4. **When a parameter, the period or a filter changes**, the figures go and the *Run* button is back. Old figures under new filters would be read as the new ones.
+   What *ends now* ends when *Run* was pressed: the clock of the page is held until the next one, as each minute would else be another query.
 5. A result already there for exactly these choices is shown at once, with *as of* its time. `st.cache_data` cannot be asked whether it holds a result without making it, so the
-   board keeps what was run on request in a small store of its own that can be: by the same key as the cache (statement, values, the reader's among them), for the same time.
-   For a report with a `version`, the store of the fresh-data work takes its place.
+   board keeps what was run on request with the [results kept under a version](fresh-data.md), whose store can be: by statement and values, the reader's among them, for the time
+   `cache` says. Of a report with a `version`, the version is part of the name.
+   **New data** takes nothing off the page and runs nothing: what was shown stays, *as of* its time, with *newer data is there* and a *Run* button. The store therefore does
+   not drop an old version's results of such a report at once: they go with their time, or when the room is needed.
+   A list with its own `sql` can be searched before *Run*: it is a query of its own, of 20 rows, stopped after 5 s.
 6. A link opens the report with its choices and does not run it: a link must not be able to start a slow query. *Auto-refresh* is not offered.
 7. The request is the session's. It is in no address, no saved view, no frame's address and not among what the editors keep over a reload. After a lost connection, the
    button is back.
@@ -220,7 +224,7 @@ not followed by the next one, but it ends by itself. Behind PgBouncer, a cancel 
 | yamlboard lite | The button, without *Cancel*: one thread does everything |
 | Run log and metrics | The statements as today, and a cancelled one is `cancelled`, not an error |
 | Audit trail | Nothing when the page opens, as nothing was read. `read` `ok` when rows are shown; `read` `failed` with a new reason, `cancelled` |
-| Results prepared ahead (1.18) | They fill the cache, so the report opens at once |
+| Results prepared ahead (1.18) | Not for a report on request: that would run it at each change of the data. `validate` says that the two contradict each other |
 
 ## How it will be tested
 
