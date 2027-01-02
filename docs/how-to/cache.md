@@ -178,7 +178,7 @@ Then a page opens with no query, but for its drawing. The list is best kept shor
 - Each replica prepares for itself. In the [run log](run-log.md) these queries are marked `prepared=yes`, and the [metrics](metrics.md) count the rounds that left a page not ready.
 
 **Not prepared yet**: a report that uses a [reader's values](../concepts/row-level-security.md), one that joins several datasources, one with `cache: off`, one with a
-required parameter that has no default, unless the chart of the dashboard gives it. `yamlboard validate` names them. It refuses
+required parameter that has no default, or whose dates its own rules refuse, unless the dashboard gives other dates. `yamlboard validate` names them. It refuses
 a name that is not in the folder, and a page with no version at all.
 
 yamlboard 1.17 and older refuse a `board.yml` that has `prepare`: update every board first.
@@ -196,7 +196,9 @@ ahead of its readers goes on, whoever leaves.
 What a reader [searches in a long list](search-a-long-list.md) is kept in the same way:
 
 - A list on the report's datasource follows the report's versions. So the version must change when the table of the list does, or the `cache` must be short.
-- A list on another datasource follows the `version` of that one. If it has none, it is kept by time, for the board's 10 minutes at most.
+- A list on another datasource follows the `version` of that one. If it has none, it is kept by time, for the board's `--cache-ttl` at most, 10 minutes by default.
+- What is searched shares the 64 MB of the [results kept under a version](#pages-ready-before-anybody-opens-them). It is small: about 2 KB for a search that finds 21 choices. But tens of
+  thousands of different searches can push a prepared page out.
 
 ### What it costs
 

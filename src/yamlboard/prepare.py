@@ -34,6 +34,7 @@ log = logging.getLogger(logs.LOGGER)
 REST = 60.0  # seconds from the end of a round to the next one, whatever comes in between
 RETRY = 1800.0  # seconds at most before a page that failed is read again: a minute, then twice as long each time it fails
 SPREAD = 60.0  # seconds at most that a new day waits, by chance: the replicas do not all ask at midnight
+LEAST = 1.0  # second between two turns of a thread that nobody called, whatever it waits for
 TICK = 30.0  # seconds between two looks at the folder, at the day, and at versions that say nothing by themselves
 
 
@@ -118,8 +119,9 @@ def problems(asked: Prepare, reports: Mapping[str, Report], found: list[Dashboar
     for kind, names in (("dashboards", asked.dashboards), ("reports", asked.reports)):
         for i, name in enumerate(names):
             of = [o for o in every if o.page == name and (o.dashboard is not None) == (kind == "dashboards")]
-            reasons = list(dict.fromkeys((o.report.id, why_not(o.report, urls[o.report.id], o)) for o in of))
+            reasons = list(dict.fromkeys((o.report.id, why_not(o.report, urls[o.report.id], o)) for o in of if not o.variable))
             ready = {rid for rid, why in reasons if not why}
+            lists = [(o, why) for o in of if o.variable and o.report.id in ready and (why := why_not(o.report, urls[o.report.id], o))]
             at = ("prepare", kind, i)
             if reasons and {why for _, why in reasons} == {NO_VERSION}:
                 wrong.append(Said(f"prepare: {kind}: {name!r}: " + (NO_VERSION if kind == "reports" else
@@ -127,6 +129,8 @@ def problems(asked: Prepare, reports: Mapping[str, Report], found: list[Dashboar
                 continue
             notes += [Said(f"prepare: {kind}: {name!r}: " + (f"report {rid!r} is not prepared: {why}" if kind == "dashboards" else
                            f"not prepared: {why}"), at) for rid, why in reasons if why]
+            notes += [Said(f"prepare: {kind}: {name!r}: the values of its filter on {o.variable!r} are not prepared, from report {o.report.id!r}: {why}",
+                           at) for o, why in lists]
             notes += [Said(f"prepare: {kind}: {name!r}: " + (f"report {rid!r}: " if kind == "dashboards" else "") + BRIEF, at)
                       for rid in dict.fromkeys(o.report.id for o in of if o.report.cache is None) if rid in ready]
     return wrong, notes
@@ -380,7 +384,7 @@ class Rounds:
                     self._changed.wait_for(lambda: False, min(rest, TICK))  # whoever calls: not before
                 else:
                     self._changed.wait_for(lambda calls=calls: self._calls != calls,
-                                           TICK if line.holds is None else max(0.0, min(line.holds - self._clock(), TICK)))
+                                           TICK if line.holds is None else max(LEAST, min(line.holds - self._clock(), TICK)))
 
     def _round(self, line: _Line) -> bool:
         with self._changed:
@@ -389,6 +393,7 @@ class Rounds:
         if line.ended is not None and began - line.ended < REST:
             return False
         first = self._due(line, wait=line.ended is None)
+        self._day_over(line, first)  # a version that is unknown now says nothing of the day either
         if all(now is None or self._waits(line, i, now) for i, now in first):
             return False
         for due in (first, None):  # then once more, for what was read under what is not the last version any more
@@ -409,8 +414,7 @@ class Rounds:
                     failed[i] = times, self._clock() + min(REST * 2 ** min(times - 1, 10), RETRY)
         gone = {i: why for i, tell in lost.items() if (why := tell())}
         due = self._due(line)
-        if not any(self._a_day(line, i, now) for i, now in due):
-            line.holds = None  # the next day waits anew
+        self._day_over(line, due)
         left = {*failed, *gone, *(i for i, _ in due)} if pages is line.pages else set(range(len(pages)))
         with self._changed:
             line.ended, line.rounds, line.unready = self._clock(), line.rounds + 1, line.unready + bool(left)
@@ -424,6 +428,11 @@ class Rounds:
         """Whether the day alone is another for this page: no new data, and no failure to try again now."""
         before, failed = line.done.get(i), line.failed.get(i)
         return bool(now and before and before[0] == now.key and before[1] != now.day and not (failed and failed[1] <= self._clock()))
+
+    def _day_over(self, line: _Line, due: list[tuple[int, Now | None]]) -> None:
+        """No page waits for a new day any more: the next one waits anew."""
+        if not any(self._a_day(line, i, now) for i, now in due):
+            line.holds = None
 
     def _waits(self, line: _Line, i: int, now: Now | None) -> bool:
         """Whether it is left for later: a new day waits a little, whatever the other pages do."""

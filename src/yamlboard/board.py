@@ -203,6 +203,7 @@ def _latest(folder: str) -> _Folder:
 def settle() -> None:
     """First in each run of the page: the folder as all of this run shows it, on a deployed copy that of one version. A part that
     reruns alone keeps it (``recheck``)."""
+    _say_memory()
     _look_again()
     if deployed.on():
         _settle_version()
@@ -1312,16 +1313,15 @@ def _fetch(place: q.Place, sql: str, binds: dict[str, Any], slot: tuple[int, int
 VERSIONS = versions.shared(look_failure)
 
 
-def _results_mb() -> int:
-    """The memory of ``KEPT``, in megabytes. ``yamlboard run`` refuses a wrong value; a board started another way takes the default."""
-    text = os.environ.get(RESULTS_VAR, "")
-    if (size := megabytes(text)) is None and text.strip():
+KEPT = results.Results((megabytes(os.environ.get(RESULTS_VAR, "")) or RESULTS_MB) * 2**20)
+
+
+@functools.cache
+def _say_memory() -> None:
+    """Once, when there is a log: ``yamlboard run`` refuses a wrong value, a board started another way takes the default."""
+    if (text := os.environ.get(RESULTS_VAR, "").strip()) and megabytes(text) is None:
         log = logging.getLogger(logs.LOGGER)
         log.warning("%s: not a number of megabytes from 1: %d is used", RESULTS_VAR, RESULTS_MB)
-    return size or RESULTS_MB
-
-
-KEPT = results.Results(_results_mb() * 2**20)
 
 
 def _versions(place: q.Place, ttl: int) -> dict[Any, versions.Known] | None:
@@ -1478,7 +1478,9 @@ SEARCH_SECONDS = 5  # the most a search of a list may take, unless its datasourc
 
 
 def _searched(place: q.Place, sql: str, binds: dict[str, Any], slot: tuple[int, int]) -> pd.DataFrame:
-    return _search(place, sql, binds)  # of its own name, so a cache of its own: searches do not push the reports' results out
+    """Of its own name, so a cache of its own by time: searches do not push the reports' results out. Under a version, they share the
+    memory of ``KEPT`` with them: 2 KB a search of 21 choices, and 30 pages read ahead went after some 32,000 others (2027-01-02)."""
+    return _search(place, sql, binds)
 
 
 def _search(place: q.Place, sql: str, binds: dict[str, Any]) -> pd.DataFrame:
@@ -1628,6 +1630,7 @@ _STARTING = threading.Lock()
 def start_preparing() -> None:
     """Prepare the pages of ``board.yml`` from now on, in threads of their own; once."""
     global PREPARING
+    _say_memory()
     with _STARTING:
         if PREPARING is None:
             PREPARING = prepare.Rounds(_Prepared())

@@ -17,7 +17,7 @@ from streamlit.testing.v1 import AppTest
 import yamlboard
 from tests.conftest import db_url
 from tests.test_fresh_data import VERSION, Data
-from yamlboard import board, cli, dashboards, dialects, logs, metrics, prepare, results, times, versions
+from yamlboard import board, cli, dashboards, dialects, logs, metrics, names, prepare, results, times, versions
 from yamlboard.engine import TimeLimit, Workspace, engine_for
 from yamlboard.region import Prepare
 from yamlboard.version_query import look_failure
@@ -112,9 +112,10 @@ reader:
 
 def test_a_chart_that_gives_the_parameters_itself_is_prepared(folder, capsys, monkeypatch):
     """The report's own page opens on dates that its rule refuses; the dashboard's dates are right."""
-    folder.report("old", sql="select region, amount from sales where date '2026-01-15' between :since and :until", cache="1d", parameters=[
-        {"name": "since", "type": "date"}, {"name": "until", "type": "date"}], ranges=[{"start": "since", "end": "until"}],
-        rules=[{"param": "until", "rule": "max", "value": "2026-01-31"}])
+    old = {"sql": "select region, amount from sales where date '2026-01-15' between :since and :until", "cache": "1d", "parameters": [
+        {"name": "since", "type": "date"}, {"name": "until", "type": "date"}], "ranges": [{"start": "since", "end": "until"}],
+        "rules": [{"param": "until", "rule": "max", "value": "2026-01-31"}]}
+    folder.report("old", **old)
     dates = {"period": "custom", "start": "2026-01-01", "end": "2026-01-31"}
     dashboard(folder, "D", "old", settings=dates)
     board_yml(folder, prepare={"dashboards": ["D"], "reports": ["old"]})
@@ -125,6 +126,10 @@ def test_a_chart_that_gives_the_parameters_itself_is_prepared(folder, capsys, mo
     assert [(one.page, one.dashboard is not None) for one, _ in pages] == [("D", True)]
     dashboard(folder, "D", "old", {"report": "old", "settings": {"period": "last_month"}}, settings=dates)
     assert "dashboards: 'D': report 'old' is not prepared" in validate(folder, capsys)[1], "one chart of the two"
+    dashboard(folder, "D", {"report": "old", "settings": dates}, variables=[{"field": "region", "values": []}])
+    folder.report("old", **{**old, "result_columns": [{"name": "region", "filterable": True, "groupable": True}, {"name": "amount", "type": "integer"}]})
+    found = validate(folder, capsys)[1]
+    assert "the values of its filter on 'region' are not prepared, from report 'old'" in found and "report 'old' is not prepared" not in found, found
 
 
 @pytest.mark.parametrize("size", ["0", "-5", "abc", "1.5", "64MB", "9999999", "²"])
@@ -133,7 +138,12 @@ def test_a_wrong_memory_is_the_default_when_no_command_checked_it(monkeypatch, s
     said = []
     monkeypatch.setenv("YAMLBOARD_RESULTS_MB", size)
     monkeypatch.setattr(logs.logging.getLogger(logs.LOGGER), "handle", lambda r: said.append(r.getMessage()))
-    assert board._results_mb() == 64 and len(said) == 1 and "64 is used" in said[0]
+    board._say_memory.cache_clear()
+    for _ in range(2):  # a page of each of two readers
+        board.settle()
+    board._say_memory.cache_clear()
+    assert names.megabytes(size) is None and len(said) == 1 and "64 is used" in said[0]
+    assert names.megabytes(" 128 ") == 128 and names.megabytes("") is None
 
 
 def test_a_joined_report_is_not_prepared_yet(folder, capsys):
@@ -506,7 +516,6 @@ def test_the_memory_of_the_results_is_a_number_of_megabytes(folder, monkeypatch,
     monkeypatch.setattr(cli, "_call", lambda cmd, env: 0)
     if fine:
         assert cli.main(["run", str(folder.root)]) == 0
-        assert board._results_mb() == int(size or 64)
     else:
         with pytest.raises(SystemExit, match="a number of megabytes"):
             cli.main(["run", str(folder.root)])
