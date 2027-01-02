@@ -231,3 +231,9 @@ def test_the_hierarchy_example_draws_each_unit_once_under_its_parent():
     assert rows["unit"].is_unique and sorted(rows["level"].unique()) == [1, 2, 3, 4]
     top = rows[rows["parent"].isna()]
     assert top["people_in_all"].tolist() == [rows["people"].sum()]              # nobody left out, nobody twice
+
+
+def test_the_hierarchy_example_ends_on_a_loop_and_leaves_it_out():
+    sql = parse_report((EXAMPLES / "organization.yml").read_text(encoding="utf-8")).sql
+    looped = sql.replace("(39, 26, 'Germany', 7)", "(39, 26, 'Germany', 7), (50, 51, 'X', 1), (51, 50, 'Y', 1)")
+    assert looped != sql and set(duckdb.sql(looped).fetchall()) == set(duckdb.sql(sql).fetchall())

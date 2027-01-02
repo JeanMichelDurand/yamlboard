@@ -1,6 +1,7 @@
 # The Graph view on a hierarchy table: one row per unit, with the id of the unit above it, as a chart of accounts, a parts
 # list or a folder tree is often kept. `tree` walks it down from the top, `below` adds up each branch. The SQL fakes a
-# company in DuckDB, so the example runs anywhere. To use your own table, put it in place of the `units` rows.
+# company in DuckDB, so the example runs anywhere. To use your own table, put a select of its id, parent_id, unit and people in
+# place of the `units` rows; `unit` must be unique. A unit whose parent is missing, or that is under itself, is left out.
 id: organization
 title: Company units
 description: Who belongs to what, and how many people with everything below
@@ -17,15 +18,17 @@ sql: |
       (38, 26, 'France', 8), (39, 26, 'Germany', 7)
   ),
   tree as (
-    select id, unit, people, cast(null as varchar) as parent, 1 as level, unit as path, cast(null as varchar) as branch
+    select id, cast(unit as varchar) as unit, people, cast(null as varchar) as parent, 1 as level, cast(unit as varchar) as path,
+           cast(null as varchar) as branch
     from units where parent_id is null
     union all
-    select u.id, u.unit, u.people, t.unit, t.level + 1, t.path || ' / ' || u.unit, coalesce(t.branch, u.unit)
+    select u.id, cast(u.unit as varchar), u.people, t.unit, t.level + 1, cast(t.path || ' / ' || u.unit as varchar),
+           cast(coalesce(t.branch, u.unit) as varchar)
     from units u join tree t on u.parent_id = t.id
   ),
   below as (  -- every unit with itself and each unit under it, at any depth
     select id as top, id from units
-    union all
+    union  -- not `union all`: it would never end on a loop in the data
     select b.top, u.id from below b join units u on u.parent_id = b.id
   )
   select t.parent, t.unit, t.branch, t.level, t.path, t.people, s.people_in_all
