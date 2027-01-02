@@ -22,7 +22,7 @@ from yamlboard.schema import ReportError, parse_report
 
 DAY = datetime(2026, 12, 1)
 SQL = "select * from app_log where logged >= :since and logged < :until"
-EXPLORE = {"time": "logged", "key": "id", "search": ["message", "service"], "longest": "7d", "longest_of": {"customer": "30d"}}
+EXPLORE = {"time": "logged", "key": "id", "search": ["message", "service"], "longest": "7d", "longest_for": {"customer": "30d"}}
 
 
 def text(sql=SQL, over=None, columns=(), **more):
@@ -31,7 +31,7 @@ def text(sql=SQL, over=None, columns=(), **more):
            "parameters": [{"name": "since", "type": "timestamp"}, {"name": "until", "type": "timestamp"}], "ranges": [{"start": "since", "end": "until"}],
            "explore": {k: v for k, v in {**EXPLORE, **(over or {})}.items() if v is not None},
            "result_columns": [{"name": "logged", "type": "timestamp"}, {"name": "id", "type": "integer"}, {"name": "customer", "type": "integer"},
-                              {"name": "service"}, {"name": "message", "explore": "shown"}, {"name": "secret", "visible": False}, *columns]}
+                              {"name": "service"}, {"name": "message", "filterable": False}, {"name": "secret", "visible": False}, *columns]}
     return yaml.safe_dump({**doc, **more}, sort_keys=False)
 
 
@@ -47,17 +47,17 @@ def look(r, d="duckdb", since=DAY, until=DAY + timedelta(days=1), filters=(), se
 
 def test_a_report_with_explore_loads_and_is_written_as_it_was_read():
     e = read().explore
-    assert (e.longest, e.longest_of, e.opens_on, e.timeout) == (7 * 86400, {"customer": 30 * 86400}, "last_hour", 10)
+    assert (e.longest, e.longest_for, e.opens_on, e.timeout) == (7 * 86400, {"customer": 30 * 86400}, "last_hour", 10)
     assert e.model_dump(mode="json") == {**EXPLORE, "opens_on": "last_hour", "timeout": "10s"}
 
 
 @pytest.mark.parametrize("over, said", [
-    ({"time": "message"}, "explore.time: 'message' is not a timestamp field"), ({"key": "logged"}, "explore.key: 'logged' is not a text or integer field"),
-    ({"search": ["secret"]}, "explore.search: 'secret' is not a text field that readers see"), ({"search": ["id"]}, "explore.search: 'id'"),
+    ({"time": "message"}, "explore.time: 'message' is not a timestamp field that readers see"), ({"key": "logged"}, "explore.key: 'logged' is not a text or integer field"),
+    ({"key": "secret"}, "explore.key: 'secret' is not a text or integer field that readers see"), ({"search": ["secret"]}, "explore.search: 'secret' is not a text field that readers see"), ({"search": ["id"]}, "explore.search: 'id'"),
     ({"longest": None}, "explore.longest"), ({"longest": "2y"}, "not the length of a period"), ({"longest": "0d"}, "not the length of a period"),
-    ({"longest": "400d"}, "over 366 days"), ({"longest_of": {"customer": "7d"}}, "explore.longest_of.customer: 7d is not longer than `longest`, 7d"),
-    ({"longest_of": {"message": "30d"}}, "'message' is not a text or integer field that readers may filter on"),
-    ({"longest_of": {"logged": "30d"}}, "'logged' is not a text"), ({"opens_on": "last_month"}, "explore.opens_on: last_month can be 31d long"),
+    ({"longest": "400d"}, "over 366 days"), ({"longest_for": {"customer": "7d"}}, "explore.longest_for.customer: 7d is not longer than `longest`, 7d"),
+    ({"longest_for": {"message": "30d"}}, "'message' is not a text or integer field that readers may filter on"),
+    ({"longest_for": {"logged": "30d"}}, "'logged' is not a text"), ({"opens_on": "last_month"}, "explore.opens_on: last_month can be 31d long"),
     ({"opens_on": "soon"}, "'soon' is not a period"), ({"timeout": "off"}, "explore always has a limit"), ({"colour": 1}, "colour")])
 def test_what_explore_may_not_say(over, said):
     with pytest.raises(ReportError, match=re.escape(said)):
@@ -65,7 +65,7 @@ def test_what_explore_may_not_say(over, said):
 
 
 @pytest.mark.parametrize("over, fine", [({}, True), ({"longest": "36h", "opens_on": "yesterday", "timeout": 20}, True), ({"longest": 7}, False), ({"longest": "2y"}, False),
-                                        ({"longest_of": {"customer": "0d"}}, False), ({"opens_on": "soon"}, False), ({"timeout": "off"}, False), ({"colour": 1}, False)])
+                                        ({"longest_for": {"customer": "0d"}}, False), ({"opens_on": "soon"}, False), ({"timeout": "off"}, False), ({"colour": 1}, False)])
 def test_an_editor_marks_what_does_not_load(over, fine):
     from jsonschema import Draft202012Validator
 
@@ -87,11 +87,12 @@ def test_the_sql_takes_the_period_itself():
         read(parameters=[{"name": "since", "type": "date"}, {"name": "until", "type": "timestamp"}])
 
 
-def test_a_column_s_own_explore_needs_the_report_s_and_a_field_that_shows():
-    with pytest.raises(ReportError, match="field 'message': `explore` needs the report's own"):
-        read(explore=None)
-    with pytest.raises(ReportError, match="field 'x': `explore` on a field that is not `visible`"):
-        read(columns=[{"name": "x", "visible": False, "explore": "open"}])
+@pytest.mark.parametrize("value", ["yes", True, ["at"], {"colour": "red"}, {}])
+def test_an_explore_of_an_older_report_stays_ignored_and_is_said(value, tmp_path, capsys):
+    assert read(explore=value).explore is None
+    main(["validate", folder(tmp_path, "duckdb:///x.duckdb", explore=value)])
+    said = capsys.readouterr()
+    assert "explore is not used" in said.out + said.err
 
 
 def test_not_in_a_report_that_joins_sources():
@@ -103,9 +104,9 @@ def test_not_in_a_report_that_joins_sources():
 
 def test_a_visible_column_is_open_unless_it_says_no_and_the_report_s_own_page_does_not_change():
     r = read(columns=[{"name": "team", "visible": False, "filterable": True}])
-    assert [f.name for f in explore.opened(r).fields if f.filterable] == ["logged", "id", "customer", "service", "team"]
+    assert [f.name for f in explore.opened(r).fields if f.filterable] == ["logged", "id", "customer", "service"]
     assert [f.name for f in r.fields if f.filterable] == ["team"]
-    for name in ("message", "secret"):
+    for name in ("message", "secret", "team"):  # a hidden column is never open, whatever it says
         for of in (explore.bars, explore.rows):
             with pytest.raises(q.NotAllowed, match="is not filterable"):
                 of(look(r, filters=[q.Filter(name, "contains", ("a",))]))
@@ -116,7 +117,7 @@ def test_a_visible_column_is_open_unless_it_says_no_and_the_report_s_own_page_do
 
 def test_a_report_without_explore_or_without_a_search_box_refuses():
     with pytest.raises(q.NotAllowed, match="has no `explore`"):
-        explore.bars(look(parse_report(text(explore=None).replace("  explore: shown\n", ""))))
+        explore.bars(look(read(explore=None)))
     with pytest.raises(q.NotAllowed, match="no column to search"):
         explore.rows(look(read(over={"search": None}), search="a"))
     with pytest.raises(q.NotAllowed, match="200 characters"):
@@ -137,6 +138,22 @@ def test_a_longer_period_only_while_one_value_is_kept(filters, days):
         of(look(r, since=until - timedelta(days=days), until=until, filters=filters))
         with pytest.raises(q.NotAllowed, match=f"longer than {days}d"):
             of(look(r, since=until - timedelta(days=days, minutes=1), until=until, filters=filters))
+
+
+def test_a_query_without_the_value_has_the_usual_period():
+    """What came before a row, from every service, or the values of a column without its own filter: the page's period does not count."""
+    r, until = read(), DAY + timedelta(days=31)
+    around = explore.Place(until - timedelta(days=3), 5)
+    explore.rows(look(r, since=until - timedelta(days=30), until=until, filters=[ONE]), around)
+    for filters in ([], [q.Filter("service", "in", ("pay",))]):
+        with pytest.raises(q.NotAllowed, match="longer than 7d"):
+            explore.rows(look(r, since=until - timedelta(days=30), until=until, filters=filters), around)
+
+
+def test_the_rules_of_the_report_still_apply():
+    r = read(rules=[{"param": "since", "other": "until", "rule": "max_days", "value": 2}])
+    with pytest.raises(q.InvalidParameters, match="more than 2 day"):
+        explore.rows(look(r, until=DAY + timedelta(days=3)))
 
 
 def test_a_value_dropped_shortens_the_period_and_keeps_its_end():
@@ -189,9 +206,9 @@ def test_each_statement_holds_the_reader_s_rights_and_the_period_and_no_value(na
 def test_the_rows_after_one_are_bounded_by_the_time_alone_first():
     """What an index serves: with the OR by itself, PostgreSQL goes through every row of the period."""
     s = explore.rows(look(read(), "postgresql"), explore.Place(DAY, 5))
-    assert "AND logged <= :yb_1\n" in s.sql and "(logged < :yb_0 OR id < :yb_2)" in s.sql and s.sql.endswith("ORDER BY logged DESC, id DESC\nLIMIT 101")
+    assert "AND logged <= :yb_1\n" in s.sql and "(logged < :yb_0 OR id < :yb_2 OR id IS NULL)" in s.sql and s.sql.endswith("ORDER BY logged DESC, id DESC\nLIMIT 101")
     s = explore.rows(look(read(), "postgresql"), explore.Place(DAY, 5), older=False)
-    assert "AND logged >= :yb_0\n" in s.sql and "(logged > :yb_1 OR id > :yb_2)" in s.sql and "ORDER BY logged ASC, id ASC" in s.sql
+    assert "AND logged >= :yb_0\n" in s.sql and "(logged > :yb_1 OR id > :yb_2 OR id IS NULL)" in s.sql and "ORDER BY logged ASC, id ASC" in s.sql
 
 
 def test_oracle_s_instants_keep_their_fractions():
@@ -315,6 +332,33 @@ def test_a_column_with_a_zone_and_one_without_give_the_same(duck, kind):
     assert bars[DAY + timedelta(hours=5)] == 130 and sum(bars.values()) == len(got)
 
 
+def test_rows_100_ns_apart_are_all_read(duck):
+    """Seven to a page, with keys that do not follow the time: a page read on from Python's rounded time lost 29 of 100."""
+    rows = [(f"2026-12-01 05:00:00.{n * 100:09d}", (n * 37) % 100) for n in range(100)]
+    engine, r = engine_for(duck("timestamp_ns", rows)), read()
+    cmap = columns_for(engine, r, {"since": DAY, "until": DAY + timedelta(days=1)})
+    assert every_page(r, engine, cmap, 7)[0] == [i for _, i in reversed(rows)]
+
+
+@pytest.mark.parametrize("rows", [[(DAY, i if i % 3 else None) for i in range(30)], [(DAY, i if i != 50 else None) for i in range(400)]])
+def test_a_row_without_a_key_is_said_and_not_lost(duck, rows):
+    """Nothing tells it from the others of its instant: the page that shows it is the last one, and says why."""
+    engine, r = engine_for(duck("timestamp", rows)), read()
+    cmap = columns_for(engine, r, {"since": DAY, "until": DAY + timedelta(days=1)})
+    with pytest.raises(q.NotAllowed, match="a row has no 'id'"):
+        every_page(r, engine, cmap, 7)
+
+
+def test_a_percent_and_an_underscore_are_plain_characters(duck):
+    url = duck("timestamp", [(DAY, 1), (DAY, 2), (DAY, 3)])
+    con = duckdb.connect(url.removeprefix("duckdb:///"))
+    con.execute("update app_log set message = case id when 1 then '50% of a_b' when 2 then '50 of axb' else 'back\\slash' end")
+    con.close()
+    engine, r = engine_for(url), read()
+    for typed, ids in (("50%", [1]), ("%", [1]), ("A_B", [1]), ("_", [1]), ("\\", [3]), ("50", [2, 1])):
+        assert list(run(engine, explore.rows(look(r, dialect_of(engine), search=typed, columns_map=columns_for(engine, r, {"since": DAY, "until": DAY}))))["id"]) == ids
+
+
 def test_rows_less_than_a_microsecond_apart_are_not_lost(duck):
     """Python's clock has no nanoseconds: the time a page reads on from is not quite that of its last row."""
     rows = [(f"2026-12-01 05:00:00.123456{n:03d}", (n * 37) % 1000) for n in range(0, 1000, 20)]
@@ -331,7 +375,7 @@ def test_the_bars_of_a_zone_are_cut_on_its_clock(duck, zone, local):
     """A year around both changes of the clock, a row every 50 minutes."""
     start = datetime(2026, 1, 1)
     rows = [(start + timedelta(minutes=50 * i), i) for i in range(366 * 24 * 60 // 50)]
-    r = parse_report(yaml.safe_dump({**yaml.safe_load(text()), "explore": {**EXPLORE, "longest": "366d", "longest_of": {}}, "parameters": [
+    r = parse_report(yaml.safe_dump({**yaml.safe_load(text()), "explore": {**EXPLORE, "longest": "366d", "longest_for": {}}, "parameters": [
         {"name": n, "type": "timestamp", "local_time": local} for n in ("since", "until")], "result_columns": [
         {"name": "logged", "type": "timestamp", "local_time": local}, {"name": "id", "type": "integer"}, {"name": "service"}, {"name": "message"}]}))
     r = r.placed(Board(time_zone=zone, first_day="sunday"))
@@ -432,3 +476,12 @@ def test_validate_asks_who_may_explore_and_says_which_limit_counts(tmp_path, cap
     main(["validate", where])
     said = capsys.readouterr()
     assert "explore:" not in said.out + said.err
+
+
+def test_the_design_s_example_loads():
+    from pathlib import Path
+
+    written = (Path(__file__).parents[1] / "docs/design/explore.md").read_text(encoding="utf-8")
+    r = parse_report(re.search(r"```yaml\n(.*?)```", written, re.DOTALL)[1].replace(", around: 5m", ""))
+    assert r.explore.longest_for == {"customer_id": 30 * 86400, "request_id": 30 * 86400}
+    assert [f.name for f in explore.opened(r).fields if not f.filterable] == ["message"]

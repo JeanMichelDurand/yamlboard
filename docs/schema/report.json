@@ -1144,7 +1144,7 @@
     },
     "ExploreDef": {
       "additionalProperties": false,
-      "description": "Lets readers look for rows: a stretch of time, a text, a value kept or left out, the newest rows first. Every visible column\nthat is named in `result_columns` can be filtered, in any combination, unless it says `explore: shown`.",
+      "description": "Lets readers look for rows: a stretch of time, a text, a value kept or left out, the newest rows first. Every visible column\nof `result_columns` can be filtered there, in any combination, unless it says `filterable: false`. The report's other pages do not change.",
       "properties": {
         "time": {
           "description": "The timestamp column that puts the rows in order",
@@ -1152,7 +1152,7 @@
           "type": "string"
         },
         "key": {
-          "description": "The column that tells apart two rows of the same instant: a text or an integer, never empty",
+          "description": "The column that tells apart two rows of the same instant: a text or an integer, never empty, and never twice in one instant, or rows are missed from one page to the next",
           "title": "Key",
           "type": "string"
         },
@@ -1166,21 +1166,21 @@
           "type": "array"
         },
         "longest": {
-          "description": "The longest period a reader may ask for: `24h`, `7d`; 366 days at most. The report's `sql` must limit its rows to that period itself, with the two parameters of its range",
+          "description": "The longest period a reader may ask for: `24h`, `7d`; 366 days at most. The report's `sql` must limit its rows to that period itself, with the two parameters of its range. A `max_days` or `max_hours` of `rules` still applies: the shorter wins",
           "pattern": "^\\s*0*[1-9]\\d{0,8}\\s*[mhd]\\s*$",
           "patternErrorMessage": "Write the length of a period (15m, 24h, 7d)",
           "title": "Longest",
           "type": "string"
         },
-        "longest_of": {
+        "longest_for": {
           "additionalProperties": {
             "pattern": "^\\s*0*[1-9]\\d{0,8}\\s*[mhd]\\s*$",
             "patternErrorMessage": "Write the length of a period (15m, 24h, 7d)",
             "type": "string"
           },
           "default": {},
-          "description": "Columns that allow a longer period while one value of the column is kept: `{order_id: 30d}`. For a column that has an index in the database, which yamlboard cannot check",
-          "title": "Longest Of",
+          "description": "Columns that allow a longer period to a query that keeps one value of the column: `{order_id: 30d}`. For a column that has an index in the database, which yamlboard cannot check",
+          "title": "Longest For",
           "type": "object"
         },
         "opens_on": {
@@ -1227,15 +1227,6 @@
       ],
       "title": "ExploreDef",
       "type": "object"
-    },
-    "Explored": {
-      "description": "What a reader may do with a column in `explore`.",
-      "enum": [
-        "open",
-        "shown"
-      ],
-      "title": "Explored",
-      "type": "string"
     },
     "FieldDef": {
       "allOf": [
@@ -1689,18 +1680,6 @@
           ],
           "default": null,
           "description": "Its filter's values searched as the reader types, not listed. Needs `filterable`"
-        },
-        "explore": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/Explored"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "description": "In a report with `explore`: `shown`, its values are read but never filtered on; `open`, which a visible column is by default, both"
         },
         "link": {
           "anyOf": [

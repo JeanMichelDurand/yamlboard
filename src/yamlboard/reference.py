@@ -81,7 +81,6 @@ ENUMS: tuple[tuple[type[Enum], str, str], ...] = (
     (schema.FieldType, "Types", "types"),
     (schema.Grain, "Grains", "grains"),
     (schema.Match, "Matches", "matches"),
-    (schema.Explored, "Explored columns", "explored"),
     (schema.Aggregation, "Aggregations", "aggregations"),
     (schema.ChartType, "Charts", "charts"),
     (schema.Rule, "Rules", "rule-values"),

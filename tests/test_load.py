@@ -3,9 +3,11 @@
 import importlib.util
 import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
+import duckdb
 import pytest
 
 SCRIPT = Path(__file__).parent / "load" / "load.py"
@@ -40,3 +42,18 @@ def test_the_line_counts_the_slowest_five_in_a_hundred():
     times = [n / 100 for n in range(1, 101)]
     r = {"readers": 7, "times": times, "rate": 2.0, "cpu": 0.5, "memory": 300, "errors": ["x"]}
     assert load.line(r) == "| 7 | 2.0 | 0.51 s | 0.95 s | 1.00 s | 50% | 300 MiB | 1 |"
+
+
+@pytest.mark.parametrize("name", ["explore", "explore_support"])
+def test_a_measure_never_fills_nor_deletes_a_file_that_exists(name, tmp_path):
+    """It drops its table and deletes its file at the end: of someone's own file, nothing would be left."""
+    file = tmp_path / "mine.duckdb"
+    con = duckdb.connect(str(file))
+    con.execute("create table kept as select 1 as n")
+    con.close()
+    command = [sys.executable, str(SCRIPT.parent / f"{name}.py"), "--on", "duckdb", "--rows", "1000", "--file"]
+    done = subprocess.run([*command, str(file)], capture_output=True, text=True, timeout=60, check=False)
+    assert done.returncode and "exists" in done.stderr
+    con = duckdb.connect(str(file))
+    assert con.execute("show tables").fetchall() == [("kept",)]
+    con.close()

@@ -281,7 +281,6 @@ A column of the report's SQL result, and what users may do with it.
 | `currency` | text | none | The currency of its amounts, by its code: `EUR`, `USD`, `CAD`. Its sign goes with them, and with their sum, average, minimum, maximum, median, p90 and p95. An integer or number field only; the board converts nothing |
 | `local_time` | boolean | `false` | A timestamp whose column already holds the time of the board's `time_zone`, not UTC: a `DATETIME` or a `DATE` filled by a server on local time. It is then read as it is. Without a `time_zone`, no effect |
 | `choices` | [parameters[].choices, result_columns[].choices](#choices) | none | Its filter's values searched as the reader types, not listed. Needs `filterable` |
-| `explore` | one of [explored columns](#explored) | none | In a report with `explore`: `shown`, its values are read but never filtered on; `open`, which a visible column is by default, both |
 | `link` | [result_columns[].link](#link) | none | Makes its values links to another report, filtered on them |
 
 ## result_columns[].link {#link}
@@ -297,15 +296,15 @@ A link from a field's values to another report, filtered on them. The target app
 
 ## explore {#explore}
 
-Lets readers look for rows: a stretch of time, a text, a value kept or left out, the newest rows first. Every visible column that is named in `result_columns` can be filtered, in any combination, unless it says `explore: shown`.
+Lets readers look for rows: a stretch of time, a text, a value kept or left out, the newest rows first. Every visible column of `result_columns` can be filtered there, in any combination, unless it says `filterable: false`. The report's other pages do not change.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `time` | text | required | The timestamp column that puts the rows in order |
-| `key` | text | required | The column that tells apart two rows of the same instant: a text or an integer, never empty |
+| `key` | text | required | The column that tells apart two rows of the same instant: a text or an integer, never empty, and never twice in one instant, or rows are missed from one page to the next |
 | `search` | list of text | none | The text columns of the search box. None: no box |
-| `longest` | integer | required | The longest period a reader may ask for: `24h`, `7d`; 366 days at most. The report's `sql` must limit its rows to that period itself, with the two parameters of its range |
-| `longest_of` | mapping of text to integer | none | Columns that allow a longer period while one value of the column is kept: `{order_id: 30d}`. For a column that has an index in the database, which yamlboard cannot check |
+| `longest` | integer | required | The longest period a reader may ask for: `24h`, `7d`; 366 days at most. The report's `sql` must limit its rows to that period itself, with the two parameters of its range. A `max_days` or `max_hours` of `rules` still applies: the shorter wins |
+| `longest_for` | mapping of text to integer | none | Columns that allow a longer period to a query that keeps one value of the column: `{order_id: 30d}`. For a column that has an index in the database, which yamlboard cannot check |
 | `opens_on` | text | `last_hour` | The period it opens on, by its name: `last_hour`, `last_day`, `last_7_days`… |
 | `timeout` | integer | `10` | A query is stopped after this time, `10s` by default. Never more than the datasource's `timeout` |
 
@@ -674,10 +673,6 @@ One rule of a reader value: the readers it matches get `values`.
 ### Matches {#matches}
 
 `start`, `anywhere`
-
-### Explored columns {#explored}
-
-`open`, `shown`
 
 ### Aggregations {#aggregations}
 

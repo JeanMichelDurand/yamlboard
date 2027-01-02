@@ -268,7 +268,7 @@ def build() -> dict[str, Any]:
     explored = defs["ExploreDef"]["properties"]
     span = {"type": "string", "pattern": r"^\s*0*[1-9]\d{0,8}\s*[mhd]\s*$", "patternErrorMessage": "Write the length of a period (15m, 24h, 7d)"}
     _retype(explored["longest"], **span)
-    _retype(explored["longest_of"], type="object", additionalProperties=span)
+    _retype(explored["longest_for"], type="object", additionalProperties=span)
     _retype(explored["opens_on"], enum=list(times.PERIODS))
     _retype(explored["timeout"], anyOf=[
         {"type": "string", "pattern": _CACHE, "not": {"pattern": r"^\s*(0+\s*[a-z]?|[oO]\S*|[fF]\S*|[nN]\S*)\s*$"},

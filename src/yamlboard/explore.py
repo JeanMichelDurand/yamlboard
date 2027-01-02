@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+import pandas as pd
+
 from yamlboard import times
 from yamlboard.dialects import Dialect
 from yamlboard.i18n import tr
@@ -51,10 +53,11 @@ def opened(report: Report) -> Report:
 
 
 def longest(report: Report, filters: Sequence[Filter] = ()) -> timedelta:
-    """The longest period allowed with ``filters``: ``longest_of``'s where they keep one value of its column, and no other."""
+    """The longest period allowed to one query, with its own ``filters``: ``longest_for``'s where they keep one value of its column, and no other. The rows
+    around one without the filters, or a column's values without its own filter, get ``longest``."""
     e = _explored(report)
     kept = [e.longest]
-    for name, seconds in e.longest_of.items():
+    for name, seconds in e.longest_for.items():
         ways = [f for f in filters if f.field == name and f.op in ("in", "is_null", "between", "contains", "period")]  # alternatives: each adds rows
         if len(ways) == 1 and ways[0].op == "in" and len(set(ways[0].values)) == 1 and ways[0].values[0] not in (None, ""):
             kept.append(seconds)
@@ -215,6 +218,8 @@ class Place:
 def place(look: Look, shown: Sequence[tuple[Any, Any]], older: bool = True) -> Place:
     """Where to read on from after the rows ``shown``, their (time, key), the newest first: all those of the page, or one of them that is missing
     here and has the time of the last one would come again."""
+    if any(pd.isna(k) for _, k in shown):
+        raise NotAllowed(f"explore.key: a row has no {_explored(look.report).key!r}, so the rows after it cannot be told from those before")
     at, key = shown[-1 if older else 0]
     at = _read(at)
     near = [k for t, k in shown if abs(_read(t) - at) <= look.dialect.blur]
@@ -244,7 +249,7 @@ def rows(look: Look, past: Place | None = None, older: bool = True, limit: int =
         if past.beside:
             rest = b._in(keyed, past.beside, negate=True)
         else:
-            rest = f"{key} {'<' if older else '>'} {b.bind(b._value(keyed, past.key))}"
+            rest = f"{key} {'<' if older else '>'} {b.bind(b._value(keyed, past.key))} OR {key} IS NULL"  # shown, and then refused (``place``), not missed
         more = [f"{at} <= {hi}", f"({at} < {lo} OR {rest})"] if older else [f"{at} >= {lo}", f"({at} > {hi} OR {rest})"]
     cols = ", ".join(f"{b.col(name)} AS {d.quote(name)}" for name in columns(look.report))
     way = "DESC" if older else "ASC"

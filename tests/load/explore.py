@@ -5,7 +5,10 @@
 
 It fills a made-up log of 30 days, in the order of time as a log is written, and measures each query on periods of 1 hour, 24 hours and 7 days:
 the first time, once the system has forgotten the files (root only), then again at once. On PostgreSQL, without the index on the time and the key, then with it.
-Needs some 30 GB for 100 million rows on PostgreSQL, 10 on DuckDB. ``--keep`` leaves the table for a next run, which then does not fill it.
+Needs some 30 GB for 100 million rows on PostgreSQL, 10 on DuckDB. ``--keep`` leaves the table; on PostgreSQL the next run then does not fill it.
+
+On a machine of its own: before each first time it empties the file cache of the whole system (root only; it says when it cannot). PostgreSQL's own cache, 128 MB by
+default, is not emptied. It drops its table at the end, whatever happens, and leaves the extension pg_trgm, which ``--trigrams`` creates. ``--file`` is a new file: one that exists is refused.
 """
 
 import argparse
@@ -93,6 +96,9 @@ class Postgres(Database):
     def forget(self) -> None:
         self.run("checkpoint")
 
+    def remove(self) -> None:
+        self.run(f"drop table if exists {self.table}")
+
     def sizes(self) -> str:
         with self.engine.connect() as con:
             table, index = con.exec_driver_sql(f"select pg_table_size('{self.table}'), pg_indexes_size('{self.table}')").one()
@@ -144,6 +150,10 @@ class DuckDB(Database):
             self.con.close()
             self.con = None
 
+    def remove(self) -> None:
+        self.forget()
+        Path(self.file).unlink(missing_ok=True)
+
     def sizes(self) -> str:
         return f"file {Path(self.file).stat().st_size / 1e9:.1f} GB"
 
@@ -187,11 +197,23 @@ def cases(db: Database, span: str) -> dict[str, str]:
     return {name: sql for name, sql in out.items() if db.only in name}
 
 
+def new_file(path: str) -> str:
+    """A DuckDB file to fill, and to delete at the end: never one that is there."""
+    if Path(path).exists():
+        raise SystemExit(f"{path} exists: give --file the path of a new file, which is filled, then deleted")
+    return path
+
+
+_TOLD = []
+
+
 def drop_caches() -> bool:
     try:
         os.sync()
         Path("/proc/sys/vm/drop_caches").write_text("3")
-    except OSError:
+    except OSError as e:
+        if not _TOLD:
+            _TOLD.append(print(f"The system's file cache could not be emptied ({e.strerror}): the first times are not those of a cold disk", flush=True))
         return False
     return True
 
@@ -263,12 +285,22 @@ def main() -> None:
     p.add_argument("--keep", action="store_true")
     p.add_argument("--without-index", action="store_true", help="PostgreSQL: also before the index is made")
     args = p.parse_args()
-    db = Postgres(args.rows, args.limit) if args.on == "postgres" else DuckDB(args.rows, args.limit, args.file)
+    db = Postgres(args.rows, args.limit) if args.on == "postgres" else DuckDB(args.rows, args.limit, new_file(args.file))
     db.only, db.settings = args.only, args.set
+    try:
+        measures(db, args)
+    finally:
+        if not args.keep:
+            db.remove()
+
+
+def measures(db: Database, args: argparse.Namespace) -> None:
     start = time.perf_counter()
     db.fill()
     print(f"filled in {time.perf_counter() - start:.0f} s; each cell: the seconds of a first time, then again at once, and the lines it gave (median of {args.windows} periods)", flush=True)
-    if args.on == "postgres":
+    if args.on == "duckdb":
+        measure(db, "in the order of time", args.windows)
+    else:
         if args.without_index:
             db.drop_index()
             measure(db, "without an index", 1)
@@ -277,15 +309,7 @@ def main() -> None:
         if args.trigrams:
             print(f"\nthe trigram index on the message took {db.trigrams():.0f} s", flush=True)
             measure(db, ", ".join(["with the trigram index too", *args.set]), args.windows)
-        stopped(db, args.stop)
-        if not args.keep:
-            db.run(f"drop table {TABLE}")
-    else:
-        measure(db, "in the order of time", args.windows)
-        stopped(db, args.stop)
-        if not args.keep:
-            db.forget()
-            Path(args.file).unlink()
+    stopped(db, args.stop)
 
 
 if __name__ == "__main__":

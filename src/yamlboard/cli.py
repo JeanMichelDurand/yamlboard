@@ -189,7 +189,7 @@ def _validate(args: argparse.Namespace) -> int:
     for report in ws.reports.values():
         text = Path(report.path).read_text(encoding="utf-8")
         wrong, notes = _report_problems(report, ws.datasources, rules, broken, None if args.strict else text)  # strict refuses it, with the unknown keys
-        if "choices" in text or "run" in text:
+        if any(k in text for k in ("choices", "run", "explore")):
             notes += [said.under(f"report {report.id!r}: ", n) for n in unused(report, yaml_text.load(text))]
         refused, unclear = _not_one_query(report, ws.datasources, lists=True)
         wrong, notes = wrong + refused, notes + unclear

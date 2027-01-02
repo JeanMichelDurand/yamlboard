@@ -4,7 +4,8 @@
     uv run python tests/load/explore_support.py --rows 100000000 --on duckdb --file /data/orders.duckdb
 
 It fills made-up events of orders, in the order of time: an order has seven lines, half a day apart, and a customer some 70 orders in 100 million lines.
-Each query is measured without an index on the value, then with one on (value, time, key); on PostgreSQL the index on the time and the key is always there.
+Each query is measured without an index on the value, then with one on (value, time, key); on PostgreSQL the index on the time and the key is always there. What ``explore.py`` says of the
+caches, of ``--file`` and of what is dropped at the end holds here.
 """
 
 import argparse
@@ -12,9 +13,8 @@ import random
 import statistics
 import time
 from datetime import timedelta
-from pathlib import Path
 
-from explore import DAYS, PAGE, START, Database, DuckDB, Postgres, drop_caches
+from explore import DAYS, PAGE, START, Database, DuckDB, Postgres, drop_caches, new_file
 
 TABLE, STEPS, CUSTOMERS = "yb_explore_orders", 7, 200_000
 SOURCE = f'select "at", id, order_id, customer_id, step, result, detail from {TABLE} where "at" >= :since and "at" < :until'
@@ -101,19 +101,17 @@ def main() -> None:
     p.add_argument("--tries", type=int, default=3, help="values tried of each column")
     p.add_argument("--limit", type=float, default=60, help="seconds after which a query is stopped here")
     args = p.parse_args()
-    db = Postgres(args.rows, args.limit) if args.on == "postgres" else DuckDB(args.rows, args.limit, args.file)
+    db = Postgres(args.rows, args.limit) if args.on == "postgres" else DuckDB(args.rows, args.limit, new_file(args.file))
     db.table = TABLE
-    start = time.perf_counter()
-    fill(db)
-    print(f"filled in {time.perf_counter() - start:.0f} s; each cell: the seconds of a first time, then again at once, and the lines it gave (median of {args.tries} values)", flush=True)
-    measure(db, "no index on the value", args.tries)
-    print(f"\nthe indexes on (order_id, at, id) and (customer_id, at, id) took {index(db):.0f} s")
-    measure(db, "with an index on the value", args.tries)
-    if isinstance(db, Postgres):
-        db.run(f"drop table {TABLE}")
-    else:
-        db.forget()
-        Path(args.file).unlink()
+    try:
+        start = time.perf_counter()
+        fill(db)
+        print(f"filled in {time.perf_counter() - start:.0f} s; each cell: the seconds of a first time, then again at once, and the lines it gave (median of {args.tries} values)", flush=True)
+        measure(db, "no index on the value", args.tries)
+        print(f"\nthe indexes on (order_id, at, id) and (customer_id, at, id) took {index(db):.0f} s")
+        measure(db, "with an index on the value", args.tries)
+    finally:
+        db.remove()
 
 
 if __name__ == "__main__":
