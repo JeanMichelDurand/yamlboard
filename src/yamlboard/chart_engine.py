@@ -56,6 +56,30 @@ def click_hint(drawn: bool, share: bool = False, over: bool = False) -> str:
     return tr("Click a bar, a slice, a line or a legend entry to filter the report on it.")
 
 
+NAMED = "yb:named"  # the session's: the split values each chart last named, with their colours
+
+
+def named(where: str, df: Any, kind: Any, report: Any, x: str, measures: Any, color: str | None, x_grain: Any, color_grain: Any,
+          colors: Any = None) -> dict[str, str] | None:
+    """``charts.largest`` for the chart at ``where`` on the page: those it named before stay while they are shown, so that a colour
+    does not pass from one to another as the period changes."""
+    import streamlit as st
+
+    from yamlboard import charts
+
+    kept, about = st.session_state.setdefault(NAMED, {}), (where, report.id, color, theme_side())
+    found = charts.largest(df, kind, report, x, charts._measures(measures), color, x_grain, color_grain, colors, kept.get(about))
+    if found:
+        kept[about] = found
+    return found
+
+
+def theme_side() -> str:
+    from yamlboard import theme
+
+    return theme.mode()
+
+
 def cell_key(name: str) -> str | None:
     """The key of a chart that a page may draw twice: Streamlit refuses two Plotly charts that are the same and have
     none. Vega-Lite needs none, and a chart without one keeps its height (``show``)."""
@@ -191,4 +215,4 @@ def _around() -> tuple[Any, ...]:
     """What a chart is made from besides its arguments: the reader's language and the colours of the side they see."""
     from yamlboard import theme
 
-    return language(), theme.series(), theme.line(), theme.ink(), theme.soft()
+    return language(), theme.series(), theme.line(), theme.ink(), theme.soft(), theme.others()

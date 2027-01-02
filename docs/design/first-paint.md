@@ -1,6 +1,6 @@
 # The charts on screen first, and a first visit within a second
 
-Status: measured and designed on 2027-01-02, for yamlboard 1.18. Patches 1 to 4 and 6 are built, and Plotly's charts are kept; the figures of this page are those of the trials.
+Status: measured and designed on 2027-01-02, for yamlboard 1.18. All the patches are built, and Plotly's charts are kept; the figures of this page are those of the trials.
 
 The target, from the click to the last chart **on screen**: under 200 ms for 95 openings in 100 when the data is ready, never
 more than a second.
@@ -93,7 +93,7 @@ with Vega-Lite, are not tried.
    5.6:1 on the dark one. Lines are thinner and drawn below the coloured ones.
 3. **A line says so**: "8 of 100 series named, the largest". Every name is in the tooltip, and in the *Table*.
 4. **A colour set by the report or the reader wins** a place among the eight.
-5. **The reader picks others** by typing a name, in *This chart's settings*.
+5. **The reader picks others** by typing a name, in *This chart's settings*. Not built: today, by giving the value a colour.
 
 It applies to a split chart of one measure; a pie, and several measures, need their own rule.
 

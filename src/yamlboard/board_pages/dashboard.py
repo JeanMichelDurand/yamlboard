@@ -1333,12 +1333,14 @@ def draw_result(p: Pending, future: Future) -> dict[str, dict[str, str]] | None:
     dim, values = charts.legend(df, plan.kind, report, x.field, color and color.field, x.grain, color and color.grain,
                            plan.shown)
     mine = plan.colors.get(dim or charts.SERIES)
-    hues = charts.palette(report, dim, values, mine)
+    named = chart_engine.named(f"dashboard:{p.dashboard}:c{p.key}", df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain,
+                               color and color.grain, mine)
+    hues = charts.few_hues(report, dim, values, named, mine) if named else charts.palette(report, dim, values, mine)
     over = charts.over_palette(report, plan.shown[1:], hues.values(),
                                plan.colors.get(charts.MEASURE)) if plan.kept else {}
     offer_table(p, len(df), lambda: chart_table.numbers(df, report, rows + columns, plan.shown, plan.kind, plan.fmt), dashboards.chart_title(plan, report))
     chart_engine.show(df, plan.kind, report, x.field, plan.shown, color and color.field, x.grain,
-                      color and color.grain, mine, fmt=plan.fmt, measure_colors=over,
+                      color and color.grain, mine, fmt=plan.fmt, measure_colors=over, named=named,
                       legend_width=p.width, height=p.height,
                       key=chart_engine.cell_key(f"dashboard:{p.dashboard}:c{p.key}:chart"))
     for note in said:

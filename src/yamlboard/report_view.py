@@ -1102,15 +1102,19 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
         dim, values = (charts.legend(chart_df, as_kind, report, x.field, color and color.field, x.grain,
                                      color and color.grain, shown) if charted else (None, []))
         drawn = charts.marks(as_kind, shown, fmt, color and color.field) if charted else {}
+        hued = st.session_state.get(f"{rid}:colors", {}).get(dim)
+        named = chart_engine.named(rid, chart_df, as_kind, report, x.field, shown, color and color.field, x.grain, color and color.grain,
+                                   hued) if charted else None
+        drawn_hues = charts.few_hues(report, dim, values, named, hued) if named else charts.palette(report, dim, values, hued)
         over_hues = charts.over_palette(  # of the measures drawn over a split one
-            report, shown[1:], charts.palette(report, dim, values, st.session_state.get(f"{rid}:colors", {}).get(dim)).values(),
+            report, shown[1:], drawn_hues.values(),
             st.session_state.get(f"{rid}:colors", {}).get(charts.MEASURE)) if kept and charted else {}
         groups = len(df)
         table = charts.split_table(df, totals, report, rows[0].field, columns[0].field, chosen, columns[0].grain) if kept else df
 
         def chart_tools(slot: Any) -> pd.DataFrame:
             with slot.popover(ui.icon("palette", tr("Colours")), help=tr("Colours"), type="tertiary", key=f"{rid}:colors_open"):
-                color_picker(dim, values)
+                color_picker(dim, values, drawn_hues)
                 if over_hues:
                     st.divider()
                     color_picker(charts.MEASURE, list(over_hues), over_hues)
@@ -1182,7 +1186,7 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
                     selectable = (chart_engine.reports_clicks(as_kind) and bool(clickable)
                                   and all(fields[f].filterable for f in clickable))
                     chart_engine.show(chart_df, as_kind, report, x.field, shown, split and split.field, x.grain,
-                                      color and color.grain, mine, fmt=fmt, key=chart_key, measure_colors=over_hues,
+                                      color and color.grain, mine, fmt=fmt, key=chart_key, measure_colors=over_hues, named=named,
                                       on_pick=pick if selectable else None,
                                       height=FOCUS_CHART_HEIGHT if focus else "content")
                     if selectable:

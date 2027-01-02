@@ -847,6 +847,17 @@ def series() -> list[str]:
     return current().series(mode())
 
 
+OTHERS = "#8C8C8C"  # the series of a chart that its legend does not name: 3.4:1 on the light page, 5.6:1 on the dark one
+
+
+def others() -> str:
+    """The grey of a chart's unnamed series, which reads on this reader's page (3:1): on a theme's own background, the nearest to
+    ``OTHERS`` that does."""
+    page = current().page(mode())["background"]
+    greys = sorted((f"#{v:02X}{v:02X}{v:02X}" for v in range(0, 256, 4)), key=lambda c: math.dist(_rgb(c), _rgb(OTHERS)))
+    return next(c for c in (OTHERS, *greys) if contrast(c, page) >= 3)  # there is one: black or white reads at 4.5 on any
+
+
 __all__ = [
     "DARK",
     "FAMILIES",
