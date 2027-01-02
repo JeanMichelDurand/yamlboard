@@ -3378,6 +3378,25 @@
           "exclusiveMinimum": 0,
           "title": "Max Rows",
           "type": "integer"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VersionDef"
+            },
+            {
+              "pattern": "^\\s*([Oo][Ff][Ff]|[Ff][Aa][Ll][Ss][Ee]|[Nn][Oo])\\s*$",
+              "type": "string"
+            },
+            {
+              "const": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "A small query whose answer changes when the rows of this source do, on its datasource. Added to the datasource's `version`, never in place of it; `off`: neither. Not with `request`"
         }
       },
       "required": [
@@ -4684,7 +4703,7 @@
         }
       ],
       "default": null,
-      "description": "A small query whose answer changes when the report's data does, looked at every few seconds: a result is reused only while the answer is the same, and for `cache` at most. Added to the datasource's `version`, never in place of it; `off`: neither. Not with `sources`"
+      "description": "A small query whose answer changes when the report's data does, looked at every few seconds: a result is reused only while the answer is the same, and for `cache` at most. Added to the datasource's `version`, never in place of it; `off`: neither. With `sources`, each source has its own, and only `off` is written here"
     },
     "run": {
       "$ref": "#/$defs/RunWhen",

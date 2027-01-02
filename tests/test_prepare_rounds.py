@@ -37,7 +37,7 @@ class Board:
 
 
 def page(name, url="a"):
-    return Opening(name, SimpleNamespace(id=name, datasource=f"source {url}")), url
+    return Opening(name, SimpleNamespace(id=name, datasource=f"source {url}", sources={})), url
 
 
 @pytest.fixture
@@ -229,6 +229,58 @@ def test_a_page_that_fails_does_not_make_the_others_read_a_new_day_at_once(world
     world.board.day = 3
     world.later()
     assert world.rounds.turn() == 1 and world.board.took() == [("bad", 1)], "the next day waits anew"
+
+
+def test_a_version_lost_while_a_day_waits(world):
+    """The database is stopped around midnight: what the day was to wait for is over, and it waits anew when the version is back."""
+    world.rounds.show([page("one")])
+    world.rounds.turn()
+    [line] = world.rounds._lines.values()
+    world.later()
+    world.board.took()
+    world.board.day = 2
+    assert world.rounds.turn() == 0 and line.holds == 60 + 25
+    world.board.version["a"] = None
+    world.later(30)
+    assert world.rounds.turn() == 0 and line.holds is None
+    world.later(86400)
+    world.board.version["a"], world.board.day = 1, 3
+    assert world.rounds.turn() == 0 and line.holds == world.clock[0] + 25 and world.board.took() == []
+
+
+@pytest.mark.parametrize("trouble", ["unknown", "the look fails", "the read fails", "waits", "none"])
+def test_no_thread_turns_without_a_rest(trouble, monkeypatch):
+    """Whatever happens while a new day is waited for, and once that wait is over: with the threads, on a clock that jumps past it."""
+    monkeypatch.setattr(prepare, "REST", 0.0)  # the rest after a round is not what is tried here
+    now, looks = [0.0], []
+    b = Board()
+
+    def look(url, wait, real=b.look):
+        looks.append(url)
+        if trouble == "the look fails" and b.day == 2:
+            raise ValueError
+        return real(url, wait)
+
+    b.look = look
+    rounds = Rounds(b, clock=lambda: now[0], spread=lambda: 1000 if trouble == "waits" else 0.001)
+    rounds.show([page("one")])
+    until = time.monotonic() + 10
+    while not rounds.figures()["source a"][0]:
+        assert time.monotonic() < until
+        time.sleep(0.01)
+    if trouble == "the read fails":
+        b.on_read = lambda page: 1 / 0
+    b.day = 2
+    for _ in range(3):  # a call each time, as a version that moves does
+        now[0] += 60
+        rounds.wake()
+        time.sleep(0.1)
+        if trouble == "unknown":
+            b.version["a"] = None
+    looks.clear()
+    time.sleep(0.6)
+    rounds.show([])  # its thread ends
+    assert len(looks) <= 6, f"{len(looks)} looks in 0.6 seconds"
 
 
 def test_what_is_ready_is_what_is_still_there(world, monkeypatch):

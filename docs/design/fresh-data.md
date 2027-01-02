@@ -228,7 +228,13 @@ There is no "start page" setting today: a board opens on the reader's last repor
 - **yamlboard lite and the dev app** accept the keys and do nothing with them. Lite has no cache and no version to ask.
 - **A deployed copy**: the keys come with the folder. A new copy with the same version query keeps the number, and the results of the reports that did not change.
 - **Joined reports**: the rows loaded into DuckDB are kept under the numbers of their sources, in place of the time slot of `sources.engine_at`.
-  Until patch 5 below, a joined report is cached by time, whatever its sources say.
+  - **The results made from them end with them.** One made nine minutes after the rows were loaded is as old as the rows, not new.
+  - **A source without a version** (an API, or `version: off`) changes unseen. So the whole is kept for the board's duration at most, "now" is not held, the page
+    does not say that no newer data is there, and it is not prepared. The versions of the other sources still count: a change of one loads all again.
+  - All the sources are loaded again when one changes, as they are one load. Keeping the others would save queries, and need their rows twice in memory.
+  - The rows of an older version are let go, 10 seconds after their last use. All the loads together keep their limit of 300 MB, which was there before.
+  - The age of the data is the oldest `data_at`. A day counts from its first instant.
+  - Read ahead, a report that joins takes its turn on each of its databases at once, and holds none while it waits: one that hangs stops only those who read it.
 - **DuckDB files** run one statement at a time: a look waits behind a long query, and that wait is not counted in its 5 seconds.
 
 ## Tests

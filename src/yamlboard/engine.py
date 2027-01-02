@@ -31,7 +31,18 @@ from yamlboard import logs, metrics, refs, running, snippets, times, xlsx, yaml_
 from yamlboard.dialects import DIALECTS, Dialect, TimescaleDB, as_offered, for_name
 from yamlboard.i18n import tr
 from yamlboard.names import DRIVER_ALIASES, DRIVERS
-from yamlboard.query import READER_BIND, SEARCH_BIND, EveryRow, Statement, ZonedColumn, probe, resolve_columns
+from yamlboard.query import (
+    READER_BIND,
+    SEARCH_BIND,
+    EveryRow,
+    Joined,
+    Place,
+    SourceQuery,
+    Statement,
+    ZonedColumn,
+    probe,
+    resolve_columns,
+)
 from yamlboard.rest import LEFT_OUT, ApiSource, SetupError, held, hide
 from yamlboard.said import Said, found_in, hushed, reasons, under
 from yamlboard.schema import (
@@ -299,14 +310,34 @@ def in_memory(url: str) -> bool:
     return parsed.get_backend_name() == "duckdb" and parsed.database in (None, "", ":memory:")
 
 
-def _watched(report: Report, url: str) -> str:
-    """``url`` with the versions the report's results depend on: its datasource's and its own. The same ``url`` when there is none."""
-    own = report.version
-    if own is NO_VERSION:
+def _watched(report: Report, url: str, source: str | None = None) -> str:
+    """``url`` with the versions that the rows read there depend on: its datasource's, and the report's own or its ``source``'s. The same
+    ``url`` when there is none."""
+    s = report.sources[source] if source else report
+    if NO_VERSION in (own := s.version, report.version):
         return url
     found = [v for v in (getattr(url, "version", None),
-                         own and VersionQuery(f"{report.datasource}/{report.id}", own.sql, own.every)) if v]
+                         own and VersionQuery("/".join(filter(None, (s.datasource, report.id, source))), own.sql, own.every)) if v]
     return LimitedUrl(url, getattr(url, "timeout", None), watched=tuple(found), zone=report.time_zone) if found else url
+
+
+def urls_of(where: Place | Mapping[str, str | ApiSource]) -> tuple[str | ApiSource | None, ...]:
+    """Each thing read there: a report's datasource (``Workspace.url``, ``query.place``), or those of its ``sources``."""
+    if isinstance(where, str):
+        return (where,)
+    if isinstance(where, Joined):
+        return tuple(s.url if isinstance(s, SourceQuery) else s.source for s in where.sources)
+    return tuple(where.values())
+
+
+def watched_by(where: Place | Mapping[str, str | ApiSource]) -> tuple[tuple[str, VersionQuery], ...]:
+    """Every version that what is read there depends on, each with where it is asked."""
+    return tuple(dict.fromkeys((url, v) for url in urls_of(where) for v in getattr(url, "watched", ())))
+
+
+def all_watched(where: Place | Mapping[str, str | ApiSource]) -> bool:
+    """Whether everything read there has a version: one that changes unseen goes by time, and the whole with it."""
+    return all(getattr(url, "watched", ()) for url in urls_of(where))
 
 
 def load_datasources(path: str | Path) -> dict[str, str | ApiSource]:
@@ -1146,7 +1177,8 @@ def source_urls(report: Report, datasources: Mapping[str, str | ApiSource]) -> d
             raise ValueError(Said(f"source {name!r}: the datasource {s.datasource!r} is " + (
                 "an API: write a `request`, not `sql`" if s.request is None else "a database: write `sql`, not a `request`"),
                 ("sources", name)))
-    return {name: datasources[s.datasource] for name, s in report.sources.items()}
+    urls = {name: datasources[s.datasource] for name, s in report.sources.items()}
+    return {name: _watched(report, url, name) if isinstance(url, str) else url for name, url in urls.items()}
 
 
 def refusal(report: Report, datasources: Mapping[str, str | ApiSource]) -> str | None:
@@ -1255,4 +1287,4 @@ class Workspace:
         own, limit = getattr(url, "version", None), getattr(url, "timeout", None)
         if own:
             return LimitedUrl(url, limit, watched=(own,), zone=report.time_zone)
-        return LimitedUrl(url, limit, brief=True) if getattr(self.url(report), "watched", ()) else url
+        return LimitedUrl(url, limit, brief=True) if watched_by(self.url(report)) else url

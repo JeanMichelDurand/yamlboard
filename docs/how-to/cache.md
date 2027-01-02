@@ -73,6 +73,26 @@ version:
 **It is added to the datasource's: a change of either one counts.** So `stock` is read again after a new batch, and at every load of the warehouse
 too. There is no way to keep only the report's own: `version: off` takes it out of both.
 
+**In a report that [joins several datasources](join-datasources.md), each source has its own**, beside its datasource's:
+
+```yaml
+sources:
+  sales:
+    datasource: warehouse        # its `version` in datasources.yml counts here
+    sql: select region, amount from sales
+  stock:
+    datasource: shop
+    sql: select region, units from stock
+    version:
+      sql: select max(batch) as batch from stock
+```
+
+- All the sources are loaded again when the version of one of them changes.
+- **Give a version to every source.** What a source without one reads could change unseen, so the whole report is then kept for the board's `--cache-ttl` at
+  most, 10 minutes by default, whatever its `cache` says. An API has no version. `version: off` on a source takes it out of its datasource's; on the report, it takes out all of them.
+- The page says the age of the oldest data, when each source gives its `data_at`.
+- The rows stay in the board's memory for as long as they are used: 300 MB at most for all of these reports, beside the 64 MB of the results.
+
 ### Which query to write
 
 | The query | What it sees |
@@ -177,8 +197,8 @@ Then a page opens with no query, but for its drawing. The list is best kept shor
 - The log says after each round how many pages are ready: those whose results are all still there.
 - Each replica prepares for itself. In the [run log](run-log.md) these queries are marked `prepared=yes`, and the [metrics](metrics.md) count the rounds that left a page not ready.
 
-**Not prepared yet**: a report that uses a [reader's values](../concepts/row-level-security.md), one that joins several datasources, one with `cache: off`, one with a
-required parameter that has no default, unless the chart of the dashboard gives it. `yamlboard validate` names them. It refuses
+**Not prepared yet**: a report that uses a [reader's values](../concepts/row-level-security.md), one that joins several datasources when a source has no version, one with `cache: off`, one with a
+required parameter that has no default, or whose dates its own rules refuse, unless the dashboard gives other dates. `yamlboard validate` names them. It refuses
 a name that is not in the folder, and a page with no version at all.
 
 yamlboard 1.17 and older refuse a `board.yml` that has `prepare`: update every board first.
@@ -196,7 +216,9 @@ ahead of its readers goes on, whoever leaves.
 What a reader [searches in a long list](search-a-long-list.md) is kept in the same way:
 
 - A list on the report's datasource follows the report's versions. So the version must change when the table of the list does, or the `cache` must be short.
-- A list on another datasource follows the `version` of that one. If it has none, it is kept by time, for the board's 10 minutes at most.
+- A list on another datasource follows the `version` of that one. If it has none, it is kept by time, for the board's `--cache-ttl` at most, 10 minutes by default.
+- What is searched shares the 64 MB of the [results kept under a version](#pages-ready-before-anybody-opens-them). It is small: about 2 KB for a search that finds 21 choices. But tens of
+  thousands of different searches can push a prepared page out.
 
 ### What it costs
 
@@ -208,7 +230,7 @@ What a reader [searches in a long list](search-a-long-list.md) is kept in the sa
   BigQuery or Databricks was not tried.
 - The looks are not in the run log. They are in the [metrics](metrics.md).
 
-Not yet: a report that [joins several datasources](join-datasources.md) and an API are kept by time. An open page does not change by itself: the
+Not yet: an API has no version, and is kept by time. An open page does not change by itself: the
 next click shows the new data, or the auto-refresh timer, which then runs the queries only if the data changed.
 
 **Update every board before you write `version` in `datasources.yml`**: yamlboard 1.17 and older refuse the file.

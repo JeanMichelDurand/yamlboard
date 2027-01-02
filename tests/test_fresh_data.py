@@ -274,10 +274,10 @@ def test_a_reports_version_is_added_to_its_datasources(data, looks):
     assert watched(data) == [("default", 1), ("default/sales", 10)]
     data.fetch()
     looks.pass_()
-    numbers = data.fetch().attrs["versions"]
+    [numbers] = data.fetch().attrs["versions"]
     data.write("insert into stock values (1)")
     looks.pass_(11)
-    after = data.fetch().attrs["versions"]
+    [after] = data.fetch().attrs["versions"]
     assert after[0] == numbers[0] and after[1] > numbers[1]
     data.load(5)
     looks.pass_(11)
@@ -453,7 +453,7 @@ def test_validate_refuses_a_wrong_version(data, capsys, version, said, where):
     assert said in capsys.readouterr().err
 
 
-def test_validate_refuses_a_version_with_sources_and_warns_in_memory(data, capsys):
+def test_validate_refuses_a_version_beside_sources_and_warns_in_memory(data, capsys):
     data.report("joined", version={"sql": "select 1 as v"}, sources={"s": {"datasource": "default", "sql": "select 1 as n"}})
     assert cli.main(["validate", str(data.root)]) == 1
     assert "a report with `sources` has none of its own" in capsys.readouterr().err

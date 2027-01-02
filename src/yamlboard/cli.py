@@ -284,22 +284,26 @@ def _version_problems(report: Report, datasources: Mapping[str, Any], text: str 
     written = given.get("version") if isinstance(given, dict) else None
     if written is not None and version_of(written) is None:
         notes.append(Said(f"{whose}: version: not used: write `sql:` under it, the query that says the version of the data", ("version",)))
-    if report.sources or report.version is NO_VERSION:
+    if report.version is NO_VERSION:
         return
-    url = datasources[report.datasource]
-    if own := report.version or None:
+    read = [(f"{'.'.join((*at, ''))}", at, s.version, datasources[s.datasource], s.sql) for at, s in (
+        [(("sources", name), s) for name, s in report.sources.items()] or [((), report)])]  # each thing read: where it is written, its version, its SQL
+    for where, at, own, url, _ in read:
+        if not own or own is NO_VERSION:
+            continue
         dialect = url_dialect(url)
         if in_memory(url):
-            notes.append(Said(f"{whose}: version: {IN_MEMORY}", ("version",)))
+            notes.append(Said(f"{whose}: {where}version: {IN_MEMORY}", (*at, "version")))
         if why := one_statement.problem(own.sql, dialect.name if dialect else None):
-            (wrong if why.certain else notes).append(Said(f"{whose}: version.sql: {why}", ("version", "sql"), bare=str(why)))
-    if own or getattr(url, "version", None):
-        for what, sql, at in (("sql", report.sql, ("sql",)), *(
-                (f"the sql of the choices of {f.name!r}", f.choices.sql, (*report.place_of(f), "choices", "sql"))
-                for f in report.fields if f.choices and f.choices.sql and not choices.apart(report, f))):
-            if reads_clock(sql):
-                notes.append(Said(f"{whose}: {what} reads the clock, so its result changes with no new data: a `cache` longer than that is too long",
-                                  at))
+            (wrong if why.certain else notes).append(Said(f"{whose}: {where}version.sql: {why}", (*at, "version", "sql"), bare=str(why)))
+    versioned = [(f"{where}sql", sql, (*at, "sql")) for where, at, own, url, sql in read if own is not NO_VERSION and (own or getattr(url, "version", None))]
+    if versioned and report.sources:
+        versioned.append(("sql", report.sql, ("sql",)))
+    if versioned:
+        versioned += [(f"the sql of the choices of {f.name!r}", f.choices.sql, (*report.place_of(f), "choices", "sql"))
+                      for f in report.fields if f.choices and f.choices.sql and not choices.apart(report, f)]
+    notes += [Said(f"{whose}: {what} reads the clock, so its result changes with no new data: a `cache` longer than that is too long", at)
+              for what, sql, at in versioned if sql and reads_clock(sql)]
 
 
 IN_MEMORY = "on a DuckDB in memory it can read files, not tables: each connection is a database of its own"
@@ -337,8 +341,10 @@ def _ask_versions(ws: Workspace, out: Output) -> list[Problem]:
         if version := getattr(url, "version", None):
             asked[url, version.sql] = file, f"datasource {name!r}: version", (name, "version", "sql")
     for report in ws.reports.values():
-        if report.version not in (None, NO_VERSION) and not report.sources:
-            asked.setdefault((ws.datasources[report.datasource], report.version.sql), (report.path, f"report {report.id!r}: version", ("version", "sql")))
+        for at, s in [(("sources", name), s) for name, s in report.sources.items()] or [((), report)]:
+            if s.version and NO_VERSION not in (s.version, report.version):
+                asked.setdefault((ws.datasources[s.datasource], s.version.sql), (
+                    report.path, f"report {report.id!r}: {'.'.join((*at, 'version'))}", (*at, "version", "sql")))
     errors: list[Problem] = []
     for (url, sql), (where, what, at) in asked.items():
         start = time.perf_counter()

@@ -528,6 +528,15 @@ def checked(read: float | None, data_at: date | datetime | None, until: float | 
     return tr("{read}, no newer data at {time}", read=first, time=said(datetime.fromtimestamp(until, tz)))
 
 
+def oldest(ages: Iterable[date | datetime], zone: str | None = None) -> date | datetime:
+    """Of the ages that data says of itself, days and instants: a day counts from its first instant."""
+    def began(at: date | datetime) -> datetime:
+        at = at if isinstance(at, datetime) else day_start(at, zone)
+        return at if at.tzinfo else at.replace(tzinfo=timezone.utc)
+
+    return min(ages, key=began)
+
+
 _TICK = timedelta(microseconds=1)  # what the last instant of a period is before the next one
 
 

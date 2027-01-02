@@ -4,6 +4,7 @@ import json
 import os
 import re
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -45,7 +46,7 @@ def started(tmp_path):
     """``start(every)``: a board on a file of data, its address, its port for calls and the data."""
     running = []
 
-    def start(every, slow="", reports=("one",)):
+    def start(every, slow="", reports=("one",), more=lambda root: None):
         data = Data(tmp_path / "sales.parquet")
         data.load()
         root = tmp_path / "reports"
@@ -59,6 +60,7 @@ def started(tmp_path):
                 "result_columns": [{"name": "region", "groupable_rows": True}, {"name": "amount", "type": "integer", "measures": ["max"]}]}))
         (root / "dashboards" / "d.json").write_text(json.dumps({"yamlboard_dashboard": 1, "name": "D", "grid": {"columns": 4, "height": 200},
                                                                 "cells": [{"report": r} for r in reports]}))
+        more(root)
         port, hints, log = free(), free(), tmp_path / "board.log"
         with log.open("w") as out:
             app = subprocess.Popen(
@@ -124,6 +126,52 @@ def test_after_a_call_a_reload_shows_the_new_figures(started, page):
         time.sleep(0.3)
         page.reload()
     assert figures(page) == {"2"}
+
+
+def test_a_joined_report_is_ready_with_the_new_data_of_one_of_its_databases(started, page, tmp_path):
+    """Two databases, read ahead when one changes: the page that opens then shows the new rows, with no load of its own."""
+    stock = tmp_path / "stock.sqlite"
+
+    def units(n):
+        with sqlite3.connect(stock) as con:
+            con.execute("create table if not exists stock (region text, units integer)")
+            con.execute("delete from stock")
+            con.executemany("insert into stock values (?, ?)", [("North", n), ("South", n)])
+
+    def joined(root):
+        units(100)
+        here = yaml.safe_load((root / "datasources.yml").read_text())
+        (root / "datasources.yml").write_text(yaml.safe_dump(here | {"shop": {"url": f"sqlite:///{stock}"}}))
+        (root / "both.yml").write_text(yaml.safe_dump({
+            "id": "both", "title": "Both", "sql": "select s.region, s.amount + t.units as total from s join t using (region)", "cache": "1d",
+            "sources": {"s": {"datasource": "default", "sql": f"select region, amount from '{tmp_path / 'sales.parquet'}'"},
+                        "t": {"datasource": "shop", "sql": "select region, units from stock", "version": {
+                            "sql": "select sum(units) as n from stock", "every": "1h"}}},
+            "view": {"rows": ["region"], "measures": [{"field": "total", "aggregation": "max"}], "chart": "kpi"},
+            "result_columns": [{"name": "region", "groupable_rows": True}, {"name": "total", "type": "integer", "measures": ["max"]}]}))
+        (root / "board.yml").write_text("prepare: {reports: [both]}\n")
+
+    def runs():
+        text = "".join(p.read_text() for p in (tmp_path / "logs").glob("yamlboard.log*"))
+        return [line for line in text.splitlines() if re.search(r" run [0-9a-f-]{36} on ", line)], text.count("1 of 1 ready on default + shop")
+
+    def ready(n):
+        until = time.monotonic() + 90
+        while runs()[1] < n:
+            assert time.monotonic() < until
+            time.sleep(0.2)
+
+    url, call, _ = started("1h", more=joined)
+    ready(1)
+    for n, change, shown in ((1, None, "101"), (2, lambda: units(200), "201")):
+        if change:
+            change()
+            call()
+            ready(n)
+        before = len(runs()[0])
+        page.goto(f"{url}/?report=both")
+        assert figures(page) == {shown}
+        assert len(runs()[0]) == before and all("prepared=yes" in line for line in runs()[0])
 
 
 def test_the_charts_of_a_dashboard_agree_while_data_loads(started, page):

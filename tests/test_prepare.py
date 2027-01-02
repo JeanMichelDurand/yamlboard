@@ -17,7 +17,7 @@ from streamlit.testing.v1 import AppTest
 import yamlboard
 from tests.conftest import db_url
 from tests.test_fresh_data import VERSION, Data
-from yamlboard import board, cli, dashboards, dialects, logs, metrics, prepare, results, times, versions
+from yamlboard import board, cli, dashboards, dialects, logs, metrics, names, prepare, results, times, versions
 from yamlboard.engine import TimeLimit, Workspace, engine_for
 from yamlboard.region import Prepare
 from yamlboard.version_query import look_failure
@@ -112,9 +112,10 @@ reader:
 
 def test_a_chart_that_gives_the_parameters_itself_is_prepared(folder, capsys, monkeypatch):
     """The report's own page opens on dates that its rule refuses; the dashboard's dates are right."""
-    folder.report("old", sql="select region, amount from sales where date '2026-01-15' between :since and :until", cache="1d", parameters=[
-        {"name": "since", "type": "date"}, {"name": "until", "type": "date"}], ranges=[{"start": "since", "end": "until"}],
-        rules=[{"param": "until", "rule": "max", "value": "2026-01-31"}])
+    old = {"sql": "select region, amount from sales where date '2026-01-15' between :since and :until", "cache": "1d", "parameters": [
+        {"name": "since", "type": "date"}, {"name": "until", "type": "date"}], "ranges": [{"start": "since", "end": "until"}],
+        "rules": [{"param": "until", "rule": "max", "value": "2026-01-31"}]}
+    folder.report("old", **old)
     dates = {"period": "custom", "start": "2026-01-01", "end": "2026-01-31"}
     dashboard(folder, "D", "old", settings=dates)
     board_yml(folder, prepare={"dashboards": ["D"], "reports": ["old"]})
@@ -125,6 +126,10 @@ def test_a_chart_that_gives_the_parameters_itself_is_prepared(folder, capsys, mo
     assert [(one.page, one.dashboard is not None) for one, _ in pages] == [("D", True)]
     dashboard(folder, "D", "old", {"report": "old", "settings": {"period": "last_month"}}, settings=dates)
     assert "dashboards: 'D': report 'old' is not prepared" in validate(folder, capsys)[1], "one chart of the two"
+    dashboard(folder, "D", {"report": "old", "settings": dates}, variables=[{"field": "region", "values": []}])
+    folder.report("old", **{**old, "result_columns": [{"name": "region", "filterable": True, "groupable": True}, {"name": "amount", "type": "integer"}]})
+    found = validate(folder, capsys)[1]
+    assert "the values of its filter on 'region' are not prepared, from report 'old'" in found and "report 'old' is not prepared" not in found, found
 
 
 @pytest.mark.parametrize("size", ["0", "-5", "abc", "1.5", "64MB", "9999999", "²"])
@@ -133,14 +138,26 @@ def test_a_wrong_memory_is_the_default_when_no_command_checked_it(monkeypatch, s
     said = []
     monkeypatch.setenv("YAMLBOARD_RESULTS_MB", size)
     monkeypatch.setattr(logs.logging.getLogger(logs.LOGGER), "handle", lambda r: said.append(r.getMessage()))
-    assert board._results_mb() == 64 and len(said) == 1 and "64 is used" in said[0]
+    board._say_memory.cache_clear()
+    for _ in range(2):  # a page of each of two readers
+        board.settle()
+    board._say_memory.cache_clear()
+    assert names.megabytes(size) is None and len(said) == 1 and "64 is used" in said[0]
+    assert names.megabytes(" 128 ") == 128 and names.megabytes("") is None
 
 
-def test_a_joined_report_is_not_prepared_yet(folder, capsys):
-    folder.report("joined", sql="select * from s", sources={"s": {"datasource": "default", "sql": "select region, amount from sales"}})
+def test_a_joined_report_is_prepared_when_each_source_has_a_version(folder, capsys):
+    source = {"datasource": "default", "sql": "select region, amount from sales"}
+    folder.report("joined", sql="select * from s", cache="1d", sources={"s": source})
     board_yml(folder, prepare={"reports": ["joined"]})
     code, found = validate(folder, capsys)
-    assert code == 0 and "prepare: reports: 'joined': not prepared: it joins several datasources" in found
+    assert code == 0 and "prepare" not in found
+    folder.report("joined", sql="select s.* from s join t using (region)", cache="1d", sources={"s": source, "t": {**source, "version": "off"}})
+    code, found = validate(folder, capsys)
+    assert code == 0 and "prepare: reports: 'joined': not prepared: its source 't' has no `version`" in found, found
+    folder.report("joined", sql="select * from s", cache="1d", sources={"s": {**source, "version": "off"}})
+    code, found = validate(folder, capsys)
+    assert code == 1 and "prepare: reports: 'joined': it has no `version`" in found
 
 
 # --- ready means ready ----------------------------------------------------------------------------------------------------
@@ -257,6 +274,10 @@ REPORTS = {
                                                    "label": "name", "search": {"name": "anywhere"}}} if c["name"] == "team" else c for c in COLUMNS]},
     "small": {"datasource": "lite", "sql": "select 'T1' as team, 3 as n", "view": {"rows": ["team"]}, "result_columns": [
         {"name": "team", "groupable": True}, {"name": "n", "type": "integer"}], "translations": {"fr": {"title": "Petit"}}},
+    "joined": {"view": {"rows": ["team"], "filters": [{"field": "team", "op": "in", "values": ["T1"]}]}, "sql": "select e.team, e.n + s.n as n from e join s using (team)",
+               "result_columns": [{"name": "team", "groupable": True, "filterable": True}, {"name": "n", "type": "integer", "measures": ["sum"]}],
+               "parameters": RANGE["parameters"], "ranges": RANGE["ranges"], "sources": {
+                   "e": {"datasource": "default", "sql": RANGE["sql"]}, "s": {"datasource": "lite", "sql": "select 'T1' as team, 3 as n"}}},
     "words": {"view": {"rows": ["team"]}, "translations": {"fr": {"title": "Mots", "fields": {"team": {"label": "Equipe"}}}}}}
 BOARDS = {
     "D": {"cells": [{"report": r} for r in REPORTS if r not in ("links", "small")] + [
@@ -506,7 +527,6 @@ def test_the_memory_of_the_results_is_a_number_of_megabytes(folder, monkeypatch,
     monkeypatch.setattr(cli, "_call", lambda cmd, env: 0)
     if fine:
         assert cli.main(["run", str(folder.root)]) == 0
-        assert board._results_mb() == int(size or 64)
     else:
         with pytest.raises(SystemExit, match="a number of megabytes"):
             cli.main(["run", str(folder.root)])
