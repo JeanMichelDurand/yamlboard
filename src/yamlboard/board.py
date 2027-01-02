@@ -1459,12 +1459,17 @@ def _numbers_by_source(place: q.Place, numbers: Mapping[Any, int]) -> list[list[
 
 def _result_key(by_time: Callable[..., Any], place: q.Place, *args: Any) -> str | None:
     """What names a result in ``KEPT``, whoever asks for it: a reader, or the board ahead of them."""
-    return results.key(by_time.__name__, _where(place), *args, times.today(_zone(place)), time.gmtime()[:3])  # SQL can read the day
+    return results.key(by_time.__name__, _where(place), *args, *_day(place))
+
+
+def _day(place: q.Place) -> tuple[Any, ...]:
+    """Today, for the page and for a database in UTC: SQL can read either."""
+    return times.today(_zone(place)), time.gmtime()[:3]
 
 
 def _under(place: q.Place, numbers: Mapping[Any, int], seconds: int, after: int, from_ready: bool = False) -> q.Place:
     """``place`` as a result under these versions asks for it: a joined report's rows are loaded under them as well."""
-    return place if isinstance(place, str) else replace(place, under=q.Under(tuple(numbers.items()), seconds, after, from_ready))
+    return place if isinstance(place, str) else replace(place, under=q.Under(tuple(numbers.items()), seconds, after, from_ready, _day(place)))
 
 
 def _age(made: Any) -> float:

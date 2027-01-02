@@ -201,7 +201,7 @@ def test_a_page_that_began_before_keeps_nothing_under_its_version(data, looks, l
     data.load(100)
     looks.pass_()
     data.read()
-    sources.engine_at(q.Joined(place.sources, under=q.Under(old, 86400, time.time_ns())))
+    sources.engine_at(board._under(place, dict(old), 86400, time.time_ns()))
     [late] = [x for x in sources._LOADS.values() if x.numbers == dict(old)]
     assert late.until - time.time() <= SERVES
 
@@ -642,3 +642,26 @@ def test_on_request_the_figures_stay_when_the_columns_loaded_the_rows(data, look
     clock.later(20)
     with pytest.raises(NotRun):
         read(only=True)
+
+
+@pytest.mark.parametrize(("on_request", "version"), [(True, True), (True, False), (False, True)])  # by time, a slot ends with the day
+def test_a_new_day_loads_the_rows_again(data, looks, loads, clock, monkeypatch, on_request, version):  # noqa: F811
+    """A source's SQL can read the day, as the statement over them can: nothing changed, and yesterday's rows are not today's."""
+    data.both(**({} if version else {"t": {}}))
+    if not version:
+        (data.root / "datasources.yml").write_text(yaml.safe_dump({"default": {"url": f"duckdb:///{data.file}"}, "shop": {"url": f"sqlite:///{data.stock_file}"}}))
+    known(data, looks, loads)
+    ws = Workspace.open(data.root)
+
+    def read():
+        report, ask = ws.reports["sales"], Ask("sales", "a", {}, {}, only=False) if on_request else None
+        return board.fetch(data.place(), SQL.format(JOIN), {}, report.cache, ask)
+    sources.forget()
+    board.KEPT.clear()
+    board.st.cache_data.clear()
+    read()
+    assert sorted(loads) == ["s", "t"]
+    clock.later(15)
+    monkeypatch.setattr(board.time, "gmtime", lambda: (2000, 1, 1))
+    read()
+    assert sorted(loads) == ["s", "s", "t", "t"]
