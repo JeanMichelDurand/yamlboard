@@ -187,7 +187,8 @@ Then a page opens with no query, but for its drawing. The list is best kept shor
 - **A new day reads the pages again**, with no new data, as a report can say "today". On a board whose `time_zone` is not UTC, that is twice a day: at midnight there, and at
   midnight UTC, which is the database's day. Each replica waits up to a minute, by chance, so that they do not all ask at once.
 - **A page that fails** is read again a minute later, then after 2, 4, 8 and 16 minutes, then every half hour, and at once when its data changes.
-- **The readers go first.** The board runs one query at a time on each datasource, and waits for those of the readers, 10 seconds at most for each.
+- **The readers go first.** The board runs one query at a time on each datasource, and waits for those of the readers, 10 seconds at most for each. A report that joins several databases takes
+  them all at once: if one of them hangs then, the pages of the others wait until its `timeout`.
 - **It ends.** When new data comes while it reads, it finishes its list, then reads once more what is out of date. It starts again a minute later at the soonest. Data that changes
   every few seconds would keep your database busy all the time: give it a longer `every`.
 - Set a [`timeout`](query-timeout.md): a query that never ends would stop the preparing of its datasource.

@@ -1295,24 +1295,60 @@ def _databases(place: Where) -> frozenset[bytes]:
 
 
 class _Turns:
-    """One query read ahead at a time on a database, also when a report joins several. Nothing is held while waiting: a database that
-    hangs stops nobody who does not read it."""
+    """One query read ahead at a time on a database, also when a report joins several: it takes them all at once, and holds none while it
+    waits. Who asked first goes first. One that has to wait for another database is passed by those who need not, ``PASSED`` times; then they
+    wait for it, unless a database it waits for has been held for ``PATIENT`` seconds: one that hangs must not stop another one's pages.
+    But a report that has its turn and hangs on one of its databases holds the others until that one's time limit."""
+
+    PASSED, PATIENT = 3, 10.0
 
     def __init__(self) -> None:
-        self._changed, self._taken = threading.Condition(), set[bytes]()
+        self._changed = threading.Condition()
+        self._taken: dict[bytes, float] = {}  # and since when
+        self._waiting: list[_Turn] = []  # the first who asked first
+
+    def _first(self, turn: _Turn) -> bool:
+        """Whether it goes now."""
+        if not self._taken.keys().isdisjoint(turn.where):
+            return False
+        now = time.monotonic()
+        for before in self._waiting:
+            if before is turn:
+                return True
+            if turn.where.isdisjoint(before.where):
+                continue
+            held = [now - since for where, since in self._taken.items() if where in before.where]
+            if not held or (before.passed >= self.PASSED and max(held) < self.PATIENT):
+                return False
+        return True
 
     @contextlib.contextmanager
     def on(self, place: q.Place) -> Iterator[None]:
-        where = _databases(place)
+        turn = _Turn(_databases(place))
         with self._changed:
-            self._changed.wait_for(lambda: self._taken.isdisjoint(where))
-            self._taken |= where
+            self._waiting.append(turn)
+            try:
+                while not self._first(turn):
+                    self._changed.wait(1)  # and not only when told: a database becomes one that hangs by the time alone
+                for before in self._waiting[:self._waiting.index(turn)]:
+                    before.passed += not turn.where.isdisjoint(before.where)
+                self._taken |= dict.fromkeys(turn.where, time.monotonic())
+            finally:
+                self._waiting.remove(turn)
+                self._changed.notify_all()
         try:
             yield
         finally:
             with self._changed:
-                self._taken -= where
+                for where in turn.where:
+                    del self._taken[where]
                 self._changed.notify_all()
+
+
+@dataclass(eq=False)
+class _Turn:
+    where: frozenset[bytes]
+    passed: int = 0  # by who asked later
 
 
 READERS, AHEAD = _Readers(), _Turns()
@@ -1422,7 +1458,7 @@ def _under(place: q.Place, numbers: Mapping[Any, int], seconds: int, after: int)
 
 def _age(made: Any) -> float:
     """How old the rows are that a result was made from: a joined report's are loaded once for many."""
-    return max(0.0, time.time() - made.attrs["read_at"]) if isinstance(made, pd.DataFrame) else 0.0
+    return max(0.0, time.time() - made.attrs.get("read_at", time.time())) if isinstance(made, pd.DataFrame) else 0.0
 
 
 def _reused(fn: Callable[..., T], by_time: Callable[..., T], place: q.Place, own: int | None, *args: Any) -> T:

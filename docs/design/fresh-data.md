@@ -234,7 +234,9 @@ There is no "start page" setting today: a board opens on the reader's last repor
   - All the sources are loaded again when one changes, as they are one load. Keeping the others would save queries, and need their rows twice in memory.
   - The rows of an older version are let go, 10 seconds after their last use. All the loads together keep their limit of 300 MB, which was there before.
   - The age of the data is the oldest `data_at`. A day counts from its first instant.
-  - Read ahead, a report that joins takes its turn on each of its databases at once, and holds none while it waits: one that hangs stops only those who read it.
+  - Read ahead, a report that joins takes its turn on each of its databases at once, and holds none while it waits. Who asked first goes first, but a
+    report that waits for one database lets three pages of the others pass, then goes next; not if that database has been busy for 10 seconds, as one that hangs must not stop
+    the others. Once it has its turn and one of them hangs, it does hold the others, until that one's time limit.
 - **DuckDB files** run one statement at a time: a look waits behind a long query, and that wait is not counted in its 5 seconds.
 
 ## Tests
