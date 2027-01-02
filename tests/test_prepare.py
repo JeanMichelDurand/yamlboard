@@ -1,6 +1,7 @@
 """The pages read ahead of their readers: ``prepare`` in ``board.yml`` (docs/design/fresh-data.md)."""
 
 import json
+import pickle
 import shutil
 import sqlite3
 import threading
@@ -14,9 +15,10 @@ import yaml
 from streamlit.testing.v1 import AppTest
 
 import yamlboard
-from tests.test_fresh_data import Data
+from tests.conftest import db_url
+from tests.test_fresh_data import VERSION, Data
 from yamlboard import board, cli, dashboards, dialects, logs, metrics, prepare, results, times, versions
-from yamlboard.engine import Workspace
+from yamlboard.engine import TimeLimit, Workspace, engine_for
 from yamlboard.region import Prepare
 from yamlboard.version_query import look_failure
 
@@ -53,6 +55,9 @@ def test_a_list_that_can_be_prepared(folder, capsys):
     dashboard(folder, "D", "sales")
     board_yml(folder, prepare={"dashboards": ["D"], "reports": ["sales"]})
     code, said = validate(folder, capsys)
+    assert code == 0 and said.count("without a `cache`") == 2 and "prepare: dashboards: 'D': report 'sales': without" in said
+    folder.datasource(version=VERSION, cache="1d")
+    code, said = validate(folder, capsys)
     assert code == 0 and "prepare" not in said
 
 
@@ -84,6 +89,8 @@ def test_the_folder_tells_two_dashboards_of_one_name(folder, capsys):
 
 
 @pytest.mark.parametrize(("more", "why"), [
+    ({"parameters": [{"name": "team", "required": True}], "sql": "select region, amount from sales where region = :team"},
+     "it shows nothing before a reader fills in its parameters (team is required)"),
     ({"cache": "off"}, "its `cache` is off"), ({"version": "off"}, "it has no `version`"),
     ({"sql": "select region, amount from sales where region in (:reader_regions)"}, "it binds a reader's values")])
 def test_validate_warns_of_a_chart_that_is_not_prepared(folder, capsys, more, why):
@@ -328,6 +335,53 @@ def test_what_is_read_ahead_lets_the_readers_go_first(folder, looks, monkeypatch
         assert time.monotonic() - start >= 0.2
 
 
+def test_a_result_that_is_not_kept_is_not_ready(folder, looks, monkeypatch):
+    """Too large for the store, or pushed out by the next ones; then past the report's `cache`."""
+    clock = [0.0]
+    monkeypatch.setattr(board, "KEPT", results.Results(10**6, clock=lambda: clock[0]))
+    ws = Workspace.open(folder.root)
+    one, place = prepare.Opening("sales", ws.reports["sales"]), ws.url(ws.reports["sales"])
+    board.versions_now(place)
+    looks.turn()
+    read = lambda: board.read_ahead(one, place, board.versions_now(place))
+    there = read()
+    assert there() == ""
+    clock[0] = 601
+    assert there() == results.OLD
+    again = read()
+    assert again() == there() == "", "it is the same question"
+    size = board.KEPT._used
+    monkeypatch.setattr(board, "KEPT", results.Results(size))
+    there = read()
+    assert there() == ""
+    board.KEPT.get("another", {"x": 1}, 60, 0, lambda: "x" * (size // 2))
+    assert there() == results.ROOM
+    assert read()() == there() == ""
+    board.KEPT._moved({v: k.number + 1 for v, k in board.versions_now(place).items()})
+    assert there() == results.OLD, "its version is over, whatever happened to it before"
+    monkeypatch.setattr(board, "KEPT", results.Results(10))
+    assert read()() == results.ROOM
+
+
+def test_a_card_whose_period_before_fails_is_not_ready(every_kind, looks, monkeypatch):
+    """The page shows it without the change; read ahead, it is read again."""
+    ws = Workspace.open(every_kind)
+    one, place = prepare.Opening("cards", ws.reports["cards"]), ws.url(ws.reports["cards"])
+    board.versions_now(place)
+    looks.turn()
+    asked, real = [], board.run
+
+    def second(engine, stmt):
+        asked.append(1)
+        if len(asked) == 2:
+            raise TimeLimit(1)
+        return real(engine, stmt)
+
+    monkeypatch.setattr(board, "run", second)
+    with pytest.raises(TimeLimit):
+        board.read_ahead(one, place, board.versions_now(place))
+
+
 # --- on the board ---------------------------------------------------------------------------------------------------------
 
 
@@ -417,6 +471,17 @@ def test_the_metrics_count_the_rounds_by_datasource(monkeypatch):
     assert 'yamlboard_prepare_rounds_total{datasource="default",outcome="not_ready"} 2' in said
 
 
+@pytest.mark.parametrize(("size", "fine"), [("128", True), ("", True), ("0", False), ("64MB", False), ("-1", False)])
+def test_the_memory_of_the_results_is_a_number_of_megabytes(folder, monkeypatch, size, fine):
+    monkeypatch.setenv("YAMLBOARD_RESULTS_MB", size)
+    monkeypatch.setattr(cli, "_call", lambda cmd, env: 0)
+    if fine:
+        assert cli.main(["run", str(folder.root)]) == 0
+    else:
+        with pytest.raises(SystemExit, match="a number of megabytes"):
+            cli.main(["run", str(folder.root)])
+
+
 def test_the_command_starts_it_before_anybody_opens_a_page(folder, monkeypatch):
     seen = {}
     monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(cmd=cmd, env=env) or 0)
@@ -429,3 +494,49 @@ def test_the_command_starts_it_before_anybody_opens_a_page(folder, monkeypatch):
     monkeypatch.setenv("YAMLBOARD_PREPARE", "1")
     assert cli.main(["run", str(folder.root)]) == 0
     assert "YAMLBOARD_PREPARE" not in seen["env"], "from the folder, whatever the shell says"
+
+
+# --- on a server ----------------------------------------------------------------------------------------------------------
+
+ON_A_SERVER = pytest.mark.parametrize("name", [pytest.param(n, marks=pytest.mark.db(n)) for n in ("postgres", "mariadb")])
+
+
+@ON_A_SERVER
+def test_new_data_on_a_server_is_read_and_its_page_asks_nothing(name, folder, started, asked):
+    url = db_url(name)
+
+    def write(*statements):
+        with engine_for(url).connect() as con:
+            for s in statements:
+                con.exec_driver_sql(s)
+            con.commit()
+
+    write("drop table if exists yb_prepare", "create table yb_prepare (region varchar(20), amount integer)", "insert into yb_prepare values ('North', 1)")
+    try:
+        folder.datasource(url=url, cache="1d", timeout="10s", version={"sql": "select count(*) as n, sum(amount) as total from yb_prepare", "every": "1s"})
+        folder.report("sales", sql="select region, amount from yb_prepare")
+        board_yml(folder, prepare={"reports": ["sales"]})
+        started()
+        until(lambda: board.PREPARING and board.PREPARING.figures() == {"default": (1, 0)})
+        assert asked and not what_they_ask("report", ["sales"], asked)
+        write("insert into yb_prepare values ('South', 41)")
+        until(lambda: board.PREPARING.figures() == {"default": (2, 0)})
+        assert asked and not what_they_ask("report", ["sales"], asked)
+        kept = [pickle.loads(x.data) for x in board.KEPT._kept.values()]
+        assert [int(df["count"].sum()) for df in kept if "count" in df] == [2], "the new rows, and the old ones are gone"
+    finally:
+        write("drop table yb_prepare")
+
+
+@ON_A_SERVER
+def test_a_query_that_hangs_ends_with_its_timeout_and_stops_no_other_datasource(name, folder, started, asked):
+    sleep = "pg_sleep(20)::text" if name == "postgres" else "sleep(20)"
+    (folder.root / "datasources.yml").write_text(yaml.safe_dump({
+        "default": {"url": f"duckdb:///{folder.file}", "version": VERSION},
+        "server": {"url": db_url(name), "timeout": "3s", "version": {"sql": "select 1 as v", "every": "1s"}}}))
+    folder.report("waits", datasource="server", sql=f"select {sleep} as region, 1 as amount")
+    board_yml(folder, prepare={"reports": ["waits", "sales"]})
+    started()
+    until(lambda: board.PREPARING and board.PREPARING.figures().get("default") == (1, 0))
+    assert board.PREPARING.figures()["server"] == (0, 0), "it still waits"
+    until(lambda: board.PREPARING.figures()["server"][1] >= 1)

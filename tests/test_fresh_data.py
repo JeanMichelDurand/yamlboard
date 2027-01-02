@@ -50,7 +50,7 @@ class Data:
                    f"insert into loads values ({self.loads}, '2026-12-30 14:30:00')")
 
     def datasource(self, **more):
-        (self.root / "datasources.yml").write_text(yaml.safe_dump({"default": {"url": f"duckdb:///{self.file}", **more}}))
+        (self.root / "datasources.yml").write_text(yaml.safe_dump({"default": {"url": f"duckdb:///{self.file}"} | more}))
 
     def report(self, rid, **more):
         (self.root / f"{rid}.yml").write_text(yaml.safe_dump({

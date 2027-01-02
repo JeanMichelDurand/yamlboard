@@ -53,6 +53,7 @@ from yamlboard.names import (
     OWN_THEME,
     PREPARE_VAR,
     PROPOSE_VAR,
+    RESULTS_VAR,
     RULED_VAR,
     THEME_FILES,
     THEME_VAR,
@@ -1098,6 +1099,8 @@ def _theme_given(env: dict[str, str], extra: list[str]) -> set[str]:
 def _clock_and_cache(env: dict[str, str], args: argparse.Namespace) -> None:
     if args.cache_ttl is not None:
         env["YAMLBOARD_CACHE_TTL"] = str(args.cache_ttl)
+    if (size := env.get(RESULTS_VAR, "").strip()) and not re.fullmatch(r"[1-9][0-9]{0,5}", size):
+        raise SystemExit(f"yamlboard: {RESULTS_VAR}={size!r}: a number of megabytes, from 1")
     if args.max_rows is not None:
         env[MAX_ROWS_VAR] = str(args.max_rows)
     if args.today is not None:

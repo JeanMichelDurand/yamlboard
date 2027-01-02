@@ -67,7 +67,7 @@ from yamlboard.engine import (
     run,
 )
 from yamlboard.i18n import known, language, later, mark, tr, trn
-from yamlboard.names import RULED_VAR
+from yamlboard.names import RESULTS_VAR, RULED_VAR
 from yamlboard.plain_text import without_links
 from yamlboard.schema import CACHE_TTL, CHANNELS_FILE, Report, ReportError, shared_sources
 from yamlboard.source import Source
@@ -1199,7 +1199,7 @@ def import_folder() -> None:
 MAX_CACHE_TTL = 86400
 # Of the results kept under a version. One of 60 rows of a text, a time and a number is 3 kB as it is kept, one of 10,000 rows, the
 # most of a chart, 309 kB (measured 2027-01-02, pandas on Python 3.13): this is some 200 of the largest.
-RESULTS_BYTES = 64 * 2**20
+RESULTS_MB = 64  # of memory, unless $YAMLBOARD_RESULTS_MB says another (``cli`` checks it)
 CLICKED = "yb:refresh:clicked"  # in the session: when the button last did (ns)
 LOOKED = "yb:versions"  # in the session: the versions of the data this run of the page has read, so that its charts agree
 STANDS = "yb:now"  # in the session: what stands for now on this run of the page, by the versions (``stands_at``)
@@ -1303,7 +1303,7 @@ def _fetch(place: q.Place, sql: str, binds: dict[str, Any], slot: tuple[int, int
 
 
 VERSIONS = versions.shared(look_failure)
-KEPT = results.Results(RESULTS_BYTES)
+KEPT = results.Results(int(os.environ.get(RESULTS_VAR, "").strip() or RESULTS_MB) * 2**20)
 
 
 def _versions(place: q.Place, ttl: int) -> dict[Any, versions.Known] | None:
@@ -1430,16 +1430,23 @@ class _Ahead:
     """What ``prepare`` reads with, under the versions ``known``: for no reader and in no session. The results are kept where
     ``_reused`` finds them. They are in the run log, as prepared; the audit trail has them when a reader gets them."""
 
-    errors = DB_ERRORS
+    errors = ()  # a page shows a KPI card without the period before when that one fails; here it is not ready
 
     def __init__(self, known: Mapping[Any, versions.Known], own: int | None) -> None:
         self._numbers, self._own = {v: k.number for v, k in known.items()}, own
+        self._keys: list[str | None] = []
 
     def _keep(self, by_time: Callable[..., T], place: q.Place, make: Callable[[], T], *args: Any) -> T:
         READERS.first(place, AFTER_READERS)
-        if (key := _result_key(by_time, place, *args)) is None:
+        self._keys.append(key := _result_key(by_time, place, *args))
+        if key is None:
             return make()
         return KEPT.get(key, self._numbers, cache_ttl(own=self._own), 0, make, getattr(place, "timeout", None))
+
+    def lost(self) -> str:
+        """Why a page would not find now all that was read: ``Results.lost``."""
+        why = [results.OLD if key is None else KEPT.lost(key, self._numbers, cache_ttl(own=self._own)) for key in self._keys]
+        return results.ROOM if results.ROOM in why else next(filter(None, why), "")
 
     def dialect(self, place: q.Place) -> Dialect:
         return dialect_at(place)
@@ -1457,11 +1464,13 @@ def versions_now(place: q.Place, wait: float = 0) -> dict[Any, versions.Known] |
     return _looked(place, {}, (0, wait) if wait else (0,))
 
 
-def read_ahead(one: prepare.Opening, place: q.Place, known: Mapping[Any, versions.Known]) -> None:
-    """Read what a page asks when it opens, and keep it under the versions ``known``, read before."""
+def read_ahead(one: prepare.Opening, place: q.Place, known: Mapping[Any, versions.Known]) -> Callable[[], str]:
+    """Read what a page asks when it opens, and keep it under the versions ``known``, read before. What tells later why it is not all
+    there any more (``_Ahead.lost``)."""
     about = {"view": "Dashboard", "dashboard": one.dashboard.label} if one.dashboard else {"view": settings.opens_on(one.report)}
     with logs.context(report=one.report.id, **about, prepared="yes"), times.holding(_stands(place, known)):
-        prepare.read(one, place, _Ahead(known, one.report.cache))
+        prepare.read(one, place, ahead := _Ahead(known, one.report.cache))
+    return ahead.lost
 
 
 class _Prepared:
@@ -1473,11 +1482,11 @@ class _Prepared:
     def look(self, url: q.Place, wait: bool) -> prepare.Now | None:
         """``wait``: a few seconds for a first look. Each is a use of the version: it is looked at though nobody reads."""
         known = versions_now(url, LIMIT if wait else 0)
-        return known and prepare.Now((*(k.number for k in known.values()), times.today(url.zone), time.gmtime()[:3]), known)
+        return known and prepare.Now(tuple(k.number for k in known.values()), known, (times.today(url.zone), time.gmtime()[:3]))
 
-    def read(self, one: prepare.Opening, url: q.Place, known: Any) -> None:
+    def read(self, one: prepare.Opening, url: q.Place, known: Any) -> Callable[[], str]:
         with i18n.spoken(i18n.ENGLISH):  # no browser says another
-            read_ahead(one, url, known)
+            return read_ahead(one, url, known)
 
 
 def pages_to_prepare(before: Any) -> tuple[Any, list[tuple[prepare.Opening, q.Place]]] | None:

@@ -12,7 +12,8 @@
   where a call with a token makes the board ask for the version at once. It carries no data. See `docs/how-to/cache.md`.
 - **Chosen pages ready before anybody opens them.** `prepare` in `board.yml` lists dashboards and reports that the board reads when it starts and as soon as
   new data is there. They then open with no query. The readers' queries go first. Not yet for reports that use a reader's values or join several
-  datasources. In the run log, `prepared=yes` marks these queries, and the usage pack does not count them as readings. See `docs/how-to/cache.md`.
+  datasources. In the run log, `prepared=yes` marks these queries, and the usage pack does not count them as readings.
+  `YAMLBOARD_RESULTS_MB` sets the memory of the results kept under a version, 64 by default. See `docs/how-to/cache.md`.
 
 ## 1.17.0 (2027-01-02)
 

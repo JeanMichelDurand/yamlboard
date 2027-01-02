@@ -28,6 +28,8 @@ from yamlboard.engine import SourceError, TimeLimit, abandoned_when
 
 log = logging.getLogger(logs.LOGGER)
 Numbers = Mapping[Any, int]  # of each version a result depends on
+ROOM, OLD = "room", "old"  # why a result is not there (``Results.lost``)
+_PUSHED = 10_000  # keys
 
 
 @dataclass
@@ -85,6 +87,7 @@ class Results:
         self._size, self._clock = size, clock
         self._kept: OrderedDict[str, _Kept] = OrderedDict()
         self._runs: dict[tuple[str, tuple[int, ...]], _Run] = {}
+        self._pushed: OrderedDict[str, None] = OrderedDict()  # the keys of those that had no room, the last ones
         self._latest: dict[Any, int] = {}  # the last number known of each version
         self._used = 0
         self._lock = threading.Lock()
@@ -144,23 +147,43 @@ class Results:
                 self._drop(k)
 
     def _keep(self, key: str, new: _Kept) -> None:
-        if any(n < self._latest.get(v, 0) for v, n in new.numbers.items()) or len(new.data) > self._size:
-            return  # its version was dropped while it ran, or it would push out all the others
+        if any(n < self._latest.get(v, 0) for v, n in new.numbers.items()):
+            return  # its version was dropped while it ran
+        if len(new.data) > self._size:  # it would push out all the others
+            self._push(key)
+            return
         if (old := self._kept.get(key)) and old.asked > new.asked:
             return
         self._drop(key)
+        self._pushed.pop(key, None)
         self._kept[key] = new
         self._used += len(new.data)
         while self._used > self._size:
-            self._drop(next(iter(self._kept)))
+            self._push(next(iter(self._kept)))
+
+    def _push(self, key: str) -> None:
+        self._drop(key)
+        self._pushed[key] = None
+        if len(self._pushed) > _PUSHED:
+            self._pushed.popitem(last=False)
 
     def _drop(self, key: str) -> None:
         if old := self._kept.pop(key, None):
             self._used -= len(old.data)
 
+    def lost(self, key: str, numbers: Numbers, seconds: float) -> str:
+        """Why ``get`` would not find this result now: ``""``, it would; ``ROOM``, there was none for it; ``OLD``, its time or its version
+        is over, or nobody made it."""
+        with self._lock:
+            found = self._kept.get(key)
+            if found and found.numbers == numbers and self._clock() - found.began < seconds:
+                return ""
+            return ROOM if not found and key in self._pushed else OLD
+
     def clear(self) -> None:
         with self._lock:
             self._kept.clear()
+            self._pushed.clear()
             self._latest.clear()
             self._used = 0
 

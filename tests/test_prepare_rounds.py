@@ -1,5 +1,6 @@
 """When the pages are read ahead: the rounds of ``prepare`` (docs/design/fresh-data.md)."""
 
+import itertools
 import threading
 import time
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ class Board:
 
     def __init__(self):
         self.version, self.read_, self.waited, self.on_read = {"a": 1, "b": 1}, [], 0, lambda page: None
+        self.day, self.gone = 1, {}  # by page: why it is not in the store any more
 
     def where(self, url):
         return url
@@ -22,11 +24,12 @@ class Board:
     def look(self, url, wait):
         self.waited += wait
         v = self.version[url]
-        return v and Now(v, v)
+        return v and Now(v, v, self.day)
 
     def read(self, one, url, known):
         self.read_.append((one.page, known))
         self.on_read(one.page)
+        return lambda: self.gone.get(one.page, "")
 
     def took(self):
         out, self.read_ = self.read_, []
@@ -41,7 +44,7 @@ def page(name, url="a"):
 def world():
     clock = [0.0]
     b = Board()
-    made = Rounds(b, threads=False, clock=lambda: clock[0])
+    made = Rounds(b, threads=False, clock=lambda: clock[0], spread=lambda: 25)
     return SimpleNamespace(board=b, rounds=made, clock=clock, later=lambda s=REST: clock.__setitem__(0, clock[0] + s))
 
 
@@ -86,10 +89,9 @@ def test_a_page_that_fails_leaves_the_others_and_is_counted(world, monkeypatch):
     world.board.on_read = fails
     world.rounds.show([page("one"), page("two")])
     world.rounds.turn()
-    assert world.board.took() == [("one", 1), ("two", 1)], "not asked twice for the same data"
-    world.later()
-    assert world.rounds.turn() == 0, "nor until the data changes"
+    assert world.board.took() == [("one", 1), ("two", 1)]
     world.board.version["a"] = 2
+    world.later()
     world.rounds.turn()
     assert world.rounds.figures() == {"source a": (2, 2)}
     assert said == ["prepare: one: report one is not ready: ValueError"], "once, without the text of the error"
@@ -153,3 +155,79 @@ def test_a_datasource_that_hangs_does_not_stop_the_others_and_a_change_wakes_the
     rounds.show([page("one", "b")])
     until(lambda: b.read_.count(("one", 2)) == 2)
     rounds.show([])
+
+
+def test_a_page_that_failed_once_is_read_again_at_the_next_round(world):
+    failing = [True]
+
+    def once(page):
+        if page == "one" and failing:
+            failing.pop()
+            raise TimeoutError
+
+    world.board.on_read = once
+    world.rounds.show([page("one"), page("two"), page("three")])
+    world.rounds.turn()
+    world.board.took()
+    world.later()
+    assert world.rounds.turn() == 1 and world.board.took() == [("one", 1)], "the others are there"
+    assert world.rounds.figures() == {"source a": (2, 1)}
+    world.later()
+    assert world.rounds.turn() == 0
+
+
+def test_a_page_that_always_fails_is_read_less_and_less_often(world, monkeypatch):
+    said = []
+    monkeypatch.setattr(prepare.log, "warning", lambda text, *values: said.append(text % values))
+    world.board.on_read = lambda page: {}[page]
+    world.rounds.show([page("one")])
+    at = []
+    for minute in range(24 * 60):
+        if world.rounds.turn():
+            at.append(minute)
+        world.later(60)
+    assert at[:7] == [0, 1, 3, 7, 15, 31, 61] and {b - a for a, b in itertools.pairwise(at[5:])} == {30}
+    assert len(at) < 55 and len(said) == 1
+
+
+def test_a_new_day_waits_a_little_and_new_data_does_not(world):
+    """So that the replicas do not all ask at midnight."""
+    world.rounds.show([page("one")])
+    assert world.rounds.turn() == 1, "a board that starts does not wait"
+    world.later()
+    world.board.took()
+    world.board.day = 2
+    assert world.rounds.turn() == 0
+    world.later(24)
+    assert world.rounds.turn() == 0
+    world.later(1)
+    assert world.rounds.turn() == 1 and world.board.took() == [("one", 1)]
+    world.later()
+    world.board.day = 3
+    assert world.rounds.turn() == 0
+    world.board.version["a"] = 2
+    assert world.rounds.turn() == 1
+    world.later()
+    assert world.rounds.turn() == 0
+
+
+def test_what_is_ready_is_what_is_still_there(world, monkeypatch):
+    lines, said = [], []
+    monkeypatch.setattr(prepare.log, "info", lambda text, *values: lines.append(text % values))
+    monkeypatch.setattr(prepare.log, "warning", lambda text, *values: said.append(text % values))
+    world.rounds.show([page("one"), page("two"), page("three")])
+    world.board.gone = {"one": "old"}
+    world.rounds.turn()
+    assert "2 of 3 ready on source a, 3 read" in lines[0] and not said and world.rounds.figures() == {"source a": (1, 1)}
+    world.board.gone = {"one": "room", "two": "room"}
+    for version in (2, 3):
+        world.later()
+        world.board.version["a"] = version
+        world.rounds.turn()
+    assert "1 of 3 ready" in lines[1] and len(said) == 1 and "YAMLBOARD_RESULTS_MB" in said[0]
+
+
+def test_a_day_is_spread_over_a_minute_by_chance():
+    rounds = Rounds(Board(), threads=False)
+    found = {rounds._spread() for _ in range(50)}
+    assert len(found) > 40 and min(found) >= 0 and max(found) <= 60

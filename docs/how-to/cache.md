@@ -144,7 +144,8 @@ write `--hints 0.0.0.0:9465`:
 - With several replicas, a call reaches one. The others see the change at their next look: call each of them, or keep `every` short.
 
 Accepted and refused calls are in the log, one line a second at most for each, with the address they came from and never the token that was sent. The
-[metrics](metrics.md) count them. One address has 4 calls at once at most, of 16 in all. Behind a proxy, all the calls come from the proxy's address.
+[metrics](metrics.md) count them. One address has 4 calls at once at most, of 16 in all. Behind a proxy, all the
+calls come from the proxy's address, so these 4 are for all the jobs together.
 
 ### Pages ready before anybody opens them
 
@@ -160,17 +161,23 @@ prepare:
 It reads these pages when it starts, when their version changes, and when a file of the reports folder changes: the dashboards first, each list in its order.
 Then a page opens with no query, but for its drawing. The list is best kept short: these are the pages that people open first, not all of them.
 
-- **Write a longer `cache`** on these reports or on their datasource. Without one, a prepared page is ready for 10 minutes only, as any result.
+- **Write a longer `cache`** on these reports or on their datasource. Without one, a prepared page is ready for 10 minutes only, as any result: `yamlboard validate` warns of it.
 - What is ready is the page **as it opens**: its own parameters and filters. A filter that a reader changes, a saved view or a link with filters runs its query, as before.
-- A page with a period such as *Last hour* is ready for [10 minutes](#periods-that-end-now) after the new data. After midnight, the pages are read again, as a report can say "today".
+- A page with a period such as *Last hour* is ready for [10 minutes](#periods-that-end-now) after the new data.
+- **A new day reads the pages again**, with no new data, as a report can say "today". On a board whose `time_zone` is not UTC, that is twice a day: at midnight there, and at
+  midnight UTC, which is the database's day. Each replica waits up to a minute, by chance, so that they do not all ask at once.
+- **A page that fails** is read again a minute later, then after 2, 4, 8 and 16 minutes, then every half hour, and at once when its data changes.
 - **The readers go first.** The board runs one query at a time on each datasource, and waits for those of the readers, 10 seconds at most for each.
 - **It ends.** When new data comes while it reads, it finishes its list, then reads once more what is out of date. It starts again a minute later at the soonest. Data that changes
   every few seconds would keep your database busy all the time: give it a longer `every`.
 - Set a [`timeout`](query-timeout.md): a query that never ends would stop the preparing of its datasource.
-- The results take 64 MB at most in all. Past that, those that were used the longest ago are dropped, the prepared ones too.
+- The results kept under a version take 64 MB of memory at most in all. Past that, those that were used the longest ago are dropped, the prepared ones too, and the log says it.
+  `YAMLBOARD_RESULTS_MB=256` in the board's environment gives them more.
+- The log says after each round how many pages are ready: those whose results are all still there.
 - Each replica prepares for itself. In the [run log](run-log.md) these queries are marked `prepared=yes`, and the [metrics](metrics.md) count the rounds that left a page not ready.
 
-**Not prepared yet**: a report that uses a [reader's values](../concepts/row-level-security.md), one that joins several datasources, one with `cache: off`. `yamlboard validate` names them. It refuses
+**Not prepared yet**: a report that uses a [reader's values](../concepts/row-level-security.md), one that joins several datasources, one with `cache: off`, one with a
+required parameter that has no default. `yamlboard validate` names them. It refuses
 a name that is not in the folder, and a page with no version at all.
 
 yamlboard 1.17 and older refuse a `board.yml` that has `prepare`: update every board first.

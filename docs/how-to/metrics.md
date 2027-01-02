@@ -25,7 +25,7 @@ curl http://127.0.0.1:9464/metrics
 | `yamlboard_version_looks_total` | counter | `version`, `outcome` | Looks at a [version of the data](cache.md#read-again-when-the-data-changes), `ok` or `error`. `version` is the datasource's name, or `datasource/report` for a report's own |
 | `yamlboard_version_known` | gauge | `version` | 0 when no recent look says the version, as the query fails or nobody reads its reports |
 | `yamlboard_hints_total` | counter | `outcome` | With [`--hints`](cache.md#let-the-job-that-loads-the-data-call): calls that were `accepted`, `refused` for their token, or `invalid`, anything else that came |
-| `yamlboard_prepare_rounds_total` | counter | `datasource`, `outcome` | With [`prepare`](cache.md#pages-ready-before-anybody-opens-them): rounds that ended with every page ready (`ok`), or with one that is not (`not_ready`) |
+| `yamlboard_prepare_rounds_total` | counter | `datasource`, `outcome` | With [`prepare`](cache.md#pages-ready-before-anybody-opens-them): rounds that ended with every page ready (`ok`), or with one that is not (`not_ready`): it failed, or its results are not in memory any more |
 | `yamlboard_active_sessions` | gauge | | Browser tabs connected to this board |
 | `yamlboard_copy_info` | gauge | `commit` | On a [deployed copy](deploy.md), once a page was opened. Always 1: which commit the board shows |
 | `yamlboard_copy_up_to_date` | gauge | | The same: 0 when the storage does not answer, or holds a copy the board did not take |
