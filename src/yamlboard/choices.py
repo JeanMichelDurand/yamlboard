@@ -15,8 +15,10 @@ from dataclasses import replace
 from functools import lru_cache
 from typing import Any
 
+from yamlboard import one_statement
 from yamlboard import query as q
 from yamlboard.dialects import Dialect
+from yamlboard.i18n import tr
 from yamlboard.schema import ChoicesDef, FieldDef, FieldType, Match, Parameter, Report
 
 Item = Parameter | FieldDef  # what has the choices
@@ -56,6 +58,17 @@ def listing(report: Report, item: Item) -> Report:
             include={"id", "title", "datasource", "sql", "first_day", "time_zone", "fields"}))
 
 
+@lru_cache(maxsize=256)
+def _unsafe(sql: str, database: str) -> bool:
+    return (why := one_statement.problem(sql, database)) is not None and why.certain
+
+
+def check(listed: Report, dialect: Dialect) -> None:
+    """``query.NotAllowed`` for a list whose SQL is certain not to be one query: a page never sends it, validated or not."""
+    if _unsafe(listed.sql, dialect.name):
+        raise q.NotAllowed(tr("This list is not read: its SQL is not one query."))
+
+
 def bound(listed: Report, reader: Mapping[str, Sequence[Any]] | None) -> dict[str, Any]:
     """What binds the list's reader values, and only those; ``query.NotAllowed`` when one is not given."""
     return q.coerce_parameters(listed, {}, {n: v for n, v in (reader or {}).items() if n in listed.reader_values})
@@ -63,11 +76,12 @@ def bound(listed: Report, reader: Mapping[str, Sequence[Any]] | None) -> dict[st
 
 def narrowing(item: Item, params: Mapping[str, Any], filters: Iterable[q.Filter] = ()) -> list[q.Filter]:
     """What is chosen already, as filters on the list's columns: a parameter's value, a field's filters. What is not chosen
-    narrows nothing."""
+    narrows nothing, nor does a filter on a part of a text or on a range: the column need not be shown, and it would be learnt
+    letter by letter."""
     out = []
     for column, name in item.choices.narrowed_by.items():
         if isinstance(item, FieldDef):
-            out += [replace(f, field=column) for f in filters if f.field == name]
+            out += [replace(f, field=column) for f in filters if f.field == name and f.op == "in"]
         elif (value := params.get(name)) not in (None, ""):
             out.append(q.Filter(column, "in", (value,)))
     return out

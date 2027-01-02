@@ -701,7 +701,7 @@
             "type": "string"
           },
           "default": {},
-          "description": "Columns of the list, each with what narrows it once chosen: another parameter for a parameter's choices, another filterable field for a field's. `{area: area}`",
+          "description": "Columns of the list, each with what narrows it once chosen: another parameter for a parameter's choices, another filterable field for a field's. `{area: area}`. Only values chosen narrow it: not a filter that excludes, nor one on a part of a text, on a period or between two bounds",
           "title": "Narrowed By",
           "type": "object"
         },

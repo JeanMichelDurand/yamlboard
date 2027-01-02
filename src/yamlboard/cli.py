@@ -156,7 +156,8 @@ def _open(args: argparse.Namespace, out: Output) -> Workspace | None:
 
 
 def _validate(args: argparse.Namespace) -> int:
-    from yamlboard import access, region, said, theme
+    from yamlboard import access, region, said, theme, yaml_text
+    from yamlboard.schema import unused_choices
 
     out: Output = args.out
     if _missing(args.reports, out):
@@ -180,8 +181,10 @@ def _validate(args: argparse.Namespace) -> int:
         errors.append((access_file, said.of(e)))
     warnings: list[Problem] = [(access_file, w) for w in rules.warnings()] if rules else []
     for report in ws.reports.values():
-        text = None if args.strict else Path(report.path).read_text(encoding="utf-8")  # strict refuses it, with the unknown keys
-        wrong, notes = _report_problems(report, ws.datasources, rules, broken, text)
+        text = Path(report.path).read_text(encoding="utf-8")
+        wrong, notes = _report_problems(report, ws.datasources, rules, broken, None if args.strict else text)  # strict refuses it, with the unknown keys
+        if "choices" in text:
+            notes += [said.under(f"report {report.id!r}: ", n) for n in unused_choices(report, yaml_text.load(text))]
         refused, unclear = _not_one_query(report, ws.datasources, lists=True)
         wrong, notes = wrong + refused, notes + unclear
         if not any({"rights", "sql"} & set(p.path) for p in wrong):  # a right nobody holds, a value no reader has: nobody would see it

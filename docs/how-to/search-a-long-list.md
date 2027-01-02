@@ -30,6 +30,8 @@ Without a `sql`, each search runs the report's SQL. For a large table, or to sea
       narrowed_by: {area: area}    # a column of the list: the field whose filter narrows it
 ```
 
+Only the values chosen in the other filter narrow the list, not *Exclude*, *Contains* or a range.
+
 Every key is in [the reference](../reference/report-yaml.md#choices). `yamlboard validate` and `yamlboard check` check the list with the report.
 
 ## What the reader sees

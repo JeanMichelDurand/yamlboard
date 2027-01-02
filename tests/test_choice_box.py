@@ -247,6 +247,21 @@ def test_a_search_that_takes_too_long_or_fails_says_so(board_for, monkeypatch):
     assert [w.value for w in at.warning] == ["The search took too long: type more letters."] and limits == [board.SEARCH_SECONDS]
 
 
+@pytest.mark.parametrize("kept", [False, True])
+def test_a_list_that_is_not_one_query_is_never_sent(folder, board_for, asked, kept):
+    """``validate`` refuses it, but a board opens a folder that nobody validated."""
+    write(folder, {"sql": LIST["sql"] + "; drop table point"})
+    if kept:  # its labels are looked up as the page opens
+        assert "Point is any of P1" in filters(board_for(r__filters=json.dumps([{"field": "point", "op": "in", "values": ["P1"]}])))
+    else:
+        at = opened(board_for())
+        at.text_input(key=f"{NEW}:search").set_value("pump").run()
+        assert [e.value.replace("\\", "") for e in at.error] == ["This list is not read: its SQL is not one query."] and not boxes(at)
+    assert not asked
+    with duckdb.connect(str(folder / "shop.duckdb")) as con:
+        assert con.execute("select count(*) from point").fetchone()[0] == 11
+
+
 def test_a_reader_shut_out_searches_no_more(folder, board_for, asked, rerun_fragment):
     from yamlboard import board
 
@@ -259,7 +274,7 @@ def test_a_reader_shut_out_searches_no_more(folder, board_for, asked, rerun_frag
 
 
 def test_a_number_has_no_list():
-    doc = {"id": "r", "title": "R", "datasource": "shop", "sql": "select 1 as n", "result_columns": [{"name": "n", "type": "number", "filterable": True, "choices": {}}]}
+    doc = {"id": "r", "title": "R", "datasource": "shop", "sql": "select 1 as n", "result_columns": [{"name": "n", "type": "number", "filterable": True, "choices": {"limit": 9}}]}
     with pytest.raises(ReportError, match="not for a number: its filter is a range"):
         parse_report(yaml.safe_dump(doc))
 

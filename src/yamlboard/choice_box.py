@@ -66,6 +66,7 @@ class Box:
         if place is None:
             raise q.NotAllowed(tr("This list is read on {datasource}, which is not connected here.", datasource=name))
         listed = choices.listing(self.report, self.item)
+        choices.check(listed, self.source.dialect(place))
         return place, self.source.resolved_columns(place, listed.model_dump_json(), choices.bound(listed, self._reader()))
 
     def _reader(self) -> dict[str, Any] | None:

@@ -942,6 +942,7 @@
 "Type {n} character to search.": "Tapez {n} caractère pour chercher."
 "Type {n} characters to search.": "Tapez {n} caractères pour chercher."
 "The search took too long: type more letters.": "La recherche a pris trop de temps : tapez plus de lettres."
+"This list is not read: its SQL is not one query.": "Cette liste n'est pas lue : son SQL n'est pas une seule requête."
 "This list is read on {datasource}, which is not connected here.": "Cette liste est lue sur {datasource}, qui n'est pas connecté ici."
 "As the chart": "Comme le graphique"
 "Ascending": "Croissant"

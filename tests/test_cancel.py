@@ -3,7 +3,7 @@
 import json
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, wait
 
 import pytest
 
@@ -13,6 +13,33 @@ from yamlboard import audit, board, logs, metrics, running, sources
 from yamlboard import query as q
 from yamlboard.dialects import DIALECTS, for_name
 from yamlboard.engine import DB_ERRORS, Cancelled, LimitedUrl, TimeLimit, engine_for, execute, reader_text, run
+
+
+class Threads:
+    """Threads that a failed test does not wait for: a pool's would be joined until the slow statement ends, hours later."""
+
+    def __init__(self, _most=None):
+        self.asked = []
+
+    def submit(self, do, *args):
+        future = Future()
+
+        def work():
+            try:
+                future.set_result(do(*args))
+            except BaseException as e:  # noqa: BLE001 — told by `result`
+                future.set_exception(e)
+
+        self.asked.append(future)
+        threading.Thread(target=work, daemon=True).start()
+        return future
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, kind, *_):
+        assert kind or not wait(self.asked, 20).not_done, "a thread still waits"
+
 
 STOPPED = ["duckdb", "sqlite", pytest.param("postgres", marks=pytest.mark.db("postgres"))]
 
@@ -51,7 +78,7 @@ def test_the_last_who_leaves_stops_it():
     with running.slot("ana"), running.asking("same"), running.registered(running.Handle(stopped.set)) as alive:
         assert alive
         question = running._SLOTS["ana"].question
-        with ThreadPoolExecutor(1) as other:
+        with Threads(1) as other:
             inside, go = threading.Event(), threading.Event()
 
             def bob():
@@ -64,13 +91,13 @@ def test_the_last_who_leaves_stops_it():
             assert not stopped.wait(0.1), "bob waits for it"
             assert running.cancel("bob") and stopped.wait(10) and running.unwanted()
             go.set()
-            waits.result()
+            waits.result(20)
     assert not running.cancel("ana"), "nobody there"
 
 
 def test_a_slot_shows_one_result_and_leaves_the_one_before():
     stopped = threading.Event()
-    with ThreadPoolExecutor(2) as threads:
+    with Threads(2) as threads:
         handle, go = running.Handle(stopped.set), threading.Event()
 
         def first():
@@ -86,15 +113,15 @@ def test_a_slot_shows_one_result_and_leaves_the_one_before():
         asked(("ana", "box"), "b", lambda: None)
         assert stopped.wait(10)
         go.set()
-        assert old.result()
+        assert old.result(20)
 
 
 def test_without_a_slot_nobody_s_click_stops_it():
     """A result prepared ahead, or a command's: a reader who waits for it and leaves takes nothing away."""
     stopped = threading.Event()
     with running.asking("same"), running.registered(running.Handle(stopped.set)):
-        with ThreadPoolExecutor(1) as other:
-            other.submit(asked, "ana", "same", lambda: running.cancel("ana")).result()
+        with Threads(1) as other:
+            other.submit(asked, "ana", "same", lambda: running.cancel("ana")).result(20)
         assert not stopped.wait(0.1) and not running.unwanted()
 
 
@@ -109,8 +136,107 @@ def test_a_stop_never_comes_after_the_end():
         raise OSError("host=db.example.com")
 
     handle = running.Handle(broken)
-    handle.stop()
+    handle._send()
     assert handle.end(), "one that failed may have been received"
+
+
+def test_one_that_everybody_left_starts_nothing():
+    sent = []
+    with running.slot("ana"), running.asking("k"):
+        assert running.cancel("ana") and running.unwanted()
+        with running.registered(running.Handle(lambda: sent.append(1))) as alive:
+            assert not alive
+    assert not sent, "it had not started"
+
+
+def test_one_cancelled_before_it_joins_a_load_does_not_hold_it():
+    stopped, shared = threading.Event(), None
+    with running.slot("bob"), running.asking("b"):
+        shared = running.part()
+        assert running.wait_for(shared)
+        with running.making(shared), running.registered(running.Handle(stopped.set)):
+            with Threads() as other:
+                def ana():
+                    running.cancel("ana")
+                    assert running.wait_for(shared)
+
+                other.submit(asked, "ana", "a", ana).result(20)
+            assert len(shared.askers) == 1 and not stopped.wait(0.1), "bob's"
+            running.cancel("bob")
+            assert stopped.wait(10)
+
+
+def test_one_who_cannot_leave_holds_the_load_they_join():
+    """A mailing's figures ask outside ``asking``: no click is theirs, and no one else's stops their rows."""
+    stopped = threading.Event()
+    with running.slot("ana"), running.asking("a"):
+        shared = running.part()
+        assert running.wait_for(shared)
+        with running.making(shared), running.registered(running.Handle(stopped.set)):
+            with Threads() as other:
+                assert other.submit(running.wait_for, shared).result(20)
+            running.cancel("ana")
+            assert not stopped.wait(0.1)
+
+
+def test_a_result_made_for_another_is_no_question_of_its_own():
+    with running.slot("ana"), running.asking("whole"):
+        mine = running._SLOTS["ana"].question
+        with running.asking("a part of it"):
+            assert list(running._OPEN.values()) == [mine] and running._SLOTS["ana"].question is mine
+            running.cancel("ana")
+            assert running.unwanted()
+
+
+def test_a_click_does_not_wait_for_the_stop():
+    """PostgreSQL's driver takes up to 5 s to send one."""
+    sending, go = threading.Event(), threading.Event()
+
+    def stop():
+        sending.set()
+        go.wait(20)
+
+    with running.slot("ana"), running.asking("k"), running.registered(running.Handle(stop)):
+        start = time.perf_counter()
+        running.cancel("ana")
+        assert time.perf_counter() - start < 5 and sending.wait(10)
+        go.set()
+
+
+def test_a_stop_is_sent_again_until_the_end():
+    """One that comes just before the statement is lost."""
+    sent, twice = [], threading.Event()
+
+    def stop():
+        sent.append(1)
+        if len(sent) == 2:
+            twice.set()
+
+    with running.slot("ana"), running.asking("k"), running.registered(handle := running.Handle(stop)):
+        running.cancel("ana")
+        assert twice.wait(10) and handle.end()
+    before = len(sent)
+    time.sleep(0.3)
+    assert len(sent) == before
+
+
+@pytest.mark.parametrize("name", STOPPED)
+def test_a_cancel_before_the_database_begins_is_not_lost(name, tmp_path, monkeypatch):
+    engine, real = engine_for(url(name, tmp_path)), running.Handle._send
+
+    def send(handle):  # the first one comes too early
+        if not hasattr(handle, "early"):
+            handle.early = handle.sent = True
+            return
+        real(handle)
+
+    monkeypatch.setattr(running.Handle, "_send", send)
+    with Threads() as threads:
+        ana = threads.submit(asked, "ana", "k", lambda: run(engine, q.Statement(SLOW[name], {})))
+        started("ana")
+        running.cancel("ana")
+        with pytest.raises(Cancelled):
+            ana.result(20)
 
 
 # --- the databases ------------------------------------------------------------------------------------------------------
@@ -122,7 +248,7 @@ def test_a_cancelled_statement_stops_and_the_connection_is_not_used_again(name, 
     caplog.set_level("INFO", "yamlboard")
     engine = engine_for(LimitedUrl(url(name, tmp_path), 290))  # a pool of its own: one connection in it
     before = _connection(engine)
-    with ThreadPoolExecutor(1) as thread:
+    with Threads(1) as thread:
         slow = thread.submit(asked, "ana", "k", lambda: run(engine, q.Statement(SLOW[name], {})))
         started("ana")
         time.sleep(0.2)
@@ -150,7 +276,7 @@ def test_a_cancel_as_the_statement_ends_reaches_nobody_else(name, tmp_path):
             fine.append(run(engine, q.Statement("SELECT 1 AS n", {}))["n"].tolist() == [1])
 
     outcomes = {"rows": 0, "cancelled": 0}
-    with ThreadPoolExecutor(3) as threads:
+    with Threads(3) as threads:
         others = [threads.submit(bob) for _ in range(2)]
         try:
             for i in range(300):
@@ -181,7 +307,7 @@ def test_one_that_waits_for_the_file_does_not_start(tmp_path, caplog):
     """A DuckDB file's statements run one at a time."""
     caplog.set_level("INFO", "yamlboard")
     engine = engine_for(f"duckdb:///{tmp_path / 'f.duckdb'}")
-    with ThreadPoolExecutor(2) as threads:
+    with Threads(2) as threads:
         first = threads.submit(asked, "ana", 1, lambda: run(engine, q.Statement(SLOW["duckdb"], {})))
         started("ana")
         second = threads.submit(asked, "bob", 2, lambda: run(engine, q.Statement("SELECT 1 AS n", {})))
@@ -242,7 +368,7 @@ def fetched(slot, sql):
 
 def test_a_reader_who_leaves_takes_nothing_from_another(slow_query):
     ran, go = slow_query
-    with ThreadPoolExecutor(2) as threads:
+    with Threads(2) as threads:
         ana = threads.submit(fetched, "ana", "select 7001 as n")
         started("ana")
         bob = threads.submit(fetched, "bob", "select 7001 as n")
@@ -260,7 +386,7 @@ def test_one_who_arrives_as_it_is_cancelled_has_the_rows(slow_query):
         sql = f"select {7100 + i} as n"
         ran.clear()
         go.clear()
-        with ThreadPoolExecutor(2) as threads:
+        with Threads(2) as threads:
             ana = threads.submit(fetched, "ana", sql)
             started("ana")
             if i % 2:
@@ -283,7 +409,7 @@ def test_the_audit_trail_says_cancelled(slow_query, tmp_path, monkeypatch):
     monkeypatch.delenv(audit.VAR, raising=False)
     audit.start(str(trail))
     try:
-        with ThreadPoolExecutor(1) as thread:
+        with Threads(1) as thread:
             ana = thread.submit(fetched, "ana", "select 7300 as n")
             started("ana")
             running.cancel("ana")
@@ -322,7 +448,7 @@ def test_the_rows_of_a_joined_report_are_loaded_for_who_still_waits(monkeypatch)
     def rows(slot, place):
         return asked(slot, (slot, place.slot), lambda: run(sources.engine_at(place), q.Statement("select * from t", {}))["n"].tolist())
 
-    with ThreadPoolExecutor(3) as threads:
+    with Threads(3) as threads:
         place = joined(1, "select 1 as n")
         ana = threads.submit(rows, "ana", place)
         started("ana")
@@ -348,9 +474,29 @@ def test_the_rows_of_a_joined_report_are_loaded_for_who_still_waits(monkeypatch)
             ana.result(20)
 
 
+def test_a_load_is_joined_by_who_asks_for_it_outside(monkeypatch):
+    """A dashboard's figures, with no reader to click, while a page loads the same rows."""
+    go, began, real = threading.Event(), threading.Event(), sources._load_source
+
+    def load(s, notes):
+        began.set()
+        assert go.wait(20)
+        return real(s, notes)
+
+    monkeypatch.setattr(sources, "_load_source", load)
+    place = joined(4, "select 4 as n")
+    with Threads() as threads:
+        ana = threads.submit(asked, "ana", 1, lambda: sources.engine_at(place))
+        assert began.wait(20)
+        figures = threads.submit(sources.engine_at, place)
+        until(lambda: figures.done() or len(next(iter(running._SLOTS["ana"].question.parts)).askers) == 2)
+        go.set()
+        assert figures.result(20) is ana.result(20)
+
+
 def test_a_source_is_cancelled_as_itself():
     place = joined(3, SLOW["duckdb"])
-    with ThreadPoolExecutor(1) as thread:
+    with Threads(1) as thread:
         ana = thread.submit(asked, "ana", 1, lambda: sources.engine_at(place))
         started("ana")
         time.sleep(0.1)

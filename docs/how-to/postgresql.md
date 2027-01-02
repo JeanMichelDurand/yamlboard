@@ -30,7 +30,7 @@ yamlboard rolls back every transaction and runs each session in UTC, but the rep
 account's rights are what limits it.
 
 With the `psycopg` driver, no statement is prepared on the server: PostgreSQL may plan a prepared one without looking at its values, and a
-pooler may hand the next one to another server. `?prepare_threshold=5` at the end of the address asks for it.
+pooler may hand the next one to another server. `?prepare_threshold=5` at the end of the address asks for it. What is not a whole number counts as none.
 
 In a report, bind parameters as `:name`, and write `cast(:name as date)`, not `:name::date`. A report that shows
 `pg_active_session_history` (the pgsentinel extension) by wait event type is in

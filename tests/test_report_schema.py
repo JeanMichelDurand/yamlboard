@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from yamlboard import report_schema
 from yamlboard.cli import main
-from yamlboard.schema import Report, ReportError, parse_report
+from yamlboard.schema import ChoicesDef, Report, ReportError, parse_report
 
 ROOT = Path(__file__).resolve().parents[1]
 PUBLISHED = ROOT / "docs" / "schema" / "report.json"
@@ -183,7 +183,10 @@ def _loader_refuses(doc) -> list[str]:
 
 def _tolerated(key, value) -> bool:
     """What the loader reads and the schema flags on purpose: an odd way to write nothing or a number, and a right
-    that is a list or a mapping, which the loader turns into a text no reader holds."""
+    that is a list or a mapping, which the loader turns into a text no reader holds. Or a `choices` from before 1.18, when the key
+    was ignored: still read, and said by `validate`."""
+    if key == "choices":
+        return not isinstance(value, dict) or not set(value) & set(ChoicesDef.model_fields)
     if key in ("rights", "right"):
         return isinstance(value, list) and bool(value) and isinstance(value[0], list | dict)
     empty = value is not None and not (value.strip() if isinstance(value, str) else value)

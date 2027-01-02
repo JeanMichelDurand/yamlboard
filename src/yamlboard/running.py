@@ -22,6 +22,7 @@ from typing import Any
 
 log = logging.getLogger("yamlboard")
 
+AGAIN = (0.1, 0.2, 0.5, 1, 2, 5, 5, 5, 5)  # the seconds before a stop is sent again: about 24 in all, then the time limit remains
 _LOCK = threading.Lock()  # of all that is below, and of the questions' sets; never held while a database is called
 _OPEN: dict[bytes, _Question] = {}
 _SLOTS: dict[Hashable, _Asker] = {}
@@ -34,11 +35,19 @@ class Handle:
     connection is someone else's, and no stop reaches it."""
 
     def __init__(self, stop: Callable[[], Any]) -> None:
-        self._stop, self._lock, self._live, self.sent = stop, threading.Lock(), True, False
+        self._stop, self._lock, self._ended, self.sent = stop, threading.Lock(), threading.Event(), False
 
     def stop(self) -> None:
+        """Until it ends: what is sent just before the database begins is lost (DuckDB 1.5: the query then goes on)."""
+        self._send()
+        for seconds in AGAIN:
+            if self._ended.wait(seconds):
+                return
+            self._send()
+
+    def _send(self) -> None:
         with self._lock:
-            if not self._live or self.sent:
+            if self._ended.is_set():
                 return
             self.sent = True  # before: one that failed half way may have reached the database
             try:
@@ -49,7 +58,7 @@ class Handle:
     def end(self) -> bool:
         """The statement has ended: whether it was sent a stop, after which its connection must not be used again."""
         with self._lock:
-            self._live = False
+            self._ended.set()
             return self.sent
 
 
@@ -155,6 +164,7 @@ def wait_for(shared: _Question | None) -> bool:
     mine = _QUESTION.get()
     if shared is None:
         return True
+    left: list[Handle] = []
     with _LOCK:
         if shared.dead:
             return False
@@ -163,8 +173,6 @@ def wait_for(shared: _Question | None) -> bool:
             mine.parts.add(shared)
             if mine.dead:  # cancelled just before: it leaves at once, as `_leave` did not know of this one
                 left = _leave(mine, shared)
-            else:
-                left = []
     _stop(left)
     return True
 

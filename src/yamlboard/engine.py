@@ -706,7 +706,8 @@ def _limited(con: Connection, dialect: Dialect, binds: Mapping[str, Any]) -> Ite
 @contextmanager
 def _cancellable(con: Connection, dialect: Dialect) -> Iterator[None]:
     """The statement of the block, stopped once nobody waits for it: ``Cancelled``. As one that reached its limit, a connection
-    that was sent a cancel is closed, not pooled, even when the statement ended first: PostgreSQL acts on it a little after."""
+    that was sent a cancel is closed, not pooled, even when the statement ended first: PostgreSQL acts on it a little after. A cancel
+    sent at the very moment of the limit may be told as the limit, ``TimeLimit``: the statement is stopped all the same."""
     stop = dialect.canceller(con.connection.dbapi_connection) if running.wanted() else None
     if stop is None:
         yield

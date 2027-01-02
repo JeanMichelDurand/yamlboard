@@ -71,7 +71,7 @@ def test_what_a_field_s_list_may_not_say(field, said):
 
 
 def test_a_date_a_range_and_a_field_that_is_not_filterable_have_none():
-    columns = [{"name": "point"}, {"name": "at", "type": "timestamp", "filterable": True, "choices": {}}, {"name": "x", "choices": {}}]
+    columns = [{"name": "point"}, {"name": "at", "type": "timestamp", "filterable": True, "choices": {"limit": 9}}, {"name": "x", "choices": {"limit": 9}}]
     with pytest.raises(ReportError) as e:
         read({"narrowed_by": None}, result_columns=columns)
     assert "field 'at': choices: not for a timestamp" in str(e.value) and "field 'x': choices: the field is not `filterable`" in str(e.value)
@@ -173,8 +173,8 @@ def test_a_field_s_own_values_with_the_other_filters():
 
 def test_another_field_s_filters_narrow_a_list():
     r = read(field={"sql": "select * from customer", "value": "name", "search": {"name": "anywhere"}, "narrowed_by": {"region": "area"}, "min_length": 0})
-    stmt = choices.search(r, r.searched[1], for_name("duckdb"), "", filters=[q.Filter("area", "not_in", ("north",)), q.Filter("point", "in", ("x",))])
-    assert "region NOT IN (:yb_0)" in stmt.sql and stmt.binds == {"yb_0": "north"}
+    stmt = choices.search(r, r.searched[1], for_name("duckdb"), "", filters=[q.Filter("area", "in", ("north",)), q.Filter("point", "in", ("x",))])
+    assert "region IN (:yb_0)" in stmt.sql and stmt.binds == {"yb_0": "north"}
 
 
 def test_the_reader_s_values_are_bound_and_needed():
@@ -214,6 +214,41 @@ def test_postgresql_s_index_on_the_start_serves():
     finally:
         with db.begin() as con:
             con.execute(text("drop table point"))
+
+
+def test_only_values_chosen_narrow_a_list():
+    """On a column that is not shown, a part of a text would tell its letters one by one."""
+    r = read(field={"sql": "select * from customer", "value": "name", "search": {"name": "anywhere"}, "narrowed_by": {"region": "area"}, "min_length": 0})
+    item, duck = next(x for x in r.searched if x.name == "customer"), for_name("duckdb")
+    for f in (q.Filter("area", "contains", ("n",)), q.Filter("area", "not_contains", ("n",)), q.Filter("area", "not_in", ("north",)), q.Filter("area", "is_null", ())):
+        assert not choices.narrowing(item, {}, [f]) and "region" not in choices.search(r, item, duck, "", {}, [f]).sql
+    assert choices.narrowing(item, {}, [q.Filter("area", "in", ("north",))]) == [q.Filter("region", "in", ("north",))]
+
+
+# --- a report from before the key -----------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("old", [["a", "b"], [], "a,b", "", True, False, 3, {"a": "A"}, {1: "one"}, {"values": ["a", "b"]}, {}, None])
+def test_a_key_that_was_ignored_still_is(tmp_path, capsys, old):
+    doc = {"id": "r", "title": "R", "datasource": "shop", "sql": "select * from t where x = :x", "parameters": [{"name": "x", "choices": old}],
+           "result_columns": [{"name": "a", "choices": old}, {"name": "d", "type": "date", "filterable": True, "choices": old}]}
+    r = parse_report(yaml.safe_dump(doc))
+    assert not r.searched and r == parse_report(yaml.safe_dump({**doc, "parameters": [{"name": "x"}], "result_columns": [
+        {"name": "a"}, {"name": "d", "type": "date", "filterable": True}]}))
+    (tmp_path / "r.yml").write_text(yaml.safe_dump(doc))
+    (tmp_path / "datasources.yml").write_text("shop: 'duckdb:///:memory:'")
+    for strict in ([], ["--strict"]):
+        assert main(["validate", str(tmp_path), *strict]) == 0
+        err = capsys.readouterr().err
+        assert err.count("choices is not used: it is not a list to search") == (0 if old is None else 3), err
+
+
+def test_an_empty_one_on_a_filter_is_a_list():
+    assert [x.name for x in read(field={}).searched] == ["point", "customer"]
+
+
+def test_a_mistake_in_a_list_is_still_one():
+    with pytest.raises(ReportError, match="choices.labels"):
+        read(field={"limit": 3, "labels": "x"})
 
 
 # --- the commands -------------------------------------------------------------------------------------------------------

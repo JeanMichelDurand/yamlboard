@@ -3,7 +3,8 @@
 Status: accepted, 2027-01-02, for yamlboard 1.18. Built: patches 1, 1c, 4 and 5 of the [order of work](#order-of-work). "Tried" means run that day in one Linux container (4 cores, server, database and
 browser on the same machine, one reader: a real network adds its own time): Streamlit 1.61, 1.64 and 1.69 in Chromium, PostgreSQL 16, DuckDB 1.5.6, SQLite 3.55.
 
-Without the new keys, nothing changes: not the SQL, not the page.
+Without the new keys, nothing changes: not the SQL, not the page. A `choices` that an older report already had, and that was ignored, still is, and `validate` says *not used*:
+what is not a mapping, has none of the keys below, or is empty where no list can be. `run` will do the same.
 
 ## A. Choices searched as the reader types
 
@@ -59,7 +60,7 @@ result_columns:
     choices: {}    # no sql: searched in the report's own rows, that field only
 ```
 
-On a field, `choices` takes the same keys, and `narrowed_by` names other fields: their filters apply to the choices. Without `sql`, all the other
+On a field, `choices` takes the same keys, and `narrowed_by` names other fields: the values chosen in their filters apply to the choices. Without `sql`, all the other
 filters apply, as today.
 
 The reader sees the box, then the choices under it, in a list that scrolls past six, the label first, and *More than 50: keep typing*. What is chosen stands under the list, so that the choices do not
@@ -70,7 +71,7 @@ move as one is ticked. Under three letters, the box says how many are missing; `
 1. **The search runs in the database, with a limit**: `SELECT … FROM (<sql>) WHERE … LIMIT 51`. The text is bound. `%`, `_` and the escape character are
    escaped by the function that the *contains* filter uses, so they are ordinary characters. Case is ignored.
 2. **What is searched is shown**: `search` takes only the columns of `value`, `label` and `show`, else `validate` refuses the report. A hidden column could be learnt
-   letter by letter. The column of `narrowed_by` needs no showing: its value is the one the reader has chosen already.
+   letter by letter. The column of `narrowed_by` needs no showing: its value is the one the reader has chosen already. So only the values chosen narrow a list: a filter on a part of a text, or one that excludes, would tell a hidden column bit by bit.
 3. **No sort in the database.** The 50 found are sorted on the page. Sorting all that match costs more as the word is common (table below). So
    the best match could be missing: a value equal to what is typed is looked up first, by its key, and shown on top.
 4. **Rights.** The choices' SQL binds `:reader_…` as the report's does. If the report binds a reader value, in its `sql` or in any of its `sources`, that the choices' `sql` does
@@ -78,7 +79,7 @@ move as one is ticked. Under three letters, the box says how many are missing; `
    report's own. `yamlboard changes` shows the choices' SQL, as it is a new thing that people can read.
    `yamlboard test` as a reader runs the choices too.
 5. **The choices' SQL is held to the rules of the report's**: one statement (`one_statement`) in `validate`, `check`, `test` and `mcp`; rolled back; a time limit; an error is
-   one of the sentences of `engine._KINDS`. `mcp` returns no choice, no label and no count.
+   one of the sentences of `engine._KINDS`. The page never sends one that is certain not to be one query, validated or not. `mcp` returns no choice, no label and no count.
 6. **A choice is a help, not a check.** A value from an address, a saved view or a default that is not in the list is bound and the report runs, with its own
    row rights. The page looks up the label of what is chosen (`value IN (…)`). One not found is shown as it is, with *not in the list*:
    the same words whether it does not exist or the reader may not see it. Addresses and saved views hold values, never labels.
@@ -179,6 +180,8 @@ So no thread and no polling for the reader: a spinner that counts, a button, and
 - **A result prepared ahead**, a command's or an alert's, is in no slot: nobody's click stops it.
 - **A cancel never reaches the next user of a connection.** The statement leaves the register, under the lock that a cancel takes, before its connection is given back. A
   connection that was sent a cancel is closed, never pooled, even if the statement ended first: PostgreSQL acts on a cancel a little after it is sent.
+- **A cancel is sent again** until the statement ends, for about 24 s: DuckDB forgets one that comes just before the statement begins, which then went on
+  (2 runs of a test in 8).
 - **A closed tab** sends nothing. While a statement runs, the board looks every few seconds whether Streamlit still has the tab connected (patch 1b).
 
 DuckDB and SQLite have `interrupt`, which the time limit uses already; PostgreSQL has its driver's `cancel`. The others need each driver's own way, some a second

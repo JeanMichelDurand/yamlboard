@@ -410,9 +410,14 @@ class ChoicesDef(BaseModel):
         "Without `sql`, the field's own name only, and `anywhere` by default"))
     narrowed_by: dict[str, str] = F({}, description=(
         "Columns of the list, each with what narrows it once chosen: another parameter for a parameter's choices, another filterable field "
-        "for a field's. `{area: area}`"))
+        "for a field's. `{area: area}`. Only values chosen narrow it: not a filter that excludes, nor one on a part of a text, on a period or between two bounds"))
     min_length: int = F(3, ge=0, le=20, strict=True, description="The characters typed before a search starts; `0`: the first choices show at once")
     limit: int = F(50, ge=1, le=200, strict=True, description="The most choices listed at a time")
+
+    @classmethod
+    def read(cls, v: Any) -> Any:
+        """``v``, or None when it is not about a list to search: before 1.18, the key was ignored, whatever it held."""
+        return v if isinstance(v, ChoicesDef) or (isinstance(v, dict) and (not v or cls.model_fields.keys() & v.keys())) else None
 
     @property
     def shown(self) -> tuple[str, ...]:
@@ -515,8 +520,15 @@ class FieldDef(_Clocked):
     def _colors(cls, v: Any) -> Any:
         return _colors(v)
 
+    @field_validator("choices", mode="before")
+    @classmethod
+    def _choices(cls, v: Any) -> Any:
+        return ChoicesDef.read(v)
+
     @model_validator(mode="after")
     def _consistent(self) -> FieldDef:
+        if self.choices and not self.choices.model_fields_set and (not self.filterable or self.type not in (FieldType.STRING, FieldType.INTEGER)):
+            self.__dict__["choices"] = None  # an empty one: nothing says that it was written for a list
         if self.grains and not self.type.temporal:
             raise ValueError(Said(f"field {self.name!r}: grains need a date or timestamp field, not {self.type.value}", ("grains",)))
         numeric_only = NUMERIC_ONLY.intersection(self.measures)
@@ -554,6 +566,11 @@ class Parameter(_Clocked):
     @classmethod
     def _type(cls, v: Any) -> Any:
         return _normalise(v, _TYPE_ALIASES)
+
+    @field_validator("choices", mode="before")
+    @classmethod
+    def _choices(cls, v: Any) -> Any:
+        return ChoicesDef.read(v) or None  # an empty one has no `sql`
 
     @model_validator(mode="after")
     def _timed(self) -> Parameter:
@@ -1258,6 +1275,17 @@ def _reader_outside_in(sql: str) -> list[str]:
     used = [b for b in _BIND.findall(code) if b.startswith(READER_PREFIX)]
     inside = _READER_IN.findall(code)
     return sorted({b for b in used if used.count(b) > inside.count(b)})
+
+
+def unused_choices(report: Report, data: Any) -> list[Said]:
+    """What to say of each ``choices`` of ``data``, the file of ``report``, that is not about a list to search."""
+    out = []
+    for keys, items, kind in ((("parameters", "customParameters"), report.parameters, "parameter"), (("result_columns", "fields"), report.fields, "field")):
+        key = next((k for k in keys if isinstance(data, dict) and k in data), None)
+        for i, (raw, item) in enumerate(zip(data[key] or (), items, strict=False) if key else ()):
+            if item.choices is None and isinstance(raw, dict) and raw.get("choices") is not None:
+                out.append(Said(f"{kind} {item.name!r}: choices is not used: it is not a list to search", (key, i, "choices")))
+    return out
 
 
 def _choices_problems(report: Report) -> list[str]:
