@@ -6,7 +6,7 @@ kept under the older number, never the other way. A number is given only while a
 result is kept by time, as without a version.
 
 One ``Versions`` a process: a second one, as a reloaded module would make, leaves the threads of the first looking. A thread ends when
-nobody has used its versions for ``IDLE``, so never while a prepared page keeps one (``keep``).
+nobody has used its versions for ``IDLE``: what prepares the pages uses theirs (``prepare``).
 
 No Streamlit and no database here: a version is given the function that asks. Durations are counted on a monotonic clock; the
 machine's own gives only the times that a page shows.
@@ -18,7 +18,7 @@ import itertools
 import logging
 import threading
 import time
-from collections.abc import Callable, Hashable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Hashable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from datetime import time as day_time
@@ -111,7 +111,7 @@ class Version:
 
     def __init__(self, name: str, ask: Ask, every: float, now: float) -> None:
         self.name, self.ask, self.every = name, ask, every
-        self.used, self.kept = now, False  # kept: looked at though nobody uses it (a prepared page)
+        self.used = now
         self.looks = self.failures = 0
         self.known: Known | None = None
         self.past: dict[int, Known] = {}  # the numbers of before
@@ -132,7 +132,7 @@ class Version:
         return f"Version({self.name!r}, number={self.known.number if self.known else None})"  # never its row
 
     def live(self, now: float) -> bool:
-        return self.kept or now - self.used <= IDLE
+        return now - self.used <= IDLE
 
     def due(self) -> float:
         return max(min((self.next, *self.calls)), self.soonest)
@@ -208,10 +208,11 @@ class Version:
 class _Looker:
     """The versions of one datasource and the thread that looks at them, one at a time."""
 
-    def __init__(self, threads: bool, clock: Callable[[], float], wall: Callable[[], float], why: Callable[[Exception], str]) -> None:
+    def __init__(self, threads: bool, clock: Callable[[], float], wall: Callable[[], float], why: Callable[[Exception], str],
+                 moved: Callable[[], None]) -> None:
         self.changed = threading.Condition()
         self.versions: dict[Hashable, Version] = {}
-        self._threads, self._clock, self._wall, self._why = threads, clock, wall, why
+        self._threads, self._clock, self._wall, self._why, self._moved = threads, clock, wall, why, moved
         self._running = False
         self.busy: float | None = None  # when the look that is running was started, its wait for a turn on the database included
 
@@ -250,7 +251,7 @@ class _Looker:
             if not due:
                 return False
             one = min(due, key=Version.due)
-            ask = one.ask
+            ask, before = one.ask, one.known
             one.begin(now, self._wall())
             self.busy = now
             self.changed.notify_all()  # who waits now knows until when
@@ -271,6 +272,9 @@ class _Looker:
                 one.end(self._clock(), found, why)
                 self.busy = None
                 self.changed.notify_all()
+                moved = one.known is not None and (before is None or one.known.number != before.number)
+        if moved:
+            self._moved()
         return True
 
     def _said(self, e: Exception) -> str:
@@ -289,11 +293,12 @@ class Versions:
         self._lookers: dict[Hashable, _Looker] = {}
         self._lock = threading.Lock()
         self._why, self._threads, self._clock, self._wall = why, threads, clock, wall
+        self.moved: Callable[[], None] = lambda: None  # called after each new number, from the thread that looked: to be quick
 
     def _looker(self, datasource: Hashable) -> _Looker:
         with self._lock:
             if datasource not in self._lookers:
-                self._lookers[datasource] = _Looker(self._threads, self._clock, self._wall, self._why)
+                self._lookers[datasource] = _Looker(self._threads, self._clock, self._wall, self._why, lambda: self.moved())
             return self._lookers[datasource]
 
     def _all(self) -> list[_Looker]:
@@ -309,7 +314,7 @@ class Versions:
         looker = self._looker(datasource)
         with looker.changed:
             now = self._clock()
-            for k in [k for k, v in looker.versions.items() if now - v.used > FORGOTTEN and not v.kept and v.began is None]:
+            for k in [k for k, v in looker.versions.items() if now - v.used > FORGOTTEN and v.began is None]:
                 del looker.versions[k]
             one = looker.versions.get(query)
             if one is None:
@@ -332,26 +337,6 @@ class Versions:
     def stands_at(self, known: Iterable[Known]) -> datetime | None:
         """``stands_at``, now."""
         return stands_at(known, self._clock(), self._wall())
-
-    def keep(self, wanted: Mapping[Hashable, set[Hashable]]) -> None:
-        """Look at these queries of each datasource though nobody uses them, and at no other: the prepared pages'. Only those that
-        ``now`` was asked for once, which gives the function that asks."""
-        for datasource in [*wanted]:
-            self._looker(datasource)
-        with self._lock:
-            lookers = list(self._lookers.items())
-        for datasource, looker in lookers:
-            with looker.changed:
-                now = self._clock()
-                for query, one in looker.versions.items():
-                    kept = query in wanted.get(datasource, ())
-                    if kept and not one.live(now):
-                        one.use(now)
-                    elif one.kept and not kept:
-                        one.used = now  # its time starts when it is let go
-                    one.kept = kept
-                looker.start()
-                looker.changed.notify_all()
 
     def standing(self, number: int) -> Standing | None:
         """What a page may say of a result kept under ``number``: until when it was the last version, and whether it still is.

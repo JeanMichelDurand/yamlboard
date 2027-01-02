@@ -41,6 +41,7 @@ people came.
 | A report shown in a dashboard | Yes, for each of the dashboard's reports. *Opened* tells the two apart |
 | A result served from the cache | Yes: someone saw it |
 | A query that failed | Yes: someone tried |
+| A page the board [read before anybody opened it](cache.md#pages-ready-before-anybody-opens-them) | No: *Read ahead*. Its queries are in *Slowest reports* and *Failures* |
 | A page left open that refreshes by itself | Yes, each day it stays open |
 | A download from the page | Not told apart from reading the page |
 | An author who opens a report to edit it | Yes. The queries tried in the editor are not: they carry no report's name |

@@ -1,6 +1,7 @@
 -- One row per query the log holds, and one per result the cache served: logged_at, run_id, report, view, dashboard, reader (their
 -- email, else their id; NULL without sign-in), outcome (ok, failed, dropped, unfinished, cached), rows, seconds,
--- written_by (Board, Export, Mailing, Dev app). The reader is for counting: no report shows it but usage_readers.
+-- written_by (Board, Export, Mailing, Dev app), prepared (the board read it ahead of its readers: nobody opened it). The reader is
+-- for counting: no report shows it but usage_readers.
 select logged_at, run_id, nullif(url_decode(regexp_extract(' ' || context || ' ', ' report=([^ ]*) ', 1)), '') as report,
        nullif(url_decode(regexp_extract(' ' || context || ' ', ' view=([^ ]*) ', 1)), '') as view,
        -- a dashboard readers keep in the board's storage has an id: its name is a reader's own words
@@ -8,7 +9,7 @@ select logged_at, run_id, nullif(url_decode(regexp_extract(' ' || context || ' '
             else nullif(url_decode(regexp_extract(' ' || context || ' ', ' dashboard=([^ ]*) ', 1)), '') end as dashboard,
        coalesce(nullif(url_decode(regexp_extract(' ' || context || ' ', ' email=([^ ]*) ', 1)), ''),
                 nullif(url_decode(regexp_extract(' ' || context || ' ', ' sub=([^ ]*) ', 1)), '')) as reader,
-       outcome, rows, seconds, written_by
+       outcome, rows, seconds, written_by, context like '% prepared=yes%' or context like 'prepared=yes%' as prepared
 from (
   select min(logged_at) as logged_at, run_id, coalesce(max(context), '') as context, min(written_by) as written_by,
          case when bool_or(rest like ' failed after %') then 'failed' when bool_or(regexp_matches(rest, '^: \d+ rows in ')) then 'ok'

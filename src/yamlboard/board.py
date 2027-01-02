@@ -205,7 +205,9 @@ def settle() -> None:
     if folder is None:
         st.session_state.pop(READ, None)
     else:
-        st.session_state[READ] = (str(folder), _latest(str(folder)))
+        st.session_state[READ] = (str(folder), latest := _latest(str(folder)))
+        if PREPARING is None and isinstance(latest.board, region.Board) and latest.board.prepared and not can_import() and cache_ttl():
+            start_preparing()  # the board did not start with a list (``cli``): it has one now
 
 
 def _shown(folder: str) -> _Folder:
@@ -1450,9 +1452,9 @@ class _Ahead:
                           definition, params)
 
 
-def versions_now(place: q.Place) -> dict[Any, versions.Known] | None:
-    """The versions that ``place`` depends on as they are now, for no page: nobody waits for a look. None: one is not known."""
-    return _looked(place, {}, (0,))
+def versions_now(place: q.Place, wait: float = 0) -> dict[Any, versions.Known] | None:
+    """The versions that ``place`` depends on as they are now, for no page. None: one is not known."""
+    return _looked(place, {}, (0, wait) if wait else (0,))
 
 
 def read_ahead(one: prepare.Opening, place: q.Place, known: Mapping[Any, versions.Known]) -> None:
@@ -1460,6 +1462,70 @@ def read_ahead(one: prepare.Opening, place: q.Place, known: Mapping[Any, version
     about = {"view": "Dashboard", "dashboard": one.dashboard.label} if one.dashboard else {"view": settings.opens_on(one.report)}
     with logs.context(report=one.report.id, **about, prepared="yes"), times.holding(_stands(place, known)):
         prepare.read(one, place, _Ahead(known, one.report.cache))
+
+
+class _Prepared:
+    """What ``prepare.Rounds`` needs of this board."""
+
+    def where(self, url: q.Place) -> Any:
+        return address_of(url)
+
+    def look(self, url: q.Place, wait: bool) -> prepare.Now | None:
+        """``wait``: a few seconds for a first look. Each is a use of the version: it is looked at though nobody reads."""
+        known = versions_now(url, LIMIT if wait else 0)
+        return known and prepare.Now((*(k.number for k in known.values()), times.today(url.zone), time.gmtime()[:3]), known)
+
+    def read(self, one: prepare.Opening, url: q.Place, known: Any) -> None:
+        with i18n.spoken(i18n.ENGLISH):  # no browser says another
+            read_ahead(one, url, known)
+
+
+def pages_to_prepare(before: Any) -> tuple[Any, list[tuple[prepare.Opening, q.Place]]] | None:
+    """The list of ``board.yml`` with where each page reads, and what it was read from; None: that is ``before``. Read apart from the
+    sessions' (``_latest``), for no reader."""
+    copy = deployed.follower().current() if deployed.on() else None  # held by the caller as long as its list is in use
+    folder, datasources = copy.folder if copy else Path(os.environ["YAMLBOARD_REPORTS"]), os.environ.get("YAMLBOARD_DATASOURCES")
+    if (now := copy or prepare.files(folder, datasources)) == before:
+        return None
+    asked = region.load(folder).prepare
+    if not (asked.dashboards or asked.reports):
+        return now, []
+    ws = Workspace.open(folder, datasources)
+    pages, wrong = prepare.openings(asked, ws.reports, dashboards.load_dir(folder / "dashboards")[0])
+    for problem in wrong:  # a report that does not load is none: `validate` says why
+        logging.getLogger(logs.LOGGER).warning("%s", problem)
+    return now, [(one, url) for one in pages if prepare.why_not(one.report, url := ws.url(one.report)) is None]
+
+
+PREPARING: prepare.Rounds | None = None
+_STARTING = threading.Lock()
+
+
+def start_preparing() -> None:
+    """Prepare the pages of ``board.yml`` from now on, in threads of their own; once."""
+    global PREPARING
+    with _STARTING:
+        if PREPARING is None:
+            PREPARING = prepare.Rounds(_Prepared())
+            VERSIONS.moved = PREPARING.wake
+            threading.Thread(target=_follow_pages, args=(PREPARING,), name="yamlboard-pages", daemon=True).start()
+
+
+def _follow_pages(rounds: prepare.Rounds, stop: threading.Event | None = None) -> None:
+    seen, said, stop, log = None, "", stop or threading.Event(), logging.getLogger(logs.LOGGER)
+    while not stop.is_set():
+        try:
+            if found := pages_to_prepare(seen):
+                seen, pages = found
+                rounds.show(pages)
+            said = ""
+        except deployed.Closed:  # the board shows nothing either
+            pass
+        except Exception as e:  # noqa: BLE001 — a folder that does not load now may do later; its pages say why
+            if (why := type(e).__name__) != said:
+                log.warning("prepare: the reports folder does not load: %s", why)
+            said = why
+        stop.wait(prepare.TICK)
 
 
 def auto_refresh(key: str, every: float | None) -> None:

@@ -129,7 +129,7 @@ curl --fail -X POST -H "Authorization: Bearer $YAMLBOARD_HINT_TOKEN" http://127.
   look: do not let your job fail on it.
 - The board looks at once, then 5 and 30 seconds later, as the database may show the new data a little after the job wrote it. However many calls come, it looks
   at a version once a second at most, and less often if its query is slow.
-- It looks only at the versions that somebody used in the last 10 minutes. The others are looked at when a reader comes back.
+- It looks only at the versions that somebody used in the last 10 minutes, and at those of the [pages it prepares](#pages-ready-before-anybody-opens-them). The others are looked at when a reader comes back.
 - The answer is `204`, or `401` for a wrong token. It does not wait for the look.
 
 **The token** has 32 characters at least. `YAMLBOARD_HINT_TOKEN='${file:/run/secrets/hint}'` reads it from a file, at each call. To change it with no lost
@@ -145,6 +145,35 @@ write `--hints 0.0.0.0:9465`:
 
 An accepted call is in the log, with the address it came from. The [metrics](metrics.md) count the accepted and the refused ones.
 
+### Pages ready before anybody opens them
+
+With a version, the first reader after new data waits for the queries. The board can run them ahead, for the pages that you choose:
+
+```yaml
+# board.yml
+prepare:
+  dashboards: [Sales overview]     # by name, as the board lists them
+  reports: [stock, sales]          # by id
+```
+
+It reads these pages when it starts, when their version changes, and when a file of the reports folder changes: the dashboards first, each list in its order.
+Then a page opens with no query, but for its drawing. The list is best kept short: these are the pages that people open first, not all of them.
+
+- **Write a longer `cache`** on these reports or on their datasource. Without one, a prepared page is ready for 10 minutes only, as any result.
+- What is ready is the page **as it opens**: its own parameters and filters. A filter that a reader changes, a saved view or a link with filters runs its query, as before.
+- A page with a period such as *Last hour* is ready for [10 minutes](#periods-that-end-now) after the new data. After midnight, the pages are read again, as a report can say "today".
+- **The readers go first.** The board runs one query at a time on each datasource, and waits for those of the readers, 10 seconds at most for each.
+- **It ends.** When new data comes while it reads, it finishes its list, then reads once more what is out of date. It starts again a minute later at the soonest. Data that changes
+  every few seconds would keep your database busy all the time: give it a longer `every`.
+- Set a [`timeout`](query-timeout.md): a query that never ends would stop the preparing of its datasource.
+- The results take 64 MB at most in all. Past that, those that were used the longest ago are dropped, the prepared ones too.
+- Each replica prepares for itself. In the [run log](run-log.md) these queries are marked `prepared=yes`, and the [metrics](metrics.md) count the rounds that left a page not ready.
+
+**Not prepared yet**: a report that uses a [reader's values](../concepts/row-level-security.md), one that joins several datasources, one with `cache: off`. `yamlboard validate` names them. It refuses
+a name that is not in the folder, and a page with no version at all.
+
+yamlboard 1.17 and older refuse a `board.yml` that has `prepare`: update every board first.
+
 ### Several readers at once
 
 When several readers ask for the same result, its query runs once and the others wait for it. They wait for the datasource's
@@ -153,7 +182,7 @@ When several readers ask for the same result, its query runs once and the others
 ### What it costs
 
 - Each replica looks for itself. At `every: 10s`, that is at most 8,640 small queries a day, and none once nobody has read one of the reports
-  for 10 minutes.
+  for 10 minutes, unless it is for a page that the board prepares.
 - **A warehouse that bills its running time** can be kept awake by a look every few seconds: write `every: 1h` there, and
   [let the job call](#let-the-job-that-loads-the-data-call). What a look costs on Snowflake,
   BigQuery or Databricks was not tried.

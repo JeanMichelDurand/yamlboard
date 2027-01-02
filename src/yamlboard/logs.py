@@ -314,7 +314,8 @@ class Run:
 
     @property
     def reader(self) -> str:
-        return self.fields.get("email") or self.fields.get("sub", "")
+        """Who read it; ``(prepared)``: nobody, the board read it ahead (``prepare``)."""
+        return self.fields.get("email") or self.fields.get("sub") or ("(prepared)" if self.fields.get("prepared") else "")
 
 
 def _when(text: str) -> datetime:

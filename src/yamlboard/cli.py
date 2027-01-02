@@ -15,6 +15,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterator, Mapping
 from datetime import datetime, timedelta, timezone
@@ -50,6 +51,7 @@ from yamlboard.names import (
     MAX_ROWS_VAR,
     MOST_ROWS,
     OWN_THEME,
+    PREPARE_VAR,
     PROPOSE_VAR,
     RULED_VAR,
     THEME_FILES,
@@ -190,7 +192,7 @@ def _validate(args: argparse.Namespace) -> int:
     errors += [(r.path, p) for r in ws.reports.values() for p in _link_problems(r, ws.reports)]
     for found, say in zip(_datasource_versions(ws.datasources), (errors, warnings), strict=True):
         say += [(str(ws.datasources_file), p) for p in found]
-    if board_file and (weeks.prepare.dashboards or weeks.prepare.reports):
+    if board_file and weeks.prepared:
         from yamlboard import dashboards, prepare
 
         for found, say in zip(prepare.problems(weeks.prepare, ws.reports, dashboards.load_dir(Path(args.reports) / "dashboards")[0],
@@ -972,7 +974,7 @@ def _streamlit(app: str, env: dict[str, str], extra: list[str], log_dir: str | N
         # from a dev server on port 3000 instead of its bundled files.
         env.setdefault("STREAMLIT_GLOBAL_DEVELOPMENT_MODE", "false")
     cmd = _streamlit_cmd()
-    if (env.get(metrics.VAR) or env.get(hints.VAR)) and not FROZEN:  # Streamlit's process must count, and answer before anybody opens a page
+    if _before_streamlit(env) and not FROZEN:  # Streamlit's process must count, and answer before anybody opens a page
         cmd = [sys.executable, "-m", "yamlboard", STREAMLIT]
     return _call([*cmd, "run", str(script), *extra], env=env)
 
@@ -1008,6 +1010,34 @@ def _hints(env: dict[str, str], given: str | None) -> int:
     env[hints.VAR] = text
     print(f"yamlboard: hints on {metrics.url(host, port, hints.PATH)}" + ("" if _is_loopback(host) else (
         ", in plain HTTP: its token can be read on the way, so keep it on a private network")), file=sys.stderr)
+    return 0
+
+
+def _before_streamlit(env: Mapping[str, str]) -> bool:
+    """Something of ours starts in Streamlit's process before it does."""
+    return any(env.get(name) for name in (metrics.VAR, hints.VAR, PREPARE_VAR))
+
+
+def _prepare_pages() -> int:
+    """Read the pages of ``board.yml`` as soon as the board listens, before anybody opens one. What they need is loaded here, in the main
+    thread: loaded beside it, two threads would import the same modules."""
+    if not os.environ.get(PREPARE_VAR):
+        return 0
+    from streamlit import runtime
+
+    from yamlboard import board
+
+    def start() -> None:
+        while not runtime.exists():  # a board that cannot listen reads nothing
+            time.sleep(0.2)
+        try:
+            logs.setup("yamlboard.log")
+        except logs.LogDirError:  # no log, no query: the pages say so
+            return
+        if board.cache_ttl():
+            board.start_preparing()
+
+    threading.Thread(target=start, name="yamlboard-prepare-start", daemon=True).start()
     return 0
 
 
@@ -1305,7 +1335,7 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
     except audit.AuditError as e:
         print(f"yamlboard: {e}: not starting", file=sys.stderr)
         return 2
-    for name in ("YAMLBOARD_REPORTS", IMPORT_VAR, editing.EDIT_VAR, HISTORY_VAR, PROPOSE_VAR, deployed.ADDRESS_VAR):  # set from the arguments only, whatever the shell says
+    for name in ("YAMLBOARD_REPORTS", IMPORT_VAR, editing.EDIT_VAR, HISTORY_VAR, PROPOSE_VAR, PREPARE_VAR, deployed.ADDRESS_VAR):  # set from the arguments only, whatever the shell says
         env.pop(name, None)
     if args.history:
         env[HISTORY_VAR] = "1"
@@ -1317,8 +1347,11 @@ def _run(args: argparse.Namespace, extra: list[str]) -> int:
         env["YAMLBOARD_REPORTS"] = str(Path(args.reports).resolve())
         env.update(getattr(args, "copy", {}))
         # Without the file, nothing that reads it is loaded: this process waits as long as the board runs.
-        if any((Path(args.reports) / name).is_file() for name in BOARD_FILES) and (weeks := _region(args.reports)).week:
-            print(f"yamlboard: {weeks.said()}", file=sys.stderr)
+        if any((Path(args.reports) / name).is_file() for name in BOARD_FILES):
+            if (weeks := _region(args.reports)).week:
+                print(f"yamlboard: {weeks.said()}", file=sys.stderr)
+            if weeks.prepared:
+                env[PREPARE_VAR] = "1"
         if args.edit:
             env[editing.EDIT_VAR] = "1"
         if (args.edit or proposals and not editing.has_access_rules(Path(args.reports))) and (why := _loopback_only(env, extra)):
@@ -1751,8 +1784,8 @@ def _log(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
-    if argv[:1] == [STREAMLIT] and (FROZEN or os.environ.get(metrics.VAR) or os.environ.get(hints.VAR)):  # yamlboard calling itself (_streamlit)
-        return _serve_metrics() or _serve_hints() or _run_streamlit(argv[1:])
+    if argv[:1] == [STREAMLIT] and (FROZEN or _before_streamlit(os.environ)):  # yamlboard calling itself (_streamlit)
+        return _serve_metrics() or _serve_hints() or _prepare_pages() or _run_streamlit(argv[1:])
     with i18n.spoken(i18n.ENGLISH):  # what a command prints; the emails of `send` and `alert` have theirs (i18n.mailed)
         try:
             return _main(argv)

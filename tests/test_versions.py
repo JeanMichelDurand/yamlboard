@@ -274,16 +274,16 @@ def test_after_a_quiet_time_a_number_waits_for_a_look(found, base, clock):
     assert found.turn() == 1 and get(found, base, every=3600).number == a.number
 
 
-def test_what_is_kept_is_looked_at_though_nobody_uses_it(found, base, clock):
-    first(found, base)
-    found.keep({"d": {Q}})
-    clock.t += IDLE + 1
-    assert found.turn() == 1
-    found.keep({})
-    clock.t += 11
-    assert found.turn() == 1  # its time starts as it is let go
-    clock.t += IDLE
-    assert found.turn() == 0
+def test_who_waits_for_new_data_is_told_of_each_new_number_and_of_nothing_else(found, base, clock):
+    told = []
+    found.moved = lambda: told.append(get(found, base).number)  # which may ask for the number at once
+    a = first(found, base)
+    for row in ([("v", 1)], [("v", 2)], [], [("v", 2)]):
+        base.row = row
+        clock.t += 11
+        found.turn()
+        get(found, base)
+    assert len(told) == 2 and told[0] == a.number
 
 
 def test_a_call_that_no_look_follows_ends_the_number(found, base, clock):
@@ -652,5 +652,4 @@ def test_new_data_gives_a_new_number_by_itself(monkeypatch):
 def test_nothing_runs_until_a_version_is_asked_for():
     before = threading.active_count()
     Versions().called()
-    Versions().keep({})
     assert threading.active_count() == before

@@ -162,10 +162,11 @@ curl -X POST -H "Authorization: Bearer $YAMLBOARD_HINT_TOKEN" http://board:9465/
 
 ## Preparing
 
-A round starts when a version changes, when the board starts, and when the reports folder changes. It goes down the list and asks for what each page
+A round starts when a version changes, when the board starts, when the reports folder changes, and when the day does, in UTC or in the board's zone: a result is of one day. It goes down the list and asks for what each page
 asks when it opens with its default parameters and filters. What is already there costs nothing.
 
-- **Readers first.** One statement at a time per datasource.
+- **Readers first.** One statement at a time per datasource, after those of the readers that run there, 10 seconds at most. Each datasource has its own rounds: one that hangs does not stop the others.
+- A page that fails is not tried again until its data, or the folder, changes.
 - **It ends.** New data during a round does not start the list again: it goes on under the new version, then does **one** more pass, for the pages
   done under the old one. Whatever comes after waits for the next round, which starts a minute after the last one ended at the soonest. So data that changes all the
   time makes the board neither read without a stop, nor always leave out the last pages. The metrics count the rounds and those that ended with a page not ready.

@@ -126,7 +126,12 @@ class Board(BaseModel):
 
     prepare: Prepare = Field(Prepare(), description="The pages whose results are read as soon as new data is there, before anybody opens "
                                                     "them: the dashboards first, each list in its order. Their reports need a `version`. See "
-                                                    "[Cache query results](../how-to/cache.md)")
+                                                    "[Cache query results](../how-to/cache.md#pages-ready-before-anybody-opens-them)")
+
+    @property
+    def prepared(self) -> bool:
+        """It names pages to read ahead."""
+        return bool(self.prepare.dashboards or self.prepare.reports)
 
     def _default(self, key: str) -> str | None:
         return REGIONS[self.region][key] if self.region else None

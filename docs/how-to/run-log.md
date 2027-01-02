@@ -38,6 +38,9 @@ too, with the reader who saw it and the id of the run that produced it. Values a
 2026-12-02T10:05:00.000+00:00 INFO yamlboard [sub=Ab3x… tid=0a1b… email=bob@example.com report=sales view=Chart] run 1293ca53-… served from the cache
 ```
 
+A run marked `prepared=yes` was made by the board before anybody opened the page (see
+[`prepare`](cache.md#pages-ready-before-anybody-opens-them)): it has no reader, and `yamlboard log` writes `(prepared)` in that column.
+
 To record sign-ins, refusals and exports for a security team, see the [audit trail](audit-trail.md).
 
 ## Read it back: `yamlboard log`

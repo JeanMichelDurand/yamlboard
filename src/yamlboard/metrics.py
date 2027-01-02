@@ -156,6 +156,10 @@ def render(sessions: Callable[[], int | None] = _sessions) -> str:
                 for o, n in ((OK, looks - failed), (ERROR, failed))])
         metric("yamlboard_version_known", "gauge", "0: no recent look says the version, and its reports are cached by time.",
                [f"yamlboard_version_known{_labels(version=name)} {int(known)}" for name, (*_, known) in found])
+    if (rounds := getattr(sys.modules.get("yamlboard.board"), "PREPARING", None)) is not None and (done := sorted(rounds.figures().items())):
+        metric("yamlboard_prepare_rounds_total", "counter", "Rounds of `prepare`; not_ready: one that ended with a page not ready.",
+               [f"yamlboard_prepare_rounds_total{_labels(datasource=name, outcome=o)} {n}" for name, (every, unready) in done
+                for o, n in ((OK, every - unready), ("not_ready", unready))])
     return "\n".join(out) + "\n"
 
 

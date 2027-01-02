@@ -9,17 +9,27 @@ Nothing here has a reader: a report that binds a reader's value is left out. No 
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+import logging
+import os
+import threading
+import time
+from collections.abc import Callable, Hashable, Iterable, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 
-from yamlboard import dashboards, kpi, settings
+from yamlboard import dashboards, kpi, logs, settings
 from yamlboard import query as q
 from yamlboard.dashboards import Cell, Dashboard, Plan
 from yamlboard.dialects import Dialect, as_offered
 from yamlboard.region import Prepare
 from yamlboard.said import Said
 from yamlboard.schema import Report
+
+log = logging.getLogger(logs.LOGGER)
+
+REST = 60.0  # seconds from the end of a round to the next one, whatever comes in between
+TICK = 30.0  # seconds between two looks at the folder, at the day, and at versions that say nothing by themselves
 
 
 @dataclass(frozen=True)
@@ -209,3 +219,165 @@ def _report(report: Report, url: Any, asks: Asks) -> None:
         asked.map(plan.measures[0])
     elif plan.measures:
         asked.chart(plan, plan.measures)
+
+
+# --- when ---------------------------------------------------------------------------------------------------------------
+
+
+def files(folder: Path, datasources: str | None) -> tuple[Any, ...]:
+    """What changes when a file of the reports folder does: its reports, its dashboards, its SQL. Cheap: nothing is read."""
+    found = [p for p in folder.rglob("*") if p.suffix in (".yml", ".yaml", ".json", ".sql")] + ([Path(datasources)] if datasources else [])
+    return tuple(sorted((str(p), s.st_mtime_ns, s.st_size) for p in found if (s := _stat(p))))
+
+
+def _stat(path: Path) -> os.stat_result | None:
+    try:
+        return path.stat()
+    except OSError:  # taken away meanwhile
+        return None
+
+
+@dataclass(frozen=True)
+class Now:
+    """What a page would be read under: ``key`` changes when what was read before is not found any more."""
+
+    key: Hashable
+    known: Any  # for ``Board.read``
+
+
+class Board(Protocol):
+    """What the rounds need of the board."""
+
+    def where(self, url: Any) -> Hashable:
+        """What tells a datasource from another."""
+
+    def look(self, url: Any, wait: bool) -> Now | None:
+        """What is known of the data there, read before anything else. None: nothing for now. ``wait``: for a first look."""
+
+    def read(self, one: Opening, url: Any, known: Any) -> None: ...
+
+
+@dataclass
+class _Line:
+    """The pages of one datasource, in the order of the list: one query at a time there, whatever the others do."""
+
+    name: str
+    pages: list[tuple[Opening, Any]] = field(default_factory=list)
+    done: dict[int, Hashable] = field(default_factory=dict)  # by place in ``pages``: the key it was read under
+    failed: set[int] = field(default_factory=set)
+    ended: float | None = None  # the last round
+    rounds: int = 0
+    unready: int = 0  # the rounds that ended with a page not ready
+    running: bool = False  # it has a thread
+
+
+class Rounds:
+    """Reads the pages again each time their data changes (``wake``, or a look every ``TICK``). A round reads what changed, then once more
+    what changed meanwhile, and ends: data that changes all the time neither keeps it running nor leaves the last pages out.
+    ``threads`` False: nothing runs by itself (``turn``), for tests."""
+
+    def __init__(self, board: Board, threads: bool = True, clock: Callable[[], float] = time.monotonic) -> None:
+        self._board, self._threads, self._clock = board, threads, clock
+        self._changed = threading.Condition()
+        self._lines: dict[Hashable, _Line] = {}
+        self._calls = 0  # of ``wake``
+        self._told: set[str] = set()
+
+    def show(self, pages: Iterable[tuple[Opening, Any]]) -> None:
+        """The list as it is now, each with where it reads (``Workspace.url``)."""
+        with self._changed:
+            new: dict[Hashable, list[tuple[Opening, Any]]] = {}
+            for one, url in pages:
+                new.setdefault(self._board.where(url), []).append((one, url))
+            for where in dict.fromkeys([*self._lines, *new]):
+                found = new.get(where, [])
+                line = self._lines.setdefault(where, _Line(found[0][0].report.datasource if found else ""))
+                line.pages, line.done, line.failed = found, {}, set()
+                if self._threads and found and not line.running:
+                    line.running = True
+                    threading.Thread(target=self._loop, args=(line,), name="yamlboard-prepare", daemon=True).start()
+            self._told.clear()
+            self._calls += 1
+            self._changed.notify_all()
+
+    def wake(self) -> None:
+        """Something may have changed."""
+        with self._changed:
+            self._calls += 1
+            self._changed.notify_all()
+
+    def figures(self) -> dict[str, tuple[int, int]]:
+        """By datasource: the rounds that ended, and those that left a page not ready."""
+        out: dict[str, tuple[int, int]] = {}
+        with self._changed:
+            for line in self._lines.values():
+                rounds, unready = out.get(line.name, (0, 0))
+                out[line.name] = (rounds + line.rounds, unready + line.unready)
+        return out
+
+    def turn(self) -> int:
+        """The round of each datasource that is due, in this thread; how many. Only without threads."""
+        return sum(self._round(line) for line in list(self._lines.values()))
+
+    def _loop(self, line: _Line) -> None:
+        while True:
+            with self._changed:
+                calls = self._calls
+                if not line.pages:
+                    line.running = False  # with the lock: ``show`` starts another
+                    return
+            try:
+                self._round(line)
+            except Exception as e:  # noqa: BLE001 — the next round may do
+                self._say(f"prepare: the pages on {line.name}: {type(e).__name__}")
+            with self._changed:
+                rest = 0.0 if line.ended is None else line.ended + REST - self._clock()
+                if rest > 0:
+                    self._changed.wait_for(lambda: False, min(rest, TICK))  # whoever calls: not before
+                else:
+                    self._changed.wait_for(lambda calls=calls: self._calls != calls, TICK)
+
+    def _round(self, line: _Line) -> bool:
+        with self._changed:
+            pages, done, failed = line.pages, line.done, line.failed
+        if line.ended is not None and self._clock() - line.ended < REST:
+            return False
+        began, read = self._clock(), 0
+        first = self._moved(pages, done, wait=line.ended is None)
+        if not any(now for _, now in first):
+            return False
+        for changed in (first, None):  # then once more, for what was read under what is not the last version any more
+            for i, now in self._moved(pages, done) if changed is None else changed:
+                if pages is not line.pages:  # another list since: the next round reads it
+                    break
+                now = now and self._board.look(pages[i][1], False)  # of now, not of when the round began
+                if now is None:
+                    continue
+                done[i], read = now.key, read + 1
+                failed.discard(i)
+                if not self._read(*pages[i], now.known):
+                    failed.add(i)
+        left = failed | {i for i, _ in self._moved(pages, done)}
+        with self._changed:
+            line.ended, line.rounds, line.unready = self._clock(), line.rounds + 1, line.unready + bool(left)
+        log.info("prepare: %d of %d ready on %s, %d read in %.1f s", len(pages) - len(left), len(pages), line.name, read, line.ended - began)
+        return True
+
+    def _moved(self, pages: list[tuple[Opening, Any]], done: Mapping[int, Hashable], wait: bool = False) -> list[tuple[int, Now | None]]:
+        """The pages that are not read under what is known now, with that. None: nothing is known, so they are not ready either."""
+        now = [self._board.look(url, wait) for _, url in pages]
+        return [(i, x) for i, x in enumerate(now) if x is None or x.key != done.get(i)]
+
+    def _read(self, one: Opening, url: Any, known: Any) -> bool:
+        try:
+            self._board.read(one, url, known)
+        except Exception as e:  # noqa: BLE001 — this page's: the others are read
+            # Not its text, which can quote the data: a query that failed has its own line, with its run.
+            self._say(f"prepare: {one.page}: report {one.report.id} is not ready: {type(e).__name__}")
+            return False
+        return True
+
+    def _say(self, why: str) -> None:
+        if why not in self._told:
+            self._told.add(why)
+            log.warning("%s", why)

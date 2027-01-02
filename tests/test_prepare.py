@@ -7,6 +7,7 @@ import threading
 import time
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -14,7 +15,7 @@ from streamlit.testing.v1 import AppTest
 
 import yamlboard
 from tests.test_fresh_data import Data
-from yamlboard import board, cli, dashboards, dialects, logs, prepare, results, times, versions
+from yamlboard import board, cli, dashboards, dialects, logs, metrics, prepare, results, times, versions
 from yamlboard.engine import Workspace
 from yamlboard.region import Prepare
 from yamlboard.version_query import look_failure
@@ -325,3 +326,106 @@ def test_what_is_read_ahead_lets_the_readers_go_first(folder, looks, monkeypatch
         start = time.monotonic()
         board.READERS.first(place, 0.2)
         assert time.monotonic() - start >= 0.2
+
+
+# --- on the board ---------------------------------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def started(folder, monkeypatch):
+    """A board on the folder whose first page starts the preparing; ``started()`` opens it, and the fixture stops it."""
+    made = versions.Versions(look_failure)
+    monkeypatch.setattr(board, "VERSIONS", made)
+    monkeypatch.setattr(board, "KEPT", results.Results(10**8))
+    monkeypatch.setattr(board, "PREPARING", None)
+    monkeypatch.setattr(prepare, "REST", 0.05)
+    monkeypatch.setattr(prepare, "TICK", 0.05)
+    monkeypatch.setenv("YAMLBOARD_REPORTS", str(folder.root))
+    monkeypatch.delenv("YAMLBOARD_CACHE_TTL", raising=False)
+    stop = threading.Event()
+    follow = board._follow_pages
+    monkeypatch.setattr(board, "_follow_pages", lambda rounds: follow(rounds, stop))
+    yield lambda: opened([])
+    stop.set()
+    if board.PREPARING:
+        board.PREPARING.show([])
+    for looker in made._lookers.values():
+        looker.versions.clear()
+
+
+def until(true, seconds=10):
+    end = time.monotonic() + seconds
+    while not true() and time.monotonic() < end:
+        time.sleep(0.02)
+    assert true()
+
+
+def test_the_board_reads_its_list_at_the_start_and_when_the_data_or_the_folder_changes(folder, started, asked):
+    folder.report("first")
+    dashboard(folder, "D", "sales")
+    started()
+    assert board.PREPARING is None, "no list, no thread"
+    board_yml(folder, prepare={"reports": ["sales"]})
+    started()
+    until(lambda: board.PREPARING and board.PREPARING.figures() == {"default": (1, 0)})
+    assert not what_they_ask("report", ["sales"], asked)
+    folder.load(100)
+    until(lambda: board.PREPARING.figures()["default"][0] >= 2)
+    assert not what_they_ask("report", ["sales"], asked)
+    board_yml(folder, prepare={"reports": ["sales"], "dashboards": ["D"]})
+    until(lambda: board.PREPARING.figures()["default"][0] >= 3)
+    assert not what_they_ask("dashboard", ["D"], asked)
+
+
+def test_a_new_version_wakes_the_rounds_at_once(folder, started, monkeypatch):
+    board_yml(folder, prepare={"reports": ["sales"]})
+    started()
+    until(lambda: board.PREPARING and board.PREPARING.figures() == {"default": (1, 0)})
+    monkeypatch.setattr(prepare, "TICK", 60)
+    time.sleep(0.3)  # the wait that has begun is the short one
+    folder.load(100)
+    until(lambda: board.PREPARING.figures()["default"][0] >= 2)
+
+
+def test_a_folder_that_breaks_keeps_what_there_was(folder, started, caplog):
+    board_yml(folder, prepare={"reports": ["sales"]})
+    started()
+    until(lambda: board.PREPARING and board.PREPARING.figures() == {"default": (1, 0)})
+    (folder.root / "board.yml").write_text("prepare: [")
+    time.sleep(0.3)
+    folder.load(7)
+    until(lambda: board.PREPARING.figures()["default"][0] >= 2)
+
+
+def test_a_deployed_copy_is_read_again_with_each_version_of_it(folder, monkeypatch):
+    board_yml(folder, prepare={"reports": ["sales"]})
+    copies = [board.deployed.Version(folder.root, "same", False) for _ in range(2)]
+    monkeypatch.setattr(board.deployed, "on", lambda: True)
+    monkeypatch.setattr(board.deployed, "follower", lambda: SimpleNamespace(current=lambda: copies[0]))
+    monkeypatch.delenv("YAMLBOARD_DATASOURCES", raising=False)
+    seen, pages = board.pages_to_prepare(None)
+    assert seen is copies[0] and [one.page for one, _ in pages] == ["sales"]
+    assert board.pages_to_prepare(seen) is None
+    copies.pop(0)
+    assert board.pages_to_prepare(seen)[0] is copies[0]
+
+
+def test_the_metrics_count_the_rounds_by_datasource(monkeypatch):
+    monkeypatch.setattr(board, "PREPARING", SimpleNamespace(figures=lambda: {"default": (5, 2)}))
+    said = metrics.render()
+    assert 'yamlboard_prepare_rounds_total{datasource="default",outcome="ok"} 3' in said
+    assert 'yamlboard_prepare_rounds_total{datasource="default",outcome="not_ready"} 2' in said
+
+
+def test_the_command_starts_it_before_anybody_opens_a_page(folder, monkeypatch):
+    seen = {}
+    monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(cmd=cmd, env=env) or 0)
+    assert cli.main(["run", str(folder.root)]) == 0
+    assert "YAMLBOARD_PREPARE" not in seen["env"] and seen["cmd"][1:3] == ["-m", "streamlit"]
+    board_yml(folder, prepare={"reports": ["sales"]})
+    assert cli.main(["run", str(folder.root)]) == 0
+    assert seen["env"]["YAMLBOARD_PREPARE"] == "1" and seen["cmd"][1:4] == ["-m", "yamlboard", "streamlit"]
+    board_yml(folder)
+    monkeypatch.setenv("YAMLBOARD_PREPARE", "1")
+    assert cli.main(["run", str(folder.root)]) == 0
+    assert "YAMLBOARD_PREPARE" not in seen["env"], "from the folder, whatever the shell says"
