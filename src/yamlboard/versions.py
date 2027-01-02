@@ -5,6 +5,9 @@ version's ``number`` **before** it runs its own query and keeps the result under
 kept under the older number, never the other way. A number is given only while a recent look confirmed it; else None, and the
 result is kept by time, as without a version.
 
+One ``Versions`` a process: a second one, as a reloaded module would make, leaves the threads of the first looking. A thread ends when
+nobody has used its versions for ``IDLE``, so never while a prepared page keeps one (``keep``).
+
 No Streamlit and no database here: a version is given the function that asks. Durations are counted on a monotonic clock; the
 machine's own gives only the times that a page shows.
 """
@@ -30,11 +33,14 @@ EVERY = 10.0  # seconds between two looks, when the author says nothing
 LIMIT = 5.0  # seconds a look may take, and a page waits for one
 IDLE = 600.0  # seconds after its last use that a version is still looked at
 REST = 10  # times what a look took, before the next one: a slow query is not asked all the time
+MOST_REST = 180.0  # seconds of it at most: a look that hung for long must not stop the next ones
 GAP = 1.0  # seconds between two looks, however many calls come
 AGAIN = (5.0, 30.0)  # seconds after a call, the other looks: the job can call before others see what it committed
-CONFIRMED = 60.0  # seconds a number holds after the look that gave it, at least
-WAITS = 3  # waits between two looks that a number holds, when that is longer
+CONFIRMED = 60.0  # seconds a number holds after the look that gave it began, at least
+LATE = 2 * LIMIT  # seconds a look may be late, its own time included: the number holds for that past the next one
+CALLED = LIMIT + GAP  # seconds a call may wait for its look before the number, which may be old, is not used any more
 FORGOTTEN = 86400.0  # seconds after its last use that a version leaves the memory: the longest a result is kept
+_REASONS = 20  # logged for one version until it is known again
 _PAST = 16  # numbers of before, whose last look is still known for the results a page is drawing
 DATA_AT = "data_at"  # the column that says how old the data is
 
@@ -96,9 +102,11 @@ class Version:
         self.failed = False  # the last look
         self.began: float | None = None  # a look is running
         self.confirmed: float | None = None  # when the look that gave ``known`` began; None: to look again before it is used
-        self._wall, self._row, self._said = 0.0, None, ""
+        self._wall, self._row = 0.0, None
+        self._told: set[str] = set()  # the reasons logged since it was last known: each once, though they alternate
         self.next = now  # the next look, by ``every``
         self.calls: tuple[float, ...] = ()  # those a call asked for
+        self.called: float | None = None  # the first call that no look has followed yet
         self.soonest = now  # not before, whoever asks
         self.wait = every  # between the last look and the next
 
@@ -120,7 +128,9 @@ class Version:
     def usable(self, now: float) -> Known | None:
         if self.known is None or self.failed or self.confirmed is None or self._hangs(now):
             return None
-        return self.known if now - self.confirmed <= max(CONFIRMED, WAITS * self.wait) else None
+        if self.called is not None and now - self.called > CALLED:
+            return None
+        return self.known if now - self.confirmed <= max(CONFIRMED, self.wait + LATE) else None
 
     def wanted(self, now: float) -> bool:
         """Whether a page should wait for a look: there is no number, and no failure that says why."""
@@ -129,8 +139,12 @@ class Version:
     def _hangs(self, now: float) -> bool:
         return self.began is not None and now - self.began > LIMIT
 
+    def call(self, now: float) -> None:
+        self.calls = (now, *(now + s for s in AGAIN))
+        self.called = now if self.called is None else self.called
+
     def begin(self, now: float, wall: float) -> None:
-        self.began, self._wall = now, wall
+        self.began, self._wall, self.called = now, wall, None
         self.calls = tuple(c for c in self.calls if c > now)
         self.looks += 1
 
@@ -139,15 +153,16 @@ class Version:
         took = now - began
         if took > LIMIT:
             found, why = None, f"no answer within {LIMIT:g} s"  # a late one is of a time nobody knows
-        self.soonest = now + max(GAP, REST * took)
-        self.wait = took + max(self.every, REST * took)
+        rest = min(REST * took, MOST_REST)
+        self.soonest = now + max(GAP, rest)
+        self.wait = took + max(self.every, rest)
         self.next = began + self.wait
         if found is None:
             self.failures += 1
             self.failed = True
-            if why != self._said:
+            if why not in self._told and len(self._told) < _REASONS:
                 log.warning("version of %s: not known, its reports are cached by time: %s", self.name, why)
-            self._said = why
+                self._told.add(why)
             return
         row, data_at = found
         if self.known is None or row != self._row:
@@ -159,9 +174,10 @@ class Version:
             log.info("version of %s: number %s", self.name, self.known.number)
         else:
             self.known = Known(self.known.number, self._wall, self.known.first, data_at)
-            if self._said:
+            if self._told:
                 log.info("version of %s: known again, number %s", self.name, self.known.number)
-        self._row, self._said, self.failed, self.confirmed = row, "", False, began
+        self._told.clear()
+        self._row, self.failed, self.confirmed = row, False, began
 
 
 class _Looker:
@@ -172,6 +188,7 @@ class _Looker:
         self.versions: dict[Hashable, Version] = {}
         self._threads, self._clock, self._wall, self._why = threads, clock, wall, why
         self._running = False
+        self.busy: float | None = None  # when the look that is running was started, its wait for a turn on the database included
 
     def start(self) -> None:
         """Under ``changed``."""
@@ -210,6 +227,8 @@ class _Looker:
             one = min(due, key=Version.due)
             ask = one.ask
             one.begin(now, self._wall())
+            self.busy = now
+            self.changed.notify_all()  # who waits now knows until when
         found, why = None, "stopped"
         try:
             found = _read(ask())
@@ -220,6 +239,7 @@ class _Looker:
         finally:
             with self.changed:
                 one.end(self._clock(), found, why)
+                self.busy = None
                 self.changed.notify_all()
         return True
 
@@ -254,7 +274,8 @@ class Versions:
             wait: float = LIMIT) -> Known | None:
         """The version to keep a result under; **ask before the result's own query**. None: not known, keep it by time.
         ``datasource``: what its connection is, not its name, which ``name`` is, for the log. ``wait``: the most seconds for a
-        look, when no number can be used and the last look did not fail."""
+        look, when no number can be used and the last look did not fail. Nobody waits for a look that cannot come in time: the thread
+        is held by another one for longer than ``LIMIT``, or this version rests."""
         looker = self._looker(datasource)
         with looker.changed:
             now = self._clock()
@@ -270,13 +291,17 @@ class Versions:
             looker.start()
             looker.changed.notify_all()
             end = now + wait
-            while (found := one.usable(now)) is None and one.wanted(now) and now < end and self._threads:
-                looker.changed.wait(end - now)
+            while (found := one.usable(now)) is None and one.wanted(now) and self._threads:
+                until = end if looker.busy is None else min(end, looker.busy + LIMIT)
+                if now >= until or (looker.busy is None and one.due() > end):
+                    break
+                looker.changed.wait(until - now)
                 now = self._clock()
             return found
 
     def keep(self, wanted: Mapping[Hashable, set[Hashable]]) -> None:
-        """Look at these queries of each datasource though nobody uses them, and at no other: the prepared pages'."""
+        """Look at these queries of each datasource though nobody uses them, and at no other: the prepared pages'. Only those that
+        ``now`` was asked for once, which gives the function that asks."""
         for datasource in [*wanted]:
             self._looker(datasource)
         with self._lock:
@@ -313,7 +338,7 @@ class Versions:
                 now = self._clock()
                 for one in looker.versions.values():
                     if one.live(now):
-                        one.calls = (now, *(now + s for s in AGAIN))
+                        one.call(now)
                 looker.changed.notify_all()
 
     def turn(self) -> int:

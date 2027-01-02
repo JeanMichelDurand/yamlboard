@@ -70,71 +70,104 @@ def first(found, base, **more):
 
 
 def story(seed, before):
-    """Loads, looks, queries, failures, calls and quiet times in a random order. ``before``: the version is read before the query, as
-    it must be. A revision is one state of the data, and its version's row is written with it."""
+    """Loads, looks, queries, failures, hangs, calls and quiet times in a random order, against a model of what each number promises.
+    ``before``: the version is read before the query, as it must be. A revision is one state of the data; its row is written with it,
+    and can be that of an earlier one."""
     dice, clock = random.Random(seed), Clock()
-    base, now, loads, seen, kept, running = Base(clock), 1, [(0.0, 1)], {}, {}, []
-    every = dice.choice([1, 10, 120])
+    base, every = Base(clock), dice.choice([1, 10, 120, 3600])
     found = Versions(threads=False, clock=clock, wall=clock.wall)
+    rev, row, rows, loads = 1, 1, [1], [(0.0, 1)]  # a load: when, on the machine's clock, and its revision
+    seen, kept, running = {}, {}, []  # by number: the revision of its first look; that of the rows kept under it
+    good = None  # the last look, if it was answered in time: when it began, how long it took, the revision it read
+    busy = called = None  # a look that runs; the first call that no look has followed
+    used, back_at = clock.t, 0.0  # the last use; when somebody came back after a quiet time
 
     def number():
+        nonlocal used, back_at
+        t = clock.t
+        if t - used > IDLE:
+            back_at = t
+        used = t
         known = get(found, base, every)
-        return known.number if known else None
-
-    def look():
-        nonlocal now
-        during, looked = dice.random() < 0.3, None
-
-        def ask():
-            nonlocal now, looked
-            looked = now  # the database answers on what it holds as the look begins, and new data comes before the answer does
-            base.looks += 1
-            clock.t += dice.choice([0, 0, 0.2, 3, LIMIT + 1])
-            if during:
-                load()
-            if dice.random() < 0.2:
-                raise OSError("down")
-            return [[("v", looked)]]
-
-        base.ask, kept_ask = ask, base.ask
-        get(found, base, every)
-        if found.turn() and (known := get(found, base, every)) and known.number not in seen:
-            seen[known.number] = looked
-        base.ask = kept_ask
+        if known is None:
+            return None
+        assert good, "the last look failed, or its answer was late"
+        began, took, _ = good
+        assert began >= back_at, "a number of before a quiet time, with no look since"
+        assert t - began <= max(60, took + max(every, min(10 * took, 180)) + 10), "a number that no look confirmed lately"
+        assert busy is None or t - busy <= LIMIT, "the look hangs"
+        assert called is None or t - called <= LIMIT + 1, "a call that no look followed"
+        return known.number
 
     def load():
-        nonlocal now
-        now += 1
-        loads.append((clock.wall(), now))
+        nonlocal rev, row
+        clock.t += 0.001  # no two things at the same instant: what was there at a time is then certain
+        rev += 1
+        if len(rows) > 1 and good and good[2] == rev - 1 and dice.random() < 0.4:  # an earlier row again, when the last one was seen
+            row = dice.choice([r for r in rows if r != row])
+        else:
+            row = max(rows) + 1
+            rows.append(row)
+        loads.append((clock.wall(), rev))
+
+    def ask(*_):
+        nonlocal busy, called, looked
+        busy, called = clock.t, None
+        pause = lambda: dice.choice([0, 0, 0, 0.2, 2, 4, LIMIT + 1])
+        clock.t += pause()
+        if dice.random() < 0.3:
+            load()
+        answer, looked = [[("v", row)]], rev
+        clock.t += pause()
+        number()  # a page comes while it runs
+        if dice.random() < 0.3:
+            load()
+        if dice.random() < 0.2:
+            looked = None
+            raise OSError("down")
+        return answer
+
+    looked = None
+    base.ask = ask
+
+    def look():
+        nonlocal good, busy
+        began = clock.t
+        if found.turn():
+            took, busy = clock.t - began, None
+            good = (began, took, looked) if looked is not None and took <= LIMIT else None
+            if (known := number()) is not None:
+                seen.setdefault(known, looked)
+
+    def call():
+        nonlocal called
+        if clock.t - used <= IDLE:
+            called = clock.t if called is None else called
+        found.called()
 
     def query():
-        if before:
-            running.append((number(), None))
-        else:
-            running.append((None, now))
+        running.append((number(), None) if before else (None, rev))
 
     def answer():
-        if not running:
-            return
-        under, rows = running.pop(dice.randrange(len(running)))
-        under, rows = (under, now) if before else (number(), rows)
-        if under is not None:
-            kept.setdefault(under, rows)
+        if running:
+            under, old = running.pop(dice.randrange(len(running)))
+            under, old = (under, rev) if before else (number(), old)
+            if under is not None:
+                kept.setdefault(under, old)
 
     def read():
-        under = number()
-        if under not in kept:
+        if (under := number()) not in kept:
             return
         assert kept[under] >= seen[under], "rows older than the version they are kept under"
         said = found.standing("d", Q, under)
         assert said and not said.newer
-        there = max(rev for at, rev in loads if at < said.at or rev == 1)
+        there = max(r for at, r in loads if at <= said.at)
         assert kept[under] >= there, "said to be current when newer data was there"
 
-    steps = [look, look, load, query, query, answer, answer, read, read, found.called]
-    for _ in range(150):
+    steps = [look, look, look, load, query, query, answer, answer, read, read, number, call]
+    for _ in range(200):
         dice.choice(steps)()
-        clock.t += dice.choice([0, 0.1, 1, 5, 11, 40]) if dice.random() < 0.97 else IDLE + 1
+        clock.t += dice.choice([0, 0.1, 1, 5, 7, 11, 40]) if dice.random() < 0.97 else dice.choice([IDLE + 1, 3700])
     return len(kept)
 
 
@@ -213,7 +246,7 @@ def test_data_at_is_the_age_of_the_data(found, base):
 # --- how long it holds -------------------------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(("every", "holds"), [(1, 60), (10, 60), (100, 300)])
+@pytest.mark.parametrize(("every", "holds"), [(1, 60), (10, 60), (100, 110), (3600, 3610)])
 def test_a_number_holds_only_while_a_look_confirms_it(found, base, clock, every, holds):
     first(found, base, every=every)
     for _ in range(int(holds)):  # somebody uses it each second, and no look comes
@@ -227,7 +260,7 @@ def test_a_number_holds_only_while_a_look_confirms_it(found, base, clock, every,
 def test_a_number_holds_from_when_its_look_began(found, base, clock):
     base.takes, began = 4, clock.t
     first(found, base)
-    clock.t = began + 3 * 44  # three waits: 4 s for the look, then ten times as much
+    clock.t = began + 60  # the wait is 44: 4 s for the look, then ten times as much
     assert get(found, base)
     clock.t += 1
     assert get(found, base) is None
@@ -251,6 +284,20 @@ def test_what_is_kept_is_looked_at_though_nobody_uses_it(found, base, clock):
     assert found.turn() == 1  # its time starts as it is let go
     clock.t += IDLE
     assert found.turn() == 0
+
+
+def test_a_call_that_no_look_follows_ends_the_number(found, base, clock):
+    first(found, base, every=3600)
+    clock.t += 300
+    get(found, base, every=3600)
+    clock.t += 300
+    found.called()
+    clock.t += LIMIT + 1
+    assert get(found, base, every=3600)
+    found.called()  # another one does not give it more time
+    clock.t += 0.1
+    assert get(found, base, every=3600) is None
+    assert found.turn() == 1 and get(found, base, every=3600)
 
 
 # --- what goes wrong ---------------------------------------------------------------------------------------------------
@@ -303,6 +350,80 @@ def test_a_slow_look_is_not_asked_again_at_once(found, base, clock):
         assert base.looks == looks
 
 
+@pytest.mark.parametrize(("every", "wait"), [(10, 180), (3600, 3600)])
+def test_the_rest_after_a_long_look_has_an_end(found, base, clock, every, wait):
+    base.takes = 600  # a driver that hung, then let go
+    get(found, base, every=every)
+    found.turn()
+    base.takes, ended = 0, clock.t
+    at = []
+    while clock.t < ended + wait + 5:
+        get(found, base, every=every)
+        if found.turn():
+            at.append(clock.t - ended)
+        clock.t += 1
+    assert at[0] == wait
+    base.takes = 600
+    clock.t += every
+    get(found, base, every=every)
+    found.turn()
+    get(found, base, every=every)
+    found.called()
+    clock.t += 180
+    assert found.turn() == 1, "a call waits for three minutes at most"
+
+
+def test_a_look_that_hangs_ends_the_number(found, base, clock):
+    first(found, base)
+    clock.t += 11
+    got = []
+
+    def hangs():
+        for _ in range(3):
+            got.append(get(found, base))
+            clock.t += LIMIT / 2 + 0.1
+        return [[("v", 1)]]
+
+    base.ask = hangs
+    get(found, base)
+    found.turn()
+    assert [g is not None for g in got] == [True, True, False]
+
+
+def test_a_version_is_never_looked_at_twice_at_once(found, base, clock):
+    inside = []
+
+    def ask():
+        found.called()
+        clock.t += 2
+        inside.append(found.turn())
+        return [[("v", 1)]]
+
+    base.ask = ask
+    get(found, base)
+    assert found.turn() == 1 and inside == [0]
+
+
+def test_reasons_that_alternate_are_said_once_each(found, base, clock, caplog):
+    get(found, base)
+    for i in range(10):
+        base.error = OSError() if i % 2 else KeyError()
+        found.turn()
+        clock.t += 11
+        get(found, base)
+    assert [r.getMessage().rpartition(": ")[2] for r in caplog.records] == ["KeyError", "OSError"]
+
+
+def test_the_numbers_of_before_are_not_kept_for_ever(found, base, clock):
+    numbers = []
+    for i in range(50):
+        base.row = [("v", i)]
+        numbers.append(first(found, base).number)
+        clock.t += 11
+    one = found._lookers["d"].versions[Q]
+    assert len(one.past) == versions._PAST and found.standing("d", Q, numbers[0]) is None and found.standing("d", Q, numbers[-2]).newer
+
+
 # --- a call ------------------------------------------------------------------------------------------------------------
 
 
@@ -334,6 +455,18 @@ def test_a_call_looks_at_nothing_that_nobody_uses(found, base, clock):
     clock.t += IDLE + 1
     found.called()
     assert found.turn() == 0
+
+
+def test_a_call_while_nobody_reads_asks_for_nothing_later(found, base, clock):
+    first(found, base, every=3600)
+    clock.t += IDLE + 1
+    found.called()
+    before = base.looks
+    for _ in range(60):
+        get(found, base, every=3600)
+        found.turn()
+        clock.t += 1
+    assert base.looks - before == 1, "the one of who came back"
 
 
 # --- what a page says --------------------------------------------------------------------------------------------------
@@ -399,6 +532,38 @@ def test_a_look_that_hangs_holds_nobody_and_no_other_datasource(monkeypatch):
     finally:
         stop.set()
     until(lambda: found._lookers["slow"].versions[Q].failures == 1)  # its late answer is dropped
+
+
+def test_nobody_waits_for_a_version_whose_thread_is_held_by_another(monkeypatch):
+    monkeypatch.setattr(versions, "LIMIT", 0.3)
+    found, stop = Versions(), threading.Event()
+
+    def hangs():
+        stop.wait(10)
+        return [[("v", 1)]]
+
+    def timed(query, ask):
+        start = time.monotonic()
+        assert found.now("d", "w", query, ask, 60, wait=3) is None
+        return time.monotonic() - start
+
+    try:
+        assert 0.2 < timed("one", hangs) < 2
+        assert [timed("two", lambda: [[("v", 2)]]) < 0.2 for _ in range(5)] == [True] * 5
+    finally:
+        stop.set()
+    until(lambda: found._lookers["d"].versions["two"].known)
+
+
+def test_nobody_waits_after_a_failure(monkeypatch):
+    found = Versions()
+
+    def fails():
+        raise OSError
+
+    assert found.now("d", "w", Q, fails, 2, wait=3) is None
+    start = time.monotonic()
+    assert found.now("d", "w", Q, fails, 2, wait=3) is None and time.monotonic() - start < 1, "the next look is near: still not"
 
 
 def test_the_thread_ends_when_nobody_reads_and_starts_again(monkeypatch):

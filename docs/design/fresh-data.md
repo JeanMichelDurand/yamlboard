@@ -45,7 +45,7 @@ prepare:
 ```
 
 - **A report's `version` is added to its datasource's: a change of either one counts.** The load of `warehouse` above still makes `stock` be read again. So
-  one line in a report never hides what its datasource watches. `version: off` takes a report out of both.
+  one line in a report never hides what its datasource watches. There is no "mine only": `version: off` takes a report out of both.
 - A joined report has no `version` of its own: each source says its own, in the report or in the shared sources, added to its datasource's.
 - **The version is the whole row**: every column, with its type. A column named `data_at`, a date or a time, is also the age that the page shows.
 - It takes no parameter and no reader value: one answer for everybody. `validate` refuses a `:name`, and SQL that is not one query.
@@ -82,8 +82,8 @@ process. A result's key is what it is today (datasource, SQL, values with the re
 - the day, in UTC and in the board's zone, as a report's SQL can say `current_date` with no change in the data;
 - the reader's last refresh, as today.
 
-**A number is used only while it is confirmed**: the last look that gave it began less than three waits ago (a wait is the time between two looks, below),
-or a minute if that is longer. Otherwise, and as soon as a look fails, the report is cached by time: the board's duration, or the report's `cache` if it is shorter,
+**A number is used only while it is confirmed**: the last look that gave it began less than a minute ago, or the next one is not more than 10 seconds
+late. After a call, a look must begin within 6 seconds, or the number is not used until one does. Otherwise, and as soon as a look fails, the report is cached by time: the board's duration, or the report's `cache` if it is shorter,
 never longer. A board that nobody used for 10 minutes has stopped looking, so its first reader waits for a look before any number is used.
 
 A page run reads the numbers once, so that its charts on one datasource agree. They are still several statements: a load that ends
@@ -110,11 +110,12 @@ until 14:42:20, then 14:42. So such a report is ready for the 10 minutes after n
 
 One thread per datasource that has a version, as `deployed.Follower` does for a deployed copy. It looks at the versions that somebody
 used in the last 10 minutes, and at those of the prepared pages, and ends when there are none. A page that needs a version with no usable number waits for a look,
-5 seconds at most, unless the last one has just failed. The next look comes `every` after the last one ended, or 10 times what it took if that is longer.
+5 seconds at most, unless the last one has just failed, or none can come in time: another version of the same datasource has held the thread for more than 5 seconds.
+The next look comes `every` after the last one ended, or 10 times what it took if that is longer, 3 minutes at most.
 
 | Case | What happens |
 |---|---|
-| **It fails** | By time at once, until a look succeeds. The log says it once, and once when it is back. An unchanged row is the same number again |
+| **It fails** | By time at once, until a look succeeds. The log says each reason once, and once that it is back. An unchanged row is the same number again |
 | **It is slow** | It is stopped after 5 seconds, or the datasource's `timeout` if shorter, and counts as a failure. An answer that comes later is dropped |
 | **It hangs**, its driver never answering | It counts as a failure from the 5th second. No second look starts behind it; the datasource's other versions stop being confirmed, and go by time |
 | **It gives no row, or only NULLs** | No version: kept by time, and the log says so. An empty table gives a NULL, which cannot be told from a wrong filter |
@@ -150,7 +151,7 @@ curl -X POST -H "Authorization: Bearer $YAMLBOARD_HINT_TOKEN" http://board:9465/
 - **What it does:** every version in use is looked at now, **then about 5 and 30 seconds later**: a job can call just before the others see what it committed.
 - **The answer:** `204`, or `401` for a wrong token. It names no datasource and does not wait for the look. Another path is a `404`, another method a `405`.
 - **What is read:** the headers, 8 KB at most, within 5 seconds. Never a body.
-- **Too many calls** are one look a second at most, and never sooner than 10 times what the last look took. A refused call costs no look.
+- **Too many calls** are one look a second at most, and never sooner than 10 times what the last look took (3 minutes at most). A refused call costs no look.
 - An accepted call is in the log with its caller's address. Refused ones are counted in the metrics.
 - It is plain HTTP, for a private network. Further away, it goes behind a proxy with HTTPS. In Docker, it must listen on `0.0.0.0` inside the container, its
   port published for the job's network only. A load balancer that serves the readers must not send this port on.
@@ -193,6 +194,7 @@ There is no "start page" setting today: a board opens on the reader's last repor
 
 - **The second time is when the last look that gave this result's own number began**, not when it ended, nor the last look of all. Each result carries its number,
   so a page drawn slowly cannot give an old result the time of a newer look.
+- With two versions, the second time is the earlier of their two looks, and there is newer data if either changed.
 - A chart that joins sources shows the oldest `data_at`, and none if one of its sources does not have it. A dashboard has no age of its own: each chart says its own.
 - `data_at` is one time for everybody, whatever their rows. An author who would not show it gives it another name.
 - **An open page does not change by itself.** The next click does it. With auto-refresh, a report with a version is drawn again
