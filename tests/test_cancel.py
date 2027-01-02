@@ -306,15 +306,16 @@ def test_a_cancel_as_the_statement_ends_reaches_nobody_else(name, tmp_path):
 @pytest.mark.db("postgres")
 def test_a_cancel_that_arrives_late_reaches_nobody_else(tmp_path, monkeypatch):
     """PostgreSQL is told of a cancel on another connection, so it can act on it after the statement's end, whose connection another reader
-    would have by then. Here each one leaves 20 ms late."""
+    would have by then. Here each one leaves 20 ms late: by then
+    the connection is closed, and nobody was given it."""
     from yamlboard import dialects
 
-    engine, done, fine = engine_for(url("postgres", tmp_path)), threading.Event(), []
+    engine, done, fine, sent = engine_for(url("postgres", tmp_path)), threading.Event(), [], []
     real = dialects.Postgres.canceller
 
     def late(self, connection):
         stop = real(self, connection)
-        return lambda: threading.Timer(0.02, stop).start()
+        return lambda: sent.append(1) or threading.Timer(0.02, stop).start()
 
     monkeypatch.setattr(dialects.Postgres, "canceller", late)
 
@@ -326,8 +327,8 @@ def test_a_cancel_that_arrives_late_reaches_nobody_else(tmp_path, monkeypatch):
         others = [threads.submit(bob) for _ in range(2)]
         try:
             for i in range(60):
-                ana = threads.submit(asked, "ana", i, lambda: run(engine, q.Statement("SELECT 2 AS n", {})))
-                time.sleep(0.001)
+                ana = threads.submit(asked, "ana", i, lambda: run(engine, q.Statement("SELECT pg_sleep(0.005), 2 AS n", {})))
+                started("ana")
                 running.cancel("ana")
                 with contextlib.suppress(Cancelled):
                     ana.result(20)
@@ -337,6 +338,7 @@ def test_a_cancel_that_arrives_late_reaches_nobody_else(tmp_path, monkeypatch):
         for o in others:
             o.result(20)  # raises what failed
     assert len(fine) > 50 and set(fine) == {1}
+    assert len(sent) > 30, "most of them were on their way"
 
 
 def test_a_time_limit_is_still_told(tmp_path):
