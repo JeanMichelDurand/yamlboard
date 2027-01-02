@@ -39,6 +39,7 @@ their own engines.
 | Click a line or an area: filter on its split value | Yes | Yes, on one of its points |
 | Click a slice of a pie or a donut: filter | Yes | **No**: Streamlit does not report the click (below) |
 | Click a legend entry: filter | Yes | **No**: it hides or shows the series |
+| More than eight split values: the eight largest named, the others grey | Yes | Yes |
 | Long legend labels shortened | Yes | **No**: the legend wraps |
 | Zoom, pan | No | Yes, from the chart's toolbar |
 

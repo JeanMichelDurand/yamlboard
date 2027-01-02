@@ -51,7 +51,10 @@ volumes:
 
 ## Notes
 
-- The image reports its health (`docker ps` shows `healthy`) from Streamlit's `/_stcore/health`.
+- The image reports its health (`docker ps` shows `healthy`) from Streamlit's `/_stcore/health`. The board answers it once its libraries are loaded: 1.2 s
+  after the start on 4 CPUs, more on a small machine.
+- **Memory.** A board that nobody has opened takes about 240 to 260 MiB (Python 3.13 and 3.14, 2027-01-02): its libraries are loaded before the first reader
+  comes. Set no limit near that: [the readers](../reference/load.md) come on top, and the results kept in the [cache](cache.md).
 - Arguments after the image replace `run /reports --server.address=0.0.0.0`: `docker run … ghcr.io/jeanmicheldurand/yamlboard validate /reports`.
 - A datasources file kept apart from the reports: mount it elsewhere, say `-v "$PWD/datasources.yml:/config/datasources.yml:ro"`,
   and end the command with `run /reports --datasources /config/datasources.yml --server.address=0.0.0.0`. A file
@@ -70,3 +73,4 @@ volumes:
 - Several containers behind a load balancer: see [Run several replicas on Kubernetes](kubernetes.md).
 - Put the board behind a TLS proxy for sign-in: the `redirect_uri` of `secrets.toml` is the public address plus
   `/oauth2callback`.
+- That proxy need not compress Streamlit's JavaScript and CSS: the board does ([A first visit](../reference/load.md#a-first-visit)).

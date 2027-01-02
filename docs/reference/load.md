@@ -92,9 +92,38 @@ again, one CPU, results in the cache:
 | 100 | on | 6.0 | 5.60 s | 8.54 s | 100% | 441 MiB |
 | 100 (three runs) | off | 9.5 to 9.6 | 0.08 to 0.09 s | 0.24 to 0.36 s | 47 to 54% | 433 to 435 MiB |
 
+## A first visit
+
+The figures above are those of a page already open. A browser that has never seen the board first loads Streamlit's page: 145 files, 5.25 MiB.
+From the address to the chart, in Chromium, **on a local connection**, results in the cache, medians of 7 visits (one chart) and 5 (ten):
+
+| Dashboard | 1.17.0 | Next version |
+|---|---|---|
+| 1 chart | 1,416 ms | 700 ms |
+| 10 charts | 1,765 ms | 1,287 ms |
+
+Streamlit's server held back the end of each small answer until the browser had acknowledged its start: a file of a few bytes took 44 ms,
+and takes about 1 ms now that `yamlboard run` sets `TCP_NODELAY`. Streamlit 1.61 to 1.69 were tried, on Linux. The visit after that one, in the same browser, loads nearly
+nothing.
+
+**The first visit after a start** took 2.2 s on 1.17.0, as the board then loaded its libraries. It now loads them before it answers: that visit takes 0.9 s, 0.07 of it to compress the files,
+and the board answers, its health check too, 1.2 s after the command in place of 0.5. Medians of 3 starts, one chart.
+
+**On a slower network the files weigh more.** `yamlboard run` compresses Streamlit's scripts and styles, once each, however many browsers ask for one at the same time, and
+keeps them in memory: under 2 MiB for those of a visit, about 6 for all there are. A proxy that compresses leaves them as they come: tried with nginx 1.24, `gzip on`. Pages, results and downloads are not compressed by this. With a network
+**simulated by the browser**, one chart, 2 or 3 visits each:
+
+| Network | 1.17.0's files, 5.25 MiB | Compressed, 1.82 MiB |
+|---|---|---|
+| 100 Mbit/s, 10 ms | 1.0 s | 0.9 s |
+| 20 Mbit/s, 40 ms | 2.9 s | 1.8 s |
+
+Measured on 2027-01-02: Streamlit 1.64.0, Python 3.13.18, a cloud virtual machine with 4 CPUs (Intel Xeon), which ran the browser too. Not measured: a
+real network, other browsers, a server on Windows or macOS.
+
 ## How it was measured
 
-On 2026-12-30: yamlboard 1.12.0, Streamlit 1.64.0, DuckDB 1.5.6, Python 3.13.18, on a cloud virtual machine with 4 CPUs
+All but the first visit: on 2026-12-30, yamlboard 1.12.0, Streamlit 1.64.0, DuckDB 1.5.6, Python 3.13.18, on a cloud virtual machine with 4 CPUs
 (Intel Xeon, 2.60 GHz) and 15 GiB of memory.
 
 - A new `yamlboard run` for each line, held to its CPUs; the simulated readers used the others.

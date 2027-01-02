@@ -6,7 +6,7 @@ chart with Plotly.
 from __future__ import annotations
 
 import os
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +18,8 @@ ENGINES = (VEGA, PLOTLY)
 VAR = "YAMLBOARD_CHARTS"
 # yamlboard lite has no environment to set: its build writes the engine into this file of the page.
 MARKER = "chart_engine.txt"
-# The Vega-Lite charts last drawn: one is 5 to 20 kB with the rows of a usual chart.
+# The charts last drawn, and the rows they are drawn from once filled (``filled``): a chart is 5 to 20 kB with the rows of a
+# usual chart, its filled rows 3 to 12, and 45 of 100 series over 13 months. Plotly's chart of those is 112.
 _DRAWN = keep.Keep(size=32 * 2**20, seconds=3600)
 PAGE_HEIGHT, PAGE_LIMIT = 300, 560  # pixels: a chart on the Reports page, at least; past the limit (a map's) it scrolls
 
@@ -53,6 +54,30 @@ def click_hint(drawn: bool, share: bool = False, over: bool = False) -> str:
     if engine() == PLOTLY:  # a click on its legend hides the series, in the browser only
         return tr("Click a bar or a point of a line to filter the report on it.")
     return tr("Click a bar, a slice, a line or a legend entry to filter the report on it.")
+
+
+NAMED = "yb:named"  # the session's: the split values each chart last named, with their colours
+
+
+def named(where: str, df: Any, kind: Any, report: Any, x: str, measures: Any, color: str | None, x_grain: Any, color_grain: Any,
+          colors: Any = None) -> dict[str, str] | None:
+    """``charts.largest`` for the chart at ``where`` on the page: those it named before stay while they are shown, so that a colour
+    does not pass from one to another as the period changes."""
+    import streamlit as st
+
+    from yamlboard import charts
+
+    kept, about = st.session_state.setdefault(NAMED, {}), (where, report.id, color, theme_side())
+    found = charts.largest(df, kind, report, x, charts._measures(measures), color, x_grain, color_grain, colors, kept.get(about))
+    if found:
+        kept[about] = found
+    return found
+
+
+def theme_side() -> str:
+    from yamlboard import theme
+
+    return theme.mode()
 
 
 def cell_key(name: str) -> str | None:
@@ -130,7 +155,9 @@ def _draw(args: tuple[Any, ...], key: str | None, on_pick: Callable[[Any], None]
     if engine() == PLOTLY:
         from yamlboard import charts_plotly
 
-        charts_plotly.show(*args, key=key, on_pick=on_pick, height=height, every_label=every_label, **kwargs)
+        name = keep.key("plotly", _bare(args[0]), args[1:], kwargs, every_label, _around())
+        charts_plotly.show(*args, key=key, on_pick=on_pick, height=height, every_label=every_label,
+                           kept=lambda make: _DRAWN.get(name, make), **kwargs)
         return
     own_height = key is None and height != "content"  # a chart alone, or a dashboard's cell: its height is part of the chart
 
@@ -163,6 +190,23 @@ def _writer() -> Callable[[Any], dict[str, Any]] | None:
     return getattr(vega_charts, "_convert_altair_to_vega_lite_spec", None)
 
 
+def filled(fill: Callable[..., Any], frames: Sequence[Any], kind: Any, report: Any, x: str, measures: Sequence[Any], color: str | None,
+           x_grain: Any, empty: Any, span: Any, trim: bool) -> Any:
+    """``fill(*frames, kind, …)``, ``charts.fill`` or ``charts.fill_split``, made once while its rows and all it is made from are the
+    same. A span counts by the quarters of an hour, or the minutes of a chart by minute, it begins and ends in, now at the latest: no
+    period begins inside one, and the end of "Last 7 days" moves with the clock."""
+    from yamlboard.schema import Grain
+
+    at = None
+    if x_grain is not None and span and not trim and report.field_map[x].type.temporal:
+        start, at = span[0], min(span[1], report.field_map[x].now())
+        if start <= at:  # else there is no period to fill, and there must not be one for both being in the same quarter
+            start, at = (t.replace(minute=t.minute if x_grain is Grain.MINUTE else t.minute // 15 * 15, second=0, microsecond=0) for t in (start, at))
+        span = (start, at)
+    parts = (kind, report, x, measures, color, x_grain, empty, span, at, trim)
+    return _DRAWN.get(keep.key("filled", fill.__name__, [_bare(df) for df in frames], parts), lambda: fill(*map(_bare, frames), *parts))
+
+
 def _bare(df: Any) -> Any:
     """``df`` without the notes of its run (its id, when it was read), which no chart shows."""
     out = df.copy(deep=False)
@@ -174,4 +218,4 @@ def _around() -> tuple[Any, ...]:
     """What a chart is made from besides its arguments: the reader's language and the colours of the side they see."""
     from yamlboard import theme
 
-    return language(), theme.series(), theme.line(), theme.ink(), theme.soft()
+    return language(), theme.series(), theme.line(), theme.ink(), theme.soft(), theme.others()

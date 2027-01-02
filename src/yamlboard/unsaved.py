@@ -131,9 +131,13 @@ def _held(editor: str) -> Any | None:
 
 def _tab(key: str | None, found: Callable[[str], None]) -> None:
     """Have the browser's tab keep ``key``, forget its own (""), or, with None, give the one it has to ``found``."""
+    def told() -> None:
+        if (said := st.session_state.get(COMPONENT)) is not None:  # None: its reader had changed page meanwhile
+            found(str(said.found or ""))
+
     # Registered on each call, as sort_table: the registry is the runtime's.
     st.components.v2.component("yamlboard_unsaved", js=JS)(
-        data={"key": key}, key=COMPONENT, height=0, on_found_change=lambda: found(str(st.session_state[COMPONENT].found or "")))
+        data={"key": key}, key=COMPONENT, height=0, on_found_change=told)
 
 
 def sync(editing: bool, put_back: Mapping[str, Callable[[Any], bool]]) -> None:

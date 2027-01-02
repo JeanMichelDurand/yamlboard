@@ -1124,6 +1124,7 @@
 "{n} / page": "{n} / page"
 "{n} group": "{n} groupe"
 "{n} groups": "{n} groupes"
+"{n} of {total} named, the others in grey": "{n} nommés sur {total}, les autres en gris"
 "{n} partial hidden": "{n} incomplète(s) masquée(s)"
 "{n} row found": "{n} ligne trouvée"
 "{n} rows found": "{n} lignes trouvées"

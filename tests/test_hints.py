@@ -265,7 +265,7 @@ def test_run_passes_the_address_on(monkeypatch, tmp_path, capsys):
     monkeypatch.delenv(metrics.VAR, raising=False)
     monkeypatch.setenv(hints.TOKEN_VAR, TOKEN)
     run = ["run", str(tmp_path), "--log-dir", str(tmp_path)]
-    assert cli.main(run) == 0 and hints.VAR not in seen["env"] and seen["cmd"][1:3] == ["-m", "streamlit"]
+    assert cli.main(run) == 0 and hints.VAR not in seen["env"]
     assert cli.main([*run, "--hints", "9465"]) == 0
     assert seen["env"][hints.VAR] == "9465" and seen["cmd"][1:5] == ["-m", "yamlboard", "streamlit", "run"]
     said = capsys.readouterr().err
@@ -285,6 +285,7 @@ def test_a_port_in_use_stops_the_board(monkeypatch, capsys):
         s.bind(("127.0.0.1", 0))
         s.listen()
         monkeypatch.setenv(hints.VAR, str(s.getsockname()[1]))
+        monkeypatch.setenv(cli.SERVES, "1")
         assert cli.main(["streamlit", "run", "app.py"]) == 2
     assert "not starting" in capsys.readouterr().err
 

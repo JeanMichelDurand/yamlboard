@@ -1,5 +1,6 @@
 """What only a browser shows of the board's two pages: the address of a dashboard, and the buttons that Streamlit puts on a chart."""
 
+import json
 import os
 import re
 import shutil
@@ -171,3 +172,81 @@ def test_the_filters_opened_with_the_keyboard_take_the_focus(board, page):
     page.locator("[data-testid=stPopoverBody]").wait_for(timeout=10_000)
     page.wait_for_timeout(500)
     assert not page.evaluate(inside)
+
+
+@pytest.fixture
+def long(folder):
+    """Two dashboards of ten charts, which take more than one screen; removed after: the board opens on the first of its list."""
+    files = []
+    for name in ("First long", "Second long"):
+        cells = [{"report": "sales", "title": f"{name} {i}", "view": {"chart": "column", "row": "region", "measures": ["sum_amount"]}} for i in range(10)]
+        files.append(folder / "dashboards" / f"{name}.json")
+        files[-1].write_text(json.dumps({"yamlboard_dashboard": 1, "name": name, "grid": {"columns": 2, "height": 300}, "cells": cells}), encoding="utf-8")
+    yield
+    for file in files:
+        file.unlink()
+
+
+def test_every_chart_comes_in_its_place_whatever_the_window(long, board, page):
+    """The charts on screen are drawn first: none is lost below, nor out of order, also for a reader who leaves while they come."""
+    titles = """() => [...document.querySelectorAll('[data-testid=stColumn]')].filter(c => c.querySelector('.marks, .main-svg'))
+      .map(c => c.querySelector('strong').textContent)"""
+
+    def shows(name):
+        wanted = [f"{name} {i}" for i in range(10)]
+        page.wait_for_function(f"wanted => JSON.stringify(({titles})()) === JSON.stringify(wanted)", arg=wanted, timeout=30_000)
+        assert not page.get_by_test_id("stException").count()
+
+    def choose(name):
+        page.get_by_test_id("stSidebar").get_by_role("combobox").first.click()
+        page.get_by_role("option", name=name, exact=True).click()
+
+    page.goto(f"{board}/dashboard?dashboard=First+long")
+    shows("First long")
+    page.evaluate("() => { window.same = true }")
+    for height in (1600, 500):  # the page is told, and does not run again for it
+        page.set_viewport_size({"width": 1400, "height": height})
+        page.wait_for_timeout(900)
+        shows("First long")
+        choose("Second long")
+        page.wait_for_timeout(60)  # while the charts come
+        choose("First long")
+        shows("First long")
+        choose("Second long")
+        shows("Second long")
+        choose("First long")
+    assert page.evaluate("() => window.same")
+
+
+def test_the_button_of_the_last_chart_opens_its_report(long, board, page):
+    page.goto(f"{board}/dashboard?dashboard=First+long")
+    page.wait_for_function("() => document.querySelectorAll('[data-testid=stColumn] :is(.marks, .main-svg)').length >= 10", timeout=30_000)
+    last = page.get_by_test_id("stColumn").filter(has_text="First long 9").last
+    last.scroll_into_view_if_needed()
+    last.hover()
+    last.locator("[class*='-open'] button").filter(visible=True).click()
+    page.wait_for_url(re.compile("report=sales"), timeout=10_000)
+    page.get_by_test_id("stVegaLiteChart").or_(page.get_by_test_id("stPlotlyChart")).first.wait_for(timeout=30_000)
+    page.get_by_role("link", name="Dashboards").click()
+    page.wait_for_function("() => document.querySelectorAll('[data-testid=stColumn] :is(.marks, .main-svg)').length >= 10", timeout=30_000)
+
+
+def test_the_size_of_the_window_reaches_the_session(board, page):
+    """The next dashboard is cut by it. The component is told what its session knows, in the messages the page receives."""
+    known = []
+    page.on("websocket", lambda ws: ws.on("framereceived", lambda data: known.extend(
+        re.findall(rb'"known":\s*(\d+),\s*"narrow":\s*(\w+)', data if isinstance(data, bytes) else data.encode()))))
+
+    def wait_for(size):
+        for _ in range(100):
+            if known and known[-1] == size:
+                return
+            page.wait_for_timeout(100)
+        pytest.fail(f"{size} in {known}")
+
+    page.goto(f"{board}/dashboard?dashboard=Overview")
+    wait_for((b"900", b"false"))
+    page.set_viewport_size({"width": 1400, "height": 1600})
+    wait_for((b"1600", b"false"))
+    page.set_viewport_size({"width": 400, "height": 1600})
+    wait_for((b"1600", b"true"))

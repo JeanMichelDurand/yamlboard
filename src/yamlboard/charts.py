@@ -21,6 +21,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import altair as alt
+import numpy as np
 import pandas as pd
 
 from yamlboard import formats, theme, times
@@ -563,6 +564,45 @@ def palette(report: Report, field: str | None, values: list[str],
     return {v: chosen.get(v, hues[i % len(hues)]) for i, v in enumerate(values)}
 
 
+NAMED = 8  # the split values a legend names, and the colours it has for them: past that, colours were used twice
+
+
+def largest(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Sequence[q.Measure], color: str | None,
+            x_grain: Grain | None = None, color_grain: Grain | None = None, colors: Mapping[str, str] | None = None,
+            before: Mapping[str, str] | None = None) -> dict[str, str] | None:
+    """The split values that a chart of more than ``NAMED`` names, in legend order, each with its colour: those given a colour
+    (``colors``, the report's), then those named ``before`` that are still there, in the same colour, then the largest, by
+    the sum of their absolute values. None: a chart that names them all, or has no split."""
+    if kind.one_dimension or not color or (several(kind, measures) and not keeps_split(kind, measures, color)):
+        return None
+    if df[color].nunique(dropna=False) <= NAMED:  # most charts: nothing else to work out
+        return None
+    _, values = legend(df, kind, report, x, color, x_grain, color_grain)
+    if len(values) <= NAMED:
+        return None
+    field = report.field_map[color]
+    texts = _text(df[color], field.type.temporal, color_grain, report.first_day, field.zone)
+    sums = pd.to_numeric(df[measures[0].alias]).abs().groupby(texts.to_numpy()).sum()
+    by_size = sorted(values, key=lambda v: -float(sums.get(v, 0)))  # as large: in legend order
+    given = {**field.colors, **(colors or {})}
+    kept = {v: hue for v, hue in (before or {}).items() if v in sums.index and v not in given}
+    picked = {*[*dict.fromkeys((*(v for v in by_size if v in given), *kept, *by_size))][:NAMED]}
+    free = [h for h in theme.series() if h not in {kept[v] for v in kept if v in picked}]
+    hues = iter(free or theme.series())
+    return {v: given.get(v) or kept.get(v) or next(hues) for v in values if v in picked}
+
+
+def few_hues(report: Report, field: str, values: Iterable[str], named: Mapping[str, str], colors: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Every split value's colour in a chart that names a few (``largest``): the others are grey, but those given a colour."""
+    grey = theme.others()
+    return {v: grey for v in values} | dict(named) | dict(report.field_map[field].colors) | dict(colors or {})
+
+
+def few_title(named: int, total: int) -> str:
+    """What the legend says of it."""
+    return tr("{n} of {total} named, the others in grey", n=number(named), total=number(total))
+
+
 def over_palette(report: Report, measures: Sequence[q.Measure], used: Iterable[str],
                  colors: Mapping[str, str] | None = None) -> dict[str, str]:
     """The colours of the measures drawn over a split one, by their key: the user's, else the first of the theme's
@@ -793,16 +833,41 @@ def fill(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measures: Se
         xs = df[x].drop_duplicates()
     if len(xs) * per_x > q.MAX_GROUPS:
         return None
-    keys = [x, color] if color else [x]
-    grid = (pd.MultiIndex.from_product([xs, colors], names=keys).to_frame(index=False) if color else
-            xs.rename(x).reset_index(drop=True).to_frame())
-    out = grid.merge(work, on=keys, how="left", indicator=True)
-    added = out.pop("_merge") == "left_only"
+    out, added = _on_grid(work, x, xs, color, colors)
     if empty is Empty.ZERO and added.any():
         for m in measures:
             if (m.aggregation in ADDITIVE or q.additive(report, m.aggregation)) and m.alias in out:
                 out[m.alias] = out[m.alias].astype(float).where(~added, 0)
     return out
+
+
+def _on_grid(rows: pd.DataFrame, x: str, xs: pd.Series, color: str | None, colors: pd.Series | None) -> tuple[pd.DataFrame, pd.Series]:
+    """``rows`` in the order of ``xs`` and, in each, of ``colors``, with an empty one where a cell has none; which were added.
+    The left join of the grid and ``rows``, by position, as a cell has one row: 1.8 ms in place of 4.6 on 1,300 cells
+    (pandas 3.0, 2027-01-02). A cell with several: the join."""
+    at, n = pd.Index(xs).get_indexer(rows[x]), len(xs)
+    known = (at >= 0).all()
+    if color:
+        split = pd.Index(colors).get_indexer(rows[color])
+        at, n, known = at * len(colors) + split, n * len(colors), known and (split >= 0).all()
+    found = np.full(n, -1, dtype=np.intp)
+    found[at] = np.arange(len(at))
+    added = found < 0
+    if not known or n - added.sum() != len(rows):
+        keys = [x, color] if color else [x]
+        grid = (pd.MultiIndex.from_product([xs, colors], names=keys).to_frame(index=False) if color else
+                xs.rename(x).reset_index(drop=True).to_frame())
+        joined = grid.merge(rows, on=keys, how="left", indicator=True)
+        return joined, joined.pop("_merge") == "left_only"
+    rest = rows[[c for c in rows if c not in (x, color)]]
+    out = rest.reset_index(drop=True).reindex(found) if added.any() else rest.take(found)
+    out.index = pd.RangeIndex(n)
+    if color:
+        xs, colors = (v.where(v.notna(), np.nan) if v.dtype == object else v for v in (xs, colors))  # as the join writes them
+        out.insert(0, color, colors.take(np.tile(np.arange(len(colors)), len(xs))).array)
+        xs = xs.take(np.repeat(np.arange(len(xs)), len(colors)))
+    out.insert(0, x, xs.array)
+    return out, pd.Series(added)
 
 
 def fill_split(df: pd.DataFrame, totals: pd.DataFrame, kind: ChartType, report: Report, x: str,
@@ -996,17 +1061,47 @@ def bars_height(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measu
     if kind not in BARS or bars > MAX_LABELS:
         return None
     dim, values = legend(df, kind, report, x, color, measures=measures)
-    rows = -(-len(values) // fit_legend(values, width).columns) if dim else 0
+    few = len(values) > NAMED and color is not None and (not several(kind, measures) or keeps_split(kind, measures, color))
+    rows = (-(-(NAMED if few else len(values)) // fit_legend(values, width).columns) + few) if dim else 0  # and its title's
     if keeps_split(kind, measures, color):
         rows += 1  # the other measures' names
     return bars * BAR_PX + AXIS_PX + rows * LEGEND_ROW_PX
 
 
 def build(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure | Sequence[q.Measure],
-          color: str | None = None, *args: Any, **kwargs: Any) -> alt.Chart | alt.LayerChart:
-    """The chart of ``_chart``, which has the same arguments, its numbers and dates as the board writes them."""
+          color: str | None = None, x_grain: Grain | None = None, color_grain: Grain | None = None,
+          colors: Mapping[str, str] | None = None, *args: Any, named: Mapping[str, str] | None = None, **kwargs: Any) -> alt.Chart | alt.LayerChart:
+    """The chart of ``_chart``, which has the same arguments, its numbers and dates as the board writes them. ``named``: the split
+    values its legend names, where there are many (``largest``, which says it when it is not given)."""
     dates = [f for f in (x, color) if f and report.field_map[f].type.temporal]
-    return _written(_chart(df, kind, report, x, measure, color, *args, **kwargs), report, dates, _measures(measure))
+    measures = _measures(measure)
+    named = named or largest(df, kind, report, x, measures, color, x_grain, color_grain, colors)
+    values: list[str] = []
+    if named and color:
+        _, values = legend(df, kind, report, x, color, x_grain, color_grain)
+        colors = few_hues(report, color, values, named, colors)
+        if kind is ChartType.LINE and pd.api.types.is_datetime64_any_dtype(df[x]):  # drawn first, so under the others
+            f = report.field_map[color]
+            df = df.iloc[_text(df[color], f.type.temporal, color_grain, report.first_day, f.zone).isin(list(named)).to_numpy().argsort(kind="stable")]
+    chart = _chart(df, kind, report, x, measure, color, x_grain, color_grain, colors, *args, **kwargs)
+    if named and color:
+        _name_few(chart, color, list(named), len(values), kwargs.get("legend_width", LEGEND_WIDTH))
+    return _written(chart, report, dates, measures)
+
+
+def _name_few(chart: Any, color: str, named: list[str], total: int, width: int) -> None:
+    """``named`` alone in the legend of the split, which says so, and the lines of the others thinner."""
+    for unit in _units(chart):
+        shade = unit.encoding.color
+        if shade is alt.Undefined or shade._get("shorthand") != f"{color}:N" or not isinstance(shade._get("legend"), alt.Legend):
+            continue
+        fitted = fit_legend(named, width)
+        fitted.values, fitted.title, fitted.titleAnchor = named, few_title(len(named), total), "start"
+        fitted.titleLimit = width  # else 180 pixels
+        shade.legend = fitted
+        mark = unit.mark if isinstance(unit.mark, str) else unit.mark.type
+        if mark == "line":
+            unit.encoding.strokeWidth = alt.condition(alt.FieldOneOfPredicate(field=color, oneOf=named), alt.value(2), alt.value(1))
 
 
 def _chart(df: pd.DataFrame, kind: ChartType, report: Report, x: str, measure: q.Measure | Sequence[q.Measure],

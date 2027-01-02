@@ -536,7 +536,7 @@ def test_the_command_starts_it_before_anybody_opens_a_page(folder, monkeypatch):
     seen = {}
     monkeypatch.setattr(cli, "_call", lambda cmd, env: seen.update(cmd=cmd, env=env) or 0)
     assert cli.main(["run", str(folder.root)]) == 0
-    assert "YAMLBOARD_PREPARE" not in seen["env"] and seen["cmd"][1:3] == ["-m", "streamlit"]
+    assert "YAMLBOARD_PREPARE" not in seen["env"]
     board_yml(folder, prepare={"reports": ["sales"]})
     assert cli.main(["run", str(folder.root)]) == 0
     assert seen["env"]["YAMLBOARD_PREPARE"] == "1" and seen["cmd"][1:4] == ["-m", "yamlboard", "streamlit"]

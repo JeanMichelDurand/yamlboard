@@ -70,8 +70,10 @@ def read(reports: Mapping[str, Report], folder: str) -> None:
         return
 
     def loaded() -> None:
+        if (said := state.get(KEY)) is None:  # its reader had changed page meanwhile, and the session forgot it: asked again there
+            return
         state[LOADED] = True
-        text = state[KEY].loaded
+        text = said.loaded
         if text:
             keys, rids = restored_keys(text, reports, {*st.query_params, *map(str, state)})
             state.update(keys)

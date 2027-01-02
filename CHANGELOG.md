@@ -29,10 +29,44 @@
   is still ignored, and `validate` warns. An empty one, `choices: {}`, on a field that is `filterable`, a text or a whole number, is the new key: its
   filter now has the search box.
 
+### Changed
+- **On a dashboard, the charts on screen are drawn first.** With the results in the cache, the page sends the charts of one screen, leaves the browser
+  80 ms to draw them, and goes on with those below. From the click that changes dashboard to the last chart **on screen**: 189 ms in place of 353 with
+  10 charts of 5 series, 192 in place of 577 with 20, 447 in place of 823 with 10 charts of 100 series; the last one below comes at the same time with 10 charts, 34 ms later with
+  20 (709 ms, 675 before). Only an opening goes so: on a dashboard that is open, a click or a change draws all the charts together, wherever its reader is on
+  the page, and takes no longer than before. As soon as a result has to be waited for, all the charts are started at once, as before. The page asks the
+  browser for the size of its window, and keeps it for the session. Medians of 7 to 20 openings, Chromium and the board on one machine (4 CPUs, Intel Xeon), one reader, Vega-Lite. See
+  `docs/design/first-paint.md`.
+- **A dashboard's charts cost the server less**: 110 ms of its CPU in place of 180 to open one of 10 charts, with the results in the cache. The rows of a chart with its
+  empty cells filled are kept as finished charts are, in the same 32 MB of memory, and found by the same: their content, the report and the
+  settings; a period that ends now is filled again every quarter of an hour, or every minute in a chart by minute. What is not kept yet is filled in half the time. The figures are the same.
+  Same machine, medians of 15 openings.
+- **A chart split into more than eight values names the eight largest, and draws the others in grey.** With a hundred, the legend took nearly all the height, and each colour
+  served a dozen values. Largest is by the sum of the absolute values shown. A value given a colour, by the report or by a reader, keeps it and goes first; the eight
+  that a reader sees stay, each in its colour, while they are still shown. The figures do not change, and every name is in the tooltip and in the *Table*. With both
+  chart engines, and in the HTML pages and the PDFs printed from them. To name another value, give it a colour.
+- **Plotly's charts are kept too**, as Vega-Lite's are since 1.17.0, in the same 32 MB. To open a dashboard of 10 charts the server takes 110 ms of its CPU in
+  place of 280, and 150 in place of 1,630 with 100 series a chart. That is the server's time: a reader sees these charts no sooner, as the browser still has Plotly
+  to run. With 100 series, the last chart on screen comes after 2.9 s, where Vega-Lite takes 0.4. Medians of 8 openings, 4 before.
+- **A first visit in a new browser is faster**, on a local connection: 700 ms in place of 1,416 to the first chart of a dashboard of
+  one, and 1,287 in place of 1,765 with ten. Streamlit's server held back the end of each small file, for 44 ms: `yamlboard run` and
+  `yamlboard dev` now send it at once (`TCP_NODELAY`). They also turn off Streamlit's magic, which rewrote our pages for a use they do not
+  make of it; `--runner.magicEnabled=true`, its variable or Streamlit's `config.toml` turns it on again. Medians of 7 and 5 visits, Chromium and
+  the board on one machine (4 CPUs, Intel Xeon, Linux), Streamlit 1.64. Not measured over a real network, on Windows or on macOS. A board started with
+  `streamlit run` keeps Streamlit's ways. See `docs/reference/load.md`.
+- **Streamlit's scripts and styles are sent compressed**: a first visit loads 1.8 MiB in place of 5.25. On a network simulated at 20 Mbit/s with 40 ms of delay, it
+  takes 1.8 s in place of 2.9. `yamlboard run` and `yamlboard dev` compress each file once and keep it in memory; a proxy that compresses leaves them as they
+  are (tried with nginx).
+- **The first reader after a start no longer waits for the board to load its libraries.** `yamlboard run` and `yamlboard dev` load them before they
+  answer: that first visit, which also finds no file compressed yet, takes 0.9 s in place of 2.2, and the board answers, its health check too, after 1.2 s in place of 0.5. A board nobody
+  has opened yet takes about 240 to 260 MiB in place of 70: see to a memory limit set close to that. Same machine, medians of 3 starts.
+
 ### Fixed
 - A value or a name of the data is shown as it is written where it was replaced: `:material/delete:`, `:smile:`,
   `->` or `--` made a picture or another sign. A copied `->`, `--` or `>=` that stands between spaces holds a character that does not show, as a web address did already.
 - PostgreSQL: a `prepare_threshold` in a datasource's address made every query fail. It is read now.
+- **Changing page at once after the board opened could show an error in place of the page** (`st.session_state has no key "yb:local"`), when the browser's
+  answer about the settings it keeps came after the change. Reloading the page was the way out.
 
 ## 1.17.0 (2027-01-02)
 
