@@ -63,6 +63,11 @@ def longest(report: Report, filters: Sequence[Filter] = ()) -> timedelta:
     return timedelta(seconds=max(kept))
 
 
+def too_long(report: Report, since: datetime, until: datetime, filters: Sequence[Filter] = ()) -> timedelta | None:
+    """The longest period allowed with ``filters``, when this one is longer."""
+    return None if _length(report.field_map[_explored(report).time], since, until) <= (most := longest(report, filters)) else most
+
+
 def shortened(report: Report, since: datetime, until: datetime, filters: Sequence[Filter] = ()) -> datetime:
     """Where the period has to begin with ``filters``: ``since``, or later, when a value that allowed a longer one is no longer kept. Its end stays."""
     most = longest(report, filters)
@@ -167,6 +172,8 @@ class Bars:
             if (start := self.start_of(at)) != last:
                 yield (last := start)
             at += tick
+        if (end := self.start_of(self.until - timedelta(microseconds=1))) != last:  # past a change of the clock, the ticks are an hour late
+            yield end
 
     def counted(self, found: Iterable[tuple[Any, Any]]) -> list[tuple[datetime, int]]:
         """Each bar, where it begins and how many rows it has, from the statement's rows."""

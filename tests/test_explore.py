@@ -87,12 +87,25 @@ def test_the_sql_takes_the_period_itself():
         read(parameters=[{"name": "since", "type": "date"}, {"name": "until", "type": "timestamp"}])
 
 
+def test_a_report_read_from_its_json_opens_the_same_columns():
+    """The board keys what it keeps on it, and reads it again."""
+    r = read(columns=[{"name": "team", "visible": False, "filterable": True}, {"name": "zone", "filterable": False}])
+    again = type(r).model_validate_json(r.model_dump_json())
+    opened = [f.name for f in explore.opened(r).fields if f.filterable]
+    assert opened == [f.name for f in explore.opened(again).fields if f.filterable] == ["logged", "id", "customer", "service"]
+
+
 @pytest.mark.parametrize("value", ["yes", True, ["at"], {"colour": "red"}, {}, {"search": True}, {"timeout": "never"}])
 def test_an_explore_of_an_older_report_stays_ignored_and_is_said(value, tmp_path, capsys):
     assert read(explore=value).explore is None
     main(["validate", folder(tmp_path, "duckdb:///x.duckdb", explore=value)])
     said = capsys.readouterr()
     assert "explore is not used" in said.out + said.err
+
+
+def test_no_other_parameter_which_the_page_would_not_show():
+    with pytest.raises(ReportError, match="parameter 'team' is not an end of its period"):
+        read(SQL + " and team = :team", parameters=[{"name": "since", "type": "timestamp"}, {"name": "until", "type": "timestamp"}, {"name": "team"}])
 
 
 def test_not_in_a_report_that_joins_sources():
@@ -406,6 +419,9 @@ def test_the_bars_of_a_zone_are_cut_on_its_clock(duck, zone, local):
         bars = b.counted(run(engine, b.statement).itertuples(index=False))
         assert {at: n for at, n in bars if n} == dict(Counter(b.start_of(at) for at, _ in rows if lo <= at < hi))
         assert len(bars) <= explore.MAX_BARS + 1 and [at for at, _ in bars] == list(b.starts())
+        last = times.wall(hi - timedelta(microseconds=1), field.zone)
+        assert bars[-1][0] <= hi - timedelta(microseconds=1) < bars[-1][0] + b.step + timedelta(hours=1)
+        assert b.step < timedelta(days=1) or b.step > timedelta(days=1) or times.wall(bars[-1][0], field.zone).date() == last.date()
         for at, _ in bars:
             there = times.wall(at, field.zone)
             if b.step >= timedelta(days=1) and zone != "America/Havana":  # whose midnight may not exist

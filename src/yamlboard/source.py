@@ -62,6 +62,7 @@ class Source:
     too_long: Callable[[BaseException], bool] | None = None  # whether a search failed for the time it took
     # For a report that runs on request (``on_request.Kept``): ``fetch`` and ``resolved_columns`` then take its ``ask``. None: they do not.
     kept: Any = None
+    within: Callable[[q.Place, int], q.Place] | None = None  # a place whose statements take these seconds at most (``explore``). None: no limit here
     # Writes the HTML download (``html_report.write``). None: not offered, as in lite, which does not carry its library.
     html: Callable[..., str] | None = None
 

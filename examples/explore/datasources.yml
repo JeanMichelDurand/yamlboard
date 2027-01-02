@@ -1,0 +1,2 @@
+# The lines are made up by the SQL of the report: no file to fetch.
+logs: "duckdb:///:memory:"

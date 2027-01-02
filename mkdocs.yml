@@ -132,6 +132,7 @@ nav:
       - Reports for a DBA: how-to/dba.md
       - Which reports are read: how-to/usage.md
       - Link a value to another report: how-to/link-reports.md
+      - Explore a log or a large table: how-to/explore.md
       - Cache query results: how-to/cache.md
       - Limit the time of a query: how-to/query-timeout.md
       - Run a slow report on request: how-to/run-on-request.md

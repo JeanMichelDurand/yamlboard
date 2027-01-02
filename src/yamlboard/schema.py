@@ -27,6 +27,7 @@ from pydantic import (
     ValidationInfo,
     field_serializer,
     field_validator,
+    model_serializer,
     model_validator,
 )
 from pydantic import Field as F
@@ -552,6 +553,11 @@ class FieldDef(_Clocked):
         "a server on local time. It is then read as it is. Without a `time_zone`, no effect"))
     choices: ChoicesDef | None = F(None, description="Its filter's values searched as the reader types, not listed. Needs `filterable`")
     link: LinkDef | None = F(None, description="Makes its values links to another report, filtered on them")
+
+    @model_serializer(mode="wrap")
+    def _as_written(self, write: Callable[[Any], dict[str, Any]]) -> dict[str, Any]:
+        """Without a ``filterable`` that its file does not have: read again, it would say no to ``explore`` (``explorable``)."""
+        return {k: v for k, v in write(self).items() if k != "filterable" or k in self.model_fields_set}
 
     @field_validator("currency")
     @classmethod
@@ -1417,10 +1423,15 @@ def _explore_problems(report: Report) -> list[str]:
                   allowed=[n for n in plain if explorable(fields[n])])
         elif longest <= e.longest:
             wrong(f"{span_text(longest)} is not longer than `longest`, {span_text(e.longest)}", "longest_for", name)
-    if (opens := _longest_of_period(e.opens_on)) > e.longest:
+    if (opens := longest_of_period(e.opens_on)) > e.longest:
         wrong(f"{e.opens_on} can be {span_text(opens)} long, more than `longest`, {span_text(e.longest)}", "opens_on",
-              allowed=[n for n in times.PERIODS if _longest_of_period(n) <= e.longest])
+              allowed=[n for n in times.PERIODS if longest_of_period(n) <= e.longest])
     own = [r for r in report.ranges if r.field is None]
+    ranged = {n for r in report.ranges for n in (r.start, r.end)}
+    for p in report.parameters:
+        if p.name not in ranged:  # its page would not show it, and its default would leave rows out unsaid
+            out.append(Said(f"explore: parameter {p.name!r} is not an end of its period. Take it out of the `sql`: readers filter on a column instead",
+                            (*report.place_of(p), "name")))
     if len(own) != 1:
         out.append(Said("explore: it needs one range without a `field`, whose two parameters the `sql` itself uses to limit its rows: "
                         "`ranges: [{start: since, end: until}]`, and `where at >= :since and at < :until` in the `sql`", ("ranges",)))
@@ -1435,7 +1446,7 @@ def explorable(field: FieldDef) -> bool:
     return field.visible and (field.filterable or "filterable" not in field.model_fields_set)
 
 
-def _longest_of_period(name: str) -> int:
+def longest_of_period(name: str) -> int:
     """The seconds a period by name lasts at most."""
     length = times.PERIODS[name][1] or {"yesterday": {"days": 1}, "this_month": {"months": 1}, "this_year": {"years": 1}}[name]
     return sum(n * {"hours": 3600, "days": 86400, "months": 31 * 86400, "years": 366 * 86400}[unit] for unit, n in length.items())
@@ -1720,7 +1731,7 @@ class Report(_Model):
     view: View = F(View(), description="What the report opens on")
     map: MapDef | None = F(None, description="The fields that place a row on a map: offers the Map view")
     graph: GraphDef | None = F(None, description="The fields that link two nodes: offers the Graph view")
-    explore: ExploreDef | None = F(None, description="Lets readers look for rows of a large table, such as a log: no page shows it yet")
+    explore: ExploreDef | None = F(None, description="Lets readers look for rows of a large table, such as a log, on a page of its own")
     gantt: GanttDef | None = F(None, description="The fields that start, end and name a bar: offers the Gantt view")
     rights: tuple[str, ...] = F((), validation_alias=AliasChoices("rights", "right"),
                                 description="The rights of `access.yml` a reader needs to see it, any one of them")

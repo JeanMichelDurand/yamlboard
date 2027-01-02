@@ -1,6 +1,6 @@
 # Explore: logs, support, debugging
 
-Status: accepted, 2027-01-02, for yamlboard 1.19. Step 1 is built: the key, its checks and the SQL, with no page yet. The cost of its queries was measured, on a made-up log (*What was measured*). The data in the examples is invented.
+Status: accepted, 2027-01-02, for yamlboard 1.19. Steps 1 and 2 are built: the key, its checks, the SQL, and the page with its period, its search, its bars and its rows. The cost of its queries was measured, on a made-up log (*What was measured*). The data in the examples is invented.
 
 Someone who looks for the cause of a problem does not know the question in advance. A report answers a question that its author had. Here an author **opens** some columns of a table,
 in a file that is reviewed, and a reader goes where they want inside it. No report is written for that question, and no reader writes SQL.
@@ -107,8 +107,8 @@ result_columns:
   **It is in the page's address**, as the values of filters are: sharing a search is the point in support. The guide says it plainly: the text is then in the browser's history, in the logs of a proxy, and with whoever gets the link.
   Its `%` and `_` are plain characters.
 
-`docs/concepts/security.md:15` must change in the same commit as the first page. It says that a reader is not trusted to *"choose SQL, a column or an aggregate the report does not allow"*. It is still true word for
-word, but what "allow" means becomes wider. Proposed: *"… In a report with `explore`, every column that it names is allowed, in any combination: open there only what its readers may see side by side."* A log often holds
+`docs/concepts/security.md:15` changed with the first page. It said that a reader is not trusted to *"choose SQL, a column or an aggregate the report does not allow"*. It is still true word for
+word, but what "allow" means became wider. Added: *"… In a report with `explore`, every column that it names is allowed, in any combination: open there only what its readers may see side by side."* A log often holds
 personal data and sometimes a secret. The guide must say it before the example, and `validate` must ask for `rights` on a board that has sign-in.
 
 ## What it costs
@@ -120,7 +120,7 @@ The aim is that a table of 100 million rows is safe to open, for the database an
 | **Time** | `explore` needs a range that the `sql` itself binds, and `longest`. `validate` refuses the report otherwise. Both ends are required, and every run checks them: a link's and a kept choice's too. A `max_days` or `max_hours` in the report's `rules` applies as well: the shorter wins. `check` proves that the `sql` limits its rows with it (below). The period is in the author's own SQL, so that a partition or an index serves, whatever the database makes of a filter around it |
 | **Time, for one value** | Seven days are too short for support: an order is looked for over a month. `longest_for` names the columns for which the author allows more to **a query that keeps one value of the column**. Not when it is left out, nor for a text, nor for several values, nor for an empty one: these can still read every line. It is a rule of **each query, not of the page**: what came just before a row *from every service*, and the list of a column's values, which leaves out that column's own filter, no longer keep the value. They get `longest`. It is for a column that has an index; yamlboard cannot see that in the file, so the seconds stay the limit if it has none, or if the value is one that most lines hold. `validate` refuses a `longest_for` that is not longer than `longest`. When the value is dropped, the period becomes `longest`, with the same end, and the page says so. Over 30 days on PostgreSQL, one order takes 1 ms with an index on it, and 7 s without |
 | **Seconds** | Each query is stopped at `timeout`, 10 s by default, or at the datasource's `timeout` if shorter. Oracle can take twice that, and BigQuery only tries (`docs/how-to/query-timeout.md`). The page then says what to do: a shorter period, or a value to keep |
-| **Rows** | 100 at a time, 1,000 on the page. No count of every row: the chart's bars already give it. The next rows are read from the last one's `time` and `key`, not by skipping those before: a row written in the meantime would push one already seen onto the next page. It is not for speed: 4,900 rows are skipped in 6 ms |
+| **Rows** | 100 at a time: *Older* puts the next ones in their place, and *Newer* goes back to the same ones. No count of every row: the chart's bars already give it. The next rows are read from the last one's `time` and `key`, not by skipping those before: a row written in the meantime would push one already seen onto the next page. It is not for speed: 4,900 rows are skipped in 6 ms |
 | **Bars** | 120, and one more where the period begins inside the first. The step follows the period: from a minute to a week |
 | **Queries** | Two for a page, the bars and the rows. A new choice stops those before, on the databases that can. The list of a column's values is asked for when it is opened, for the same period |
 | **Newer rows** | The period is fixed when the page opens: the bars and each page of rows are of the same one. *Newer* goes back towards its end, never past it. A reload, or a new period, moves the end to now, and shows the rows written since, those that came late too |
@@ -139,6 +139,7 @@ What these limits do not do:
 - **What proves that the period limits the rows.** The file cannot: `validate` sees that the `sql` uses `:since` and `:until`, and `where :since is not null` uses one too. `yamlboard check` asks the `sql` for one hour of 1971, then of 2100.
   A row in the first answer: `at < :until` is missing. In the second: `at >= :since` is. Such a report is refused. A table with no row in the period, or a report with `:reader_…`, proves nothing, and `check` says so.
 - **The period is also around the `sql`**, in every statement. It costs nothing more, and a row outside the period, or without a time, is never shown or counted, whatever the `sql` does.
+- **No other parameter than the two ends of the period.** The page would not show it, and its default would leave rows out unsaid. A column that readers filter on takes its place.
 - **No new way to cut time.** The database counts by minute, hour or day, as for any chart, in the board's time zone, and the page adds them up into bars of 15 minutes or 6 hours. At most some 3,600 rows come back. So no bar is shorter than a minute.
 - **The next page** reads `at <= :at and (at < :at or …)`. The first part alone is what an index serves. The second leaves out, by their key, the rows of the same instant that came before it.
 - **Some clocks are finer than Python's**, which stops at the microsecond: Snowflake's, ClickHouse's, Trino's, SQL Server's, DuckDB's `TIMESTAMP_NS`. Python's time of the last row is then a little off,

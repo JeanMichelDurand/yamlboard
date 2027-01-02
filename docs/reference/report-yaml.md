@@ -34,7 +34,7 @@ Every key a report file, `board.yml` and `access.yml` can hold. Keys not listed 
 | `view` | [view](#view) | its keys' defaults | What the report opens on |
 | `map` | [map](#map) | none | The fields that place a row on a map: offers the Map view |
 | `graph` | [graph](#graph) | none | The fields that link two nodes: offers the Graph view |
-| `explore` | [explore](#explore) | none | Lets readers look for rows of a large table, such as a log: no page shows it yet |
+| `explore` | [explore](#explore) | none | Lets readers look for rows of a large table, such as a log, on a page of its own |
 | `gantt` | [gantt](#gantt) | none | The fields that start, end and name a bar: offers the Gantt view |
 | `rights` | list of text | none | The rights of `access.yml` a reader needs to see it, any one of them (also read as `right`) |
 | `formats` | list of text | none | The downloads offered: CSV, JSON, XLSX (or Excel), HTML (one file with the chart and its numbers); none: all |

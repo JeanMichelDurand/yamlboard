@@ -1887,7 +1887,7 @@ def db_error(e: Exception) -> None:
 SOURCE = Source(fetch, resolved_columns, dialect_at, DB_ERRORS, db_error, refresh, auto_refresh,
                 reader=reader_values, recheck=recheck, refused=refused_request, recorded=_recorded, whole=whole,
                 html=html_report.write, as_of=as_of, stands_at=stands_at, search=search, listed=listed,
-                too_long=lambda e: isinstance(e, TimeLimit), kept=on_request.Kept(newer, cancel))
+                too_long=lambda e: isinstance(e, TimeLimit), kept=on_request.Kept(newer, cancel), within=LimitedUrl.within)
 
 
 def shown_errors() -> AbstractContextManager[None]:

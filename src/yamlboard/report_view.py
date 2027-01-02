@@ -24,6 +24,7 @@ from yamlboard import (
     charts,
     choice_box,
     choices,
+    explore_view,
     export,
     formats,
     gantt,
@@ -194,7 +195,19 @@ def show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Rep
     ``actions``: draws the page's own buttons in the row of tools beside the title, which it is given.
     Its runs are logged with the report's id, and each view's with the view (``logs.context``)."""
     with logs.context(report=report.id), times.holding(on_request.begin(report.id, report, url, source.stands_at).at) if report.on_request else source.clock(report, url):
-        _show(report, url, reports, advanced, source, defaults, on_address, actions, linked)
+        if report.explore and explore_view.chosen(report):
+            explore_view.draw(report, url, reports, advanced, source, actions, linked)
+        else:
+            _show(report, url, reports, advanced, source, defaults, on_address, actions, linked)
+
+
+def about(report: Report) -> None:
+    """Under its title: what it says of itself."""
+    if report.description:
+        st.caption(report.description)
+    said = [tr("Owner: {name}", name=report.owner) if report.owner else "", tr("Tags: {names}", names=", ".join(report.tags)) if report.tags else ""]
+    if any(said):
+        st.caption(" · ".join(a for a in said if a))
 
 
 @contextlib.contextmanager
@@ -444,11 +457,8 @@ def _show(report: Report, url: str | Mapping[str, str], reports: Mapping[str, Re
     if actions:
         actions(tools)
     focus_key = f"{rid}:focus"  # the view shown full screen, if any
-    if report.description and not st.session_state.get(focus_key):
-        st.caption(report.description)
-    about = [tr("Owner: {name}", name=report.owner) if report.owner else "", tr("Tags: {names}", names=", ".join(report.tags)) if report.tags else ""]
-    if any(about) and not st.session_state.get(focus_key):
-        st.caption(" · ".join(a for a in about if a))
+    if not st.session_state.get(focus_key):
+        about(report)
     if report.deprecated:
         st.warning(report.deprecation, icon=":material/warning:")
     if msg := st.session_state.pop("settings_msg", None):

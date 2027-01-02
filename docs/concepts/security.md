@@ -12,7 +12,7 @@ vulnerability, see [SECURITY.md](https://github.com/JeanMichelDurand/yamlboard/b
 
 | Who | Trusted to | Not trusted to |
 |---|---|---|
-| A reader | use what each report's YAML allows, on the rows the report gives them | choose SQL, a column or an aggregate the report does not allow, or, with sign-in, see another reader's rows or a report outside their rights |
+| A reader | use what each report's YAML allows, on the rows the report gives them | choose SQL, a column or an aggregate the report does not allow, or, with sign-in, see another reader's rows or a report outside their rights. In a report with [`explore`](../how-to/explore.md), every column that it shows is allowed, in any combination: open there only what its readers may see side by side |
 | A report's author: whoever can write to the reports folder | run any SQL on every datasource, with the rights of the board's accounts; read and write files of the server through DuckDB | |
 | Whoever can write a [deployed copy](../how-to/deploy.md#two-accounts) of that folder | the same: they decide what the board runs and who sees it | |
 | Whoever administers the server | everything: the environment, `secrets.toml`, the log | |
@@ -50,7 +50,7 @@ sees it: keep it in a repository, review its changes, and give the server a read
 - **No HTTPS by itself.** It serves HTTP, on every network interface unless you set `--server.address`.
 - **No accounts, passwords or second factor of its own.** They are your identity provider's.
 - **No limit on how many queries a reader runs**, and none on how long one lasts unless you set
-  [`timeout`](../how-to/query-timeout.md) on the datasource. Calls to an [API](../how-to/rest-api.md) do have limits.
+  [`timeout`](../how-to/query-timeout.md) on the datasource. Only the page of a report with `explore` has one by itself, of 10 seconds. Calls to an [API](../how-to/rest-api.md) do have limits.
 - **No way to show rows and forbid keeping them.** A report's `formats` limits the types of file offered, not
   copying.
 - **The SQL is not hidden from readers.** *Advanced mode* shows any reader the SQL and binds of the reports they can open, and a

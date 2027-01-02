@@ -32,6 +32,7 @@ PAGES = {
     "report": (BOARD, "", "report=Sales", ["views"], "vega_lite_chart"),
     "report, advanced": (BOARD, "", "report=Sales&advanced=true", ["views"], "vega_lite_chart"),
     "map": (BOARD, "", "report=Energy+sites", ["views"], "bidi_component"),
+    "explore": (["run", str(EXAMPLES.parent / "explore")], "", "report=Application+log", [], "vega_lite_chart"),
     "gantt": (BOARD, "", "report=Project+planning", ["views"], "vega_lite_chart"),
     "dashboard": (BOARD, "dashboard", "dashboard=Overview", [], "vega_lite_chart"),
     "dashboard, edited": (BOARD, "dashboard", "dashboard=Overview", ["Edit"], "bidi_component"),

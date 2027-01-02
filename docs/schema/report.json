@@ -4674,7 +4674,7 @@
         }
       ],
       "default": null,
-      "description": "Lets readers look for rows of a large table, such as a log: no page shows it yet"
+      "description": "Lets readers look for rows of a large table, such as a log, on a page of its own"
     },
     "gantt": {
       "anyOf": [
