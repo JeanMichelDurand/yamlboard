@@ -3,6 +3,9 @@
 The browser draws what it has received when it gets to it: sent at once, the charts on screen appear with all those below. So the
 page makes one screen of charts, lets the browser draw them, and goes on with the next. That is for results that are there. As
 soon as one has to be waited for, all the charts left are started, and each is drawn once its rows are there.
+
+Only when a dashboard opens, at its top. On one that is open, its reader may be anywhere on the page: a click or a change draws the
+charts all together, as what is below would otherwise come after what nobody looks at.
 """
 
 from __future__ import annotations
@@ -25,7 +28,9 @@ AROUND = 130  # a card's title, its margins and the gap under it
 # 30 ms, 186 with 80, 191 with 120 (Chromium on the same machine, 4 CPUs, 2027-01-02).
 PAUSE = 0.08
 READY = 0.03  # seconds to wait for a result: one that is in the cache takes a few milliseconds
-WINDOW = "yb:window"  # the session's: the height its browser said
+NARROW = 640  # pixels: on a window up to that wide, Streamlit puts columns under each other
+WINDOW = "yb:window"  # the session's: the height and the width its browser said
+OPEN = "yb:open_dashboard"  # the session's: the dashboard whose first screen it has been sent
 KEY = "yb:window_height"  # the component's
 
 # Once the page has settled, then when the window changes. Inside a fragment: it runs alone, not the page. Streamlit calls this again
@@ -33,9 +38,12 @@ KEY = "yb:window_height"  # the component's
 JS = """
 export default function (component) {
   const { data, parentElement: here, setStateValue } = component
-  here.known = data.known
+  here.known = data
   if (here.changed) return here.stop
-  const tell = () => { if (Math.abs(window.innerHeight - here.known) > 60) setStateValue("height", window.innerHeight) }
+  const tell = () => {
+    const { innerHeight: height, innerWidth: width } = window, { known, narrow, limit } = here.known
+    if (Math.abs(height - known) > 60 || (width <= limit) !== narrow) setStateValue("size", [height, width])
+  }
   here.changed = () => { clearTimeout(here.later); here.later = setTimeout(tell, 500) }
   here.stop = () => { clearTimeout(here.later); window.removeEventListener("resize", here.changed); here.changed = null }
   here.later = setTimeout(tell, 1000)
@@ -45,25 +53,45 @@ export default function (component) {
 """
 
 
-def _said(value: Any) -> int:
-    """A window's height from what a browser sent, which may be anything."""
-    if not isinstance(value, int | float) or isinstance(value, bool) or math.isnan(value):
-        return HEIGHT
-    return int(min(max(value, HEIGHTS[0]), HEIGHTS[1]))
+def _said(value: Any) -> tuple[int, bool]:
+    """A window's height, and whether it is narrow, from what a browser sent, which may be anything."""
+    def number(one: Any) -> bool:
+        return isinstance(one, int | float) and not isinstance(one, bool) and not math.isnan(one)
 
-
-def height() -> int:
-    """This reader's window."""
-    return st.session_state.get(WINDOW, HEIGHT)
+    if not isinstance(value, list | tuple) or len(value) != 2 or not all(map(number, value)):
+        return HEIGHT, False
+    return int(min(max(value[0], HEIGHTS[0]), HEIGHTS[1])), 0 < value[1] <= NARROW
 
 
 @st.fragment
 def follow() -> None:
-    """Ask the browser for the height of its window, for the next dashboard this reader opens."""
+    """Ask the browser for the size of its window, for the next dashboard this reader opens."""
     def said() -> None:  # before the fragment runs, which tells the browser what is known
-        st.session_state[WINDOW] = _said(st.session_state[KEY].get("height"))
+        st.session_state[WINDOW] = _said(st.session_state[KEY].get("size"))
 
-    st.components.v2.component("yamlboard_window", js=JS)(data={"known": height()}, key=KEY, height=0, on_height_change=said)
+    height, narrow = st.session_state.get(WINDOW, (HEIGHT, False))
+    st.components.v2.component("yamlboard_window", js=JS)(data={"known": height, "narrow": narrow, "limit": NARROW}, key=KEY, height=0,
+                                                          on_size_change=said)
+
+
+def parts(dashboard: str, rows: Sequence[Sequence[S]], tall: Callable[[S], int]) -> list[list[Sequence[S]]]:
+    """The rows of charts of a ``dashboard``, each chart ``tall`` pixels, by what is drawn together: a screen of this reader's window,
+    or all of them when it is open already."""
+    if st.session_state.get(OPEN) == dashboard:
+        return [[*rows]]
+    left()  # the one before, also where this one holds on a screen
+    height, narrow = st.session_state.get(WINDOW, (HEIGHT, False))
+    return screens(rows, lambda row: sum(tall(one) + AROUND for one in row) - AROUND if narrow else max(map(tall, row)), height)
+
+
+def opened(dashboard: str) -> None:
+    """Its first screen was sent."""
+    st.session_state[OPEN] = dashboard
+
+
+def left() -> None:
+    """Something else is shown: the dashboard its reader comes back to opens again, at its top."""
+    st.session_state.pop(OPEN, None)
 
 
 def screens(rows: Iterable[S], tall: Callable[[S], int], window: int = HEIGHT) -> list[list[S]]:

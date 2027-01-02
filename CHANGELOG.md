@@ -5,9 +5,10 @@
 ### Changed
 - **On a dashboard, the charts on screen are drawn first.** With the results in the cache, the page sends the charts of one screen, leaves the browser
   80 ms to draw them, and goes on with those below. From the click that changes dashboard to the last chart **on screen**: 189 ms in place of 353 with
-  10 charts of 5 series, 192 in place of 577 with 20, 447 in place of 823 with 10 charts of 100 series; the last one below comes up to 0.14 s later than before. As soon
-  as a result has to be waited for, all the charts are started at once, as before. The page asks the browser for the height of its window, and
-  keeps it for the session. Medians of 7 to 12 openings, Chromium and the board on one machine (4 CPUs, Intel Xeon), one reader, Vega-Lite. See
+  10 charts of 5 series, 192 in place of 577 with 20, 447 in place of 823 with 10 charts of 100 series; the last one below comes at the same time with 10 charts, 34 ms later with
+  20 (709 ms, 675 before). Only an opening goes so: on a dashboard that is open, a click or a change draws all the charts together, wherever its reader is on
+  the page, and takes no longer than before. As soon as a result has to be waited for, all the charts are started at once, as before. The page asks the
+  browser for the size of its window, and keeps it for the session. Medians of 7 to 20 openings, Chromium and the board on one machine (4 CPUs, Intel Xeon), one reader, Vega-Lite. See
   `docs/design/first-paint.md`.
 - **A dashboard's charts cost the server less**: 110 ms of its CPU in place of 180 to open one of 10 charts, with the results in the cache. The rows of a chart with its
   empty cells filled are kept as finished charts are, in the same 32 MB of memory, and found by the same: their content, the report and the

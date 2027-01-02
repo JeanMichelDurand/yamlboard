@@ -1435,6 +1435,8 @@ columns = state[P + "columns"]
 
 def ask(rows: list[list[Cell]]) -> dict[Future, Pending]:
     """The frames of these rows of charts, and their queries."""
+    if pending:  # those of the first screen were drawn
+        first_screen.opened(dashboard.label)
     asked = []
     for cells in rows:
         used = sum(c.width for c in cells)
@@ -1447,7 +1449,6 @@ def ask(rows: list[list[Cell]]) -> dict[Future, Pending]:
     return {pool.submit(result, p, ctx, gone, asker): p for p in asked}
 
 
-
 # A rerun stops this script at its next Streamlit call: the queries not started yet are dropped, not waited for,
 # those queued behind a DuckDB file's lock too (`gone`). One already running ends on its own.
 pool = ThreadPoolExecutor(max_workers=WORKERS, thread_name_prefix="yamlboard-cell")
@@ -1457,7 +1458,7 @@ try:
     asker = for_cells()
     legends: dict[int, dict[str, dict[str, str]]] = {}  # by cell: the values each field colours, in the colours drawn
     results: dict[int | str, tuple[Pending, tuple[pd.DataFrame, dict]]] = {}  # of the charts that were read, for the page to download
-    grid = first_screen.screens(dashboards.grid_rows(shown, columns), lambda cells: max(c.height for c in cells), first_screen.height())
+    grid = first_screen.parts(dashboard.label if dashboard else "", dashboards.grid_rows(shown, columns), lambda c: c.height)
     for future, p in first_screen.in_order(grid, ask):
         if future.exception() is None:
             results[p.key] = (p, future.result())

@@ -216,3 +216,37 @@ def test_every_chart_comes_in_its_place_whatever_the_window(long, board, page):
         shows("Second long")
         choose("First long")
     assert page.evaluate("() => window.same")
+
+
+def test_the_button_of_the_last_chart_opens_its_report(long, board, page):
+    page.goto(f"{board}/dashboard?dashboard=First+long")
+    page.wait_for_function("() => document.querySelectorAll('[data-testid=stColumn] :is(.marks, .main-svg)').length >= 10", timeout=30_000)
+    last = page.get_by_test_id("stColumn").filter(has_text="First long 9").last
+    last.scroll_into_view_if_needed()
+    last.hover()
+    last.locator("[class*='-open'] button").filter(visible=True).click()
+    page.wait_for_url(re.compile("report=sales"), timeout=10_000)
+    page.go_back()
+    opened(page, "First long")
+    page.wait_for_function("() => document.querySelectorAll('[data-testid=stColumn] :is(.marks, .main-svg)').length >= 10", timeout=30_000)
+
+
+def test_the_size_of_the_window_reaches_the_session(board, page):
+    """The next dashboard is cut by it. The component is told what its session knows, in the messages the page receives."""
+    known = []
+    page.on("websocket", lambda ws: ws.on("framereceived", lambda data: known.extend(
+        re.findall(rb'"known":\s*(\d+),\s*"narrow":\s*(\w+)', data if isinstance(data, bytes) else data.encode()))))
+
+    def wait_for(size):
+        for _ in range(100):
+            if known and known[-1] == size:
+                return
+            page.wait_for_timeout(100)
+        pytest.fail(f"{size} in {known}")
+
+    page.goto(f"{board}/dashboard?dashboard=Overview")
+    wait_for((b"900", b"false"))
+    page.set_viewport_size({"width": 1400, "height": 1600})
+    wait_for((b"1600", b"false"))
+    page.set_viewport_size({"width": 400, "height": 1600})
+    wait_for((b"1600", b"true"))

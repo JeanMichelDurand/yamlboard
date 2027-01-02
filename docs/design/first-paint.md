@@ -42,14 +42,30 @@ the order alone gives little (332 ms): the browser takes the messages that follo
 
 **How much is a screen?** Streamlit does not tell. The trial took 900 pixels: on a window 1,440 high, where six charts show, it gained
 nothing (361 ms against 367). The page already runs a small script of ours in the browser: it can send the window's height, kept for
-the session, with 900 until it is known.
+the session, with 900 until it is known. It sends the width too: up to 640 pixels, Streamlit puts the charts of a row under each other, and
+a screen then holds fewer. On a phone the first dashboard of a visit is cut before that is known, as on a laptop: its first part holds
+more charts than it shows.
+
+**Only an opening.** As first built, every run went by screens, and a reader at the bottom of an open dashboard waited for what was above.
+The session now remembers which dashboard it has sent the first screen of: on that one, all the charts are drawn together, until another
+dashboard or another page is shown. Results in the cache, at the bottom of the page. Medians of 10; two figures are two or three series:
+
+| 20 charts of 5 series | 1.17.0 | By screens at each run | Only at an opening |
+|---|---|---|---|
+| *Open on the Reports page* of the last one, 2 columns | 126 to 149 ms | 564 to 589 | 126 to 142 |
+| The same, 1 column | 128 to 140 | 997 | 125 to 128 |
+| *Date step* changed, until the last one is new, 2 columns | 599 to 643 | 699 to 707 | 568 to 602 |
+| The same, 1 column | 615 to 651 | 1,063 | 583 to 586 |
+
+The price: a change draws the top of the page no sooner than the rest, as on 1.17.0.
 
 Every chart is still sent, so what reads the whole page keeps working:
 
 - **Printing, PDF:** checked, the same pages as today once the dashboard is there.
 - **Keyboard, screen readers:** the charts keep their order in the page (checked). Not tried with a screen reader.
 - **HTML export:** built from all the results, after the last one, as today. Not run.
-- **Scrolling down at once:** the charts below come no later than on 1.17.0 with patch 4 (360 ms against 373).
+- **Scrolling down at once:** on the code as built, the last of 10 charts comes after 393 ms (1.17.0: 392), the last of 20 after 709 (675): the
+  pauses take most of what patch 4 gains. Medians of 20 openings.
 - **A page opened lower down, an embedded dashboard:** the same code; not tried. One opened lower waits for the screens above it.
 
 ## 2. A first visit

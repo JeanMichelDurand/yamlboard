@@ -20,10 +20,53 @@ def test_a_screen_holds_the_rows_that_begin_on_it():
     assert cut([], 900) == []
 
 
-@pytest.mark.parametrize(("sent", "height"), [(1440, 1440), (812.5, 812), (1, 300), (10**9, 4000), (float("inf"), 4000), (None, 900), ("900; x", 900),
-                                              (True, 900), (float("nan"), 900), ([1], 900)])
-def test_a_height_is_whatever_a_browser_sends(sent, height):
-    assert first_screen._said(sent) == height
+@pytest.mark.parametrize(("sent", "size"), [([1440, 1440], (1440, False)), ([812.5, 390], (812, True)), ([800, 640], (800, True)), ([1, 641], (300, False)),
+                                            ([10**9, float("inf")], (4000, False)), ([900, 0], (900, False))]
+                         + [(other, (900, False)) for other in (None, 900, "900; x", "ab", [], [1], [1, 2, 3], [True, 400], [float("nan"), 400], [[1], 400],
+                                                                {"height": 1, "width": 2})])
+def test_a_size_is_whatever_a_browser_sends(sent, size):
+    assert first_screen._said(sent) == size
+
+
+@pytest.fixture
+def session(monkeypatch):
+    kept = {}
+    monkeypatch.setattr(first_screen.st, "session_state", kept)
+    return kept
+
+
+ROWS = [[300, 200], [300], [300], [300]]
+
+
+def parts(dashboard, rows=ROWS):
+    return first_screen.parts(dashboard, rows, lambda c: c)
+
+
+def test_only_an_opening_is_drawn_by_screens(session):
+    """A click or a change on an open dashboard draws all at once: its reader may be at the bottom."""
+    by_screen = [ROWS[:2], ROWS[2:]]
+    assert parts("a") == by_screen
+    assert parts("a") == by_screen  # run again before its first screen was sent
+    first_screen.opened("a")
+    assert parts("a") == [ROWS]
+    assert parts("b") == by_screen
+    assert parts("a") == by_screen  # b was left before its first screen
+    first_screen.opened("a")
+    first_screen.left()
+    assert parts("a") == by_screen
+
+
+def test_a_dashboard_of_one_screen_makes_the_one_before_open_again(session):
+    first_screen.opened("long")
+    assert parts("short", ROWS[:1]) == [ROWS[:1]]
+    assert len(parts("long")) == 2
+
+
+def test_on_a_phone_the_charts_of_a_row_are_under_each_other(session):
+    session[first_screen.WINDOW] = (800, True)
+    assert parts("a") == [ROWS[:1], ROWS[1:3], ROWS[3:]]  # 200 and 300 pixels are two cards, not one
+    session[first_screen.WINDOW] = (800, False)
+    assert parts("a") == [ROWS[:2], ROWS[2:]]
 
 
 def done(value):

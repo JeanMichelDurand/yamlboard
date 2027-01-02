@@ -10,7 +10,7 @@ from pathlib import Path
 
 import streamlit as st
 
-from yamlboard import audit, board, embedding, logs, theme, ui
+from yamlboard import audit, board, embedding, first_screen, logs, theme, ui
 from yamlboard.i18n import tr
 
 ASSETS = Path(__file__).with_name("assets")
@@ -54,6 +54,8 @@ with st.sidebar:  # out of the page's own flow
     ui.speak()
 
 pages = st.navigation([REPORTS, DASHBOARDS], position="top")
+if pages is not DASHBOARDS:
+    first_screen.left()
 try:
     pages.run()
 finally:  # a page that stops early too: under what it wrote in the sidebar
